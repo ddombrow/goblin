@@ -79,43 +79,81 @@ pub fn Selection.new(ranges: Vec<Range>, primary: u64) -> Selection {
 pub fn Selection.single(r: Range) -> Selection { Selection { ranges: [r], primary: 0 } }
 pub fn Selection.main(s: Selection) -> Range { s.ranges[s.primary] }
 
-/// Where `pos` ends up after `edits`. With `after`, text inserted right at `pos` goes before it.
-/// Inside a replacement of the same length, a position keeps its place.
-pub fn map_position(s: Store, old: u32, edits: Vec<Edit>, pos: u64, after: bool) -> u64 {
-    let shift_in = 0u64
-    let shift_out = 0u64
+/// How much text the edits before each one, and lastly all of them, put in and took out.
+pub fn shifts(edits: Vec<Edit>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.with_capacity<(u64, u64)>(edits.len() + 1)
+    let put = 0u64
+    let took = 0u64
     for e in edits {
-        if pos < e.from { break }
-        let start = e.from + shift_in - shift_out
-        if e.from == e.to {
-            if pos == e.from { return if after { start + e.text.len() } else { start } }
-        } else if pos < e.to {
-            if e.text.len() == 0 || pos == e.from { return start }
-            let was = s.slice(old, e.from, e.to)
-            if char_count(was) == char_count(e.text) {
-                let chars = char_count(was.view_of()[0..pos - e.from])
-                let at = 0u64
-                for _ in 0..chars { at += decode(e.text.view_of()[at..e.text.len()]).len }
-                return start + at
-            }
-            return if after { start + e.text.len() } else { start }
-        }
-        shift_in += e.text.len()
-        shift_out += e.to - e.from
+        out.push((put, took))
+        put += e.text.len()
+        took += e.to - e.from
     }
-    pos + shift_in - shift_out
+    out.push((put, took))
+    out
 }
 
-pub fn Range.map(r: Range, s: Store, old: u32, edits: Vec<Edit>) -> Range {
+/// Where `pos` ends up after `edits`, whose `shifts` are `moved`. With `after`, text inserted right
+/// at `pos` goes before it. Inside a replacement of the same length, a position keeps its place.
+pub fn map_position(s: Store, old: u32, edits: Vec<Edit>, moved: Vec<(u64, u64)>, pos: u64, after: bool) -> u64 {
+    // The first edit that isn't wholly before `pos`.
+    let i = 0u64
+    let end = edits.len()
+    while i < end {
+        let mid = (i + end) / 2
+        let past = if edits[mid].from == edits[mid].to { pos > edits[mid].from } else { pos >= edits[mid].to }
+        if past { i = mid + 1 } else { end = mid }
+    }
+    let (put, took) = moved[i]
+    if i == edits.len() || pos < edits[i].from { return pos + put - took }
+    let from = edits[i].from
+    let to = edits[i].to
+    let len = edits[i].text.len()
+    let start = from + put - took
+    if from < to {
+        if len == 0 || pos == from { return start }
+        let was = s.slice(old, from, to)
+        if char_count(was) == char_count(edits[i].text) {
+            let chars = char_count(was.view_of()[0..pos - from])
+            let at = 0u64
+            for _ in 0..chars { at += decode(edits[i].text.view_of()[at..len]).len }
+            return start + at
+        }
+    }
+    if after { start + len } else { start }
+}
+
+pub fn Range.map(r: Range, s: Store, old: u32, edits: Vec<Edit>, moved: Vec<(u64, u64)>) -> Range {
     if edits.len() == 0 { return r }
     Range.new(
-        map_position(s, old, edits, r.anchor, r.anchor <= r.head),
-        map_position(s, old, edits, r.head, r.head <= r.anchor),
+        map_position(s, old, edits, moved, r.anchor, r.anchor <= r.head),
+        map_position(s, old, edits, moved, r.head, r.head <= r.anchor),
     )
 }
 
-/// Applies `edits` and returns the new text.
+/// Applies `edits`, which are in order and don't overlap, and returns the new text.
 pub fn Store.edit(mut s: Store, root: u32, edits: Vec<Edit>) -> u32 {
+    if edits.len() > 16 {
+        // Each edit made by itself leaves a few new chunks behind, so where there are about as many
+        // edits as chunks, it takes less time and far less memory to make that stretch afresh.
+        let from = edits[0].from
+        let to = edits[edits.len() - 1].to
+        if (to - from) / edits.len() < CHUNK_MAX * 2 {
+            let was = s.slice(root, from, to)
+            let now: Vec<u8> = Vec.with_capacity<u8>(was.len())
+            let at = from
+            for e in edits {
+                now.push_bytes(was.view_of()[at - from..e.from - from])
+                now.append_copy(e.text)
+                at = e.to
+            }
+            let (a, rest) = s.split(root, from)
+            let (_, b) = s.split(rest, to - from)
+            let mid = s.build(now)
+            let am = s.join(a, mid)
+            return s.join(am, b)
+        }
+    }
     let out = root
     let i = edits.len()
     while i > 0 {

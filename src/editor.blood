@@ -118,7 +118,10 @@ pub fn Editor.apply(mut e: Editor, edits: Vec<Edit>, select: Option<Vec<Range>>)
     let ranges: Vec<Range> = []
     match select {
         .Some(given) => for r in given { ranges.push(r) }
-        .None => for r in e.selection.ranges { ranges.push(r.map(e.store, old, edits)) }
+        .None => {
+            let moved = shifts(edits)
+            for r in e.selection.ranges { ranges.push(r.map(e.store, old, edits, moved)) }
+        }
     }
     e.select(ranges, primary)
 }
@@ -946,8 +949,9 @@ priv fn Editor.delete_in_insert(mut e: Editor, forward: bool, f: (Store, u32, Ra
     for x in edits { removed += x.to - x.from }
     let end = len - removed + (if pad { e.eol().len() } else { 0 })
     let mapped: Vec<Range> = []
+    let moved = shifts(edits)
     for i in 0..ranges.len() {
-        let r = ranges[i].map(e.store, e.root, edits)
+        let r = ranges[i].map(e.store, e.root, edits, moved)
         mapped.push(if at_end[i] { Range.new(r.anchor, end) } else { r })
     }
     e.apply(edits, .Some(move mapped))

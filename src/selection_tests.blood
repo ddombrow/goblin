@@ -1,0 +1,84 @@
+namespace goblin
+
+/// The same, walking every edit.
+priv fn naive_position(s: Store, old: u32, edits: Vec<Edit>, pos: u64, after: bool) -> u64 {
+    let shift_in = 0u64
+    let shift_out = 0u64
+    for e in edits {
+        if pos < e.from { break }
+        let start = e.from + shift_in - shift_out
+        if e.from == e.to {
+            if pos == e.from { return if after { start + e.text.len() } else { start } }
+        } else if pos < e.to {
+            if e.text.len() == 0 || pos == e.from { return start }
+            let was = s.slice(old, e.from, e.to)
+            if char_count(was) == char_count(e.text) {
+                let chars = char_count(was.view_of()[0..pos - e.from])
+                let at = 0u64
+                for _ in 0..chars { at += decode(e.text.view_of()[at..e.text.len()]).len }
+                return start + at
+            }
+            return if after { start + e.text.len() } else { start }
+        }
+        shift_in += e.text.len()
+        shift_out += e.to - e.from
+    }
+    pos + shift_in - shift_out
+}
+
+priv fn next(mut r: u64, n: u64) -> u64 { r = (r * 1103515245 + 12345) % 2147483648; r / 1024 % n }
+
+test "positions follow random edits" (seed: u64) {
+    let rng = seed % 1000003 * 7919 + 12345
+    let s = Store.new()
+    let text: Vec<u8> = []
+    for _ in 0..60 { text.append_copy(std.bytes.of_str(if next(mut rng, 4) == 0 { "\u{e9}" } else { "a" })) }
+    let root = s.build(text)
+    let edits: Vec<Edit> = []
+    let at = 0u64
+    for _ in 0..next(mut rng, 12) {
+        let from = at + next(mut rng, 6)
+        let to = from + next(mut rng, 4)
+        if to > text.len() { break }
+        let put: Vec<u8> = []
+        for _ in 0..next(mut rng, 4) { put.append_copy(std.bytes.of_str(if next(mut rng, 3) == 0 { "\u{e9}" } else { "b" })) }
+        edits.push(Edit { from, to, text: move put })
+        at = to
+    }
+    let moved = shifts(edits)
+    for pos in 0..text.len() + 1 {
+        assert map_position(s, root, edits, moved, pos, true) == naive_position(s, root, edits, pos, true)
+        assert map_position(s, root, edits, moved, pos, false) == naive_position(s, root, edits, pos, false)
+    }
+}
+
+test "many edits at once" (seed: u64) {
+    let rng = seed % 1000003 * 7919 + 12345
+    let s = Store.new()
+    let text: Vec<u8> = []
+    for i in 0..20000u64 { text.push(if i % 17 == 0 { '\n' } else { 'a' + (i % 23).to_u8() }) }
+    let root = s.build(text)
+    // Close together, or too far apart to be worth making afresh.
+    for gap in [3u64, 300, 6000] {
+        let edits: Vec<Edit> = []
+        let want: Vec<u8> = []
+        let at = 0u64
+        while true {
+            let from = at + next(mut rng, gap)
+            let to = from + next(mut rng, 5)
+            if to > text.len() { break }
+            want.append_copy(text.slice(at, from))
+            let put: Vec<u8> = []
+            for _ in 0..next(mut rng, 4) { put.push('X') }
+            want.append_copy(put)
+            edits.push(Edit { from, to, text: move put })
+            at = to
+        }
+        want.append_copy(text.slice(at, text.len()))
+        let new = s.edit(root, edits)
+        assert s.slice(new, 0, s.len(new)) == want
+        assert s.lines(new) == count_newlines(want) + 1
+        assert depth_ok(s, new)
+        assert s.slice(root, 0, text.len()) == text
+    }
+}
