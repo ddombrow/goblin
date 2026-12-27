@@ -15,7 +15,7 @@ Without `GOBLIN_PLUGINS`, plugins are the `.wasm` files in `~/.config/goblin/plu
 
 Selections, motions, editing, registers, undo and insert mode follow Helix, and are checked against Helix's own
 integration tests. `src/keymap.blood` lists every key. Not there yet: search and regex selection, match mode (`m`),
-macros, comments, several files at once, pickers, LSP, per-language settings, the mouse.
+macros, several files at once, pickers, LSP, per-language settings, the mouse.
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:recover`, and any plugin's. `!` forces.
 
@@ -23,8 +23,10 @@ Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after 
 
 ## Plugins
 
-A plugin is a Roc app that lists its `commands` and has a `run` function from what is selected to a list of actions;
-see `plugins/tidy.roc`. It runs as WebAssembly inside goblin, with no access to files or the network, a memory limit,
+A plugin is a Roc app that lists its `commands` and has a `run` function from some text to a list of actions. An
+`OnSelections` command gets the text of each selection (see `plugins/tidy.roc`), an `OnLines` command every line the
+selections touch (see `plugins/comment.roc`, which is `Ctrl-c` and `Space c`). `roc test plugins/comment.roc` runs a
+plugin's own tests. It runs as WebAssembly inside goblin, with no access to files or the network, a memory limit,
 and a step limit that stops a runaway one within seconds. Rebuild one and the next command uses the new version.
 
 ## Syntax colours

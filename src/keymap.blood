@@ -22,6 +22,7 @@ pub enum Cmd {
     ContentsNext, ContentsPrev, Trim, Align, Indent, Unindent, Join, JoinSpace,
     Undo, Redo, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, CommandLine,
+    ToggleComments,
     DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
 }
 
@@ -56,7 +57,7 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "v" => if mode == .Select { .NormalMode } else { .SelectMode }
         "esc" => .NormalMode
         "G" => .GotoLine
-        "g" | "z" | "[" | "]" => .Prefix
+        "g" | "z" | "[" | "]" | "space" => .Prefix
         ":" => .CommandLine
         "i" => .Insert
         "I" => .InsertLineStart
@@ -100,6 +101,7 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "\"" => .Register
         "C-b" | "pageup" => .PageUp
         "C-f" | "pagedown" => .PageDown
+        "C-c" => .ToggleComments
         "C-u" => .HalfUp
         "C-d" => .HalfDown
         _ => .Nothing
@@ -118,6 +120,7 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             _ => .Nothing
         }
         "z" => match key { "z" | "c" => .ViewCenter, "t" => .ViewTop, "b" => .ViewBottom, _ => .Nothing }
+        "space" => match key { "c" => .ToggleComments, _ => .Nothing }
         "]" => match key { "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
         "[" => match key { "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
         _ => .Nothing

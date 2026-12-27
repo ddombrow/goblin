@@ -9,7 +9,7 @@ typedef struct { RocStr *items; size_t len; size_t cap; } RocList;
 extern RocList goblin_commands(void);
 extern RocList goblin_run(RocList input);
 
-#define API_VERSION 1
+#define API_VERSION 2
 #define SMALL 0x80000000u
 
 // Memory is handed out in a line and all of it is taken back before the next call.

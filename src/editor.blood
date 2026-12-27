@@ -330,6 +330,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .ViewCenter => { let l = e.main_line(); e.top = if l > e.height / 2 { l - e.height / 2 } else { 0 } }
         .ViewBottom => { let l = e.main_line(); e.top = if l + 1 > e.height { l + 1 - e.height } else { 0 } }
         .CommandLine => e.prompt = .Some("")
+        .ToggleComments => e.requests.push(.Plugin { name: "comment", arg: "" })
         .DeleteBack => e.delete_back()
         .DeleteForward => e.delete_in_insert(true) { s, t, r => (r.cursor(s, t), s.skip_graphemes(t, r.cursor(s, t), n)) }
         .DeleteWordBack => e.delete_in_insert(false) { s, t, r =>
@@ -702,7 +703,7 @@ priv fn Editor.align(mut e: Editor) {
     e.exit_select()
 }
 
-priv fn Editor.touched_lines(e: Editor) -> Vec<u64> {
+pub fn Editor.touched_lines(e: Editor) -> Vec<u64> {
     let out: Vec<u64> = []
     for r in e.selection.ranges {
         let (a, b) = r.lines(e.store, e.root)

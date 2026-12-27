@@ -11,6 +11,7 @@ pub struct Selection { pub ranges: Vec<Range>, pub primary: u64 }
 
 /// Replaces `from..to` with `text`. A list of edits is in order, doesn't overlap, and gives every
 /// position in the text as it was before any of them.
+@derive(Eq, Show)
 pub struct Edit { pub from: u64, pub to: u64, pub text: Vec<u8> }
 
 pub fn Range.new(anchor: u64, head: u64) -> Range { Range { anchor, head } }

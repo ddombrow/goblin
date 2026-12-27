@@ -3,15 +3,15 @@ app [commands, run] { pf: platform "platform/main.roc" }
 import pf.Editor
 
 ## Select some text in goblin and type `:sort`, `:shout` or `:surround <<`.
-commands : List(Str)
-commands = ["sort", "shout", "surround", "tidy-info"]
+commands : List(Editor.Command)
+commands = [OnSelections("sort"), OnSelections("shout"), OnSelections("surround"), OnSelections("tidy-info")]
 
 run : Editor.Context -> List(Editor.Action)
 run = |ctx| match ctx.command {
-	"sort" => [Replace(ctx.selections.map(sort_lines)), Status("sorted")]
-	"shout" => [Replace(ctx.selections.map(|text| text.with_ascii_uppercased()))]
-	"surround" => [Replace(ctx.selections.map(|text| "${ctx.arg}${text}${ctx.arg}"))]
-	_ => [Status("${ctx.path}: ${ctx.selections.len().to_str()} selections")]
+	"sort" => [Replace(ctx.texts.map(sort_lines)), Status("sorted")]
+	"shout" => [Replace(ctx.texts.map(|text| text.with_ascii_uppercased()))]
+	"surround" => [Replace(ctx.texts.map(|text| "${ctx.arg}${text}${ctx.arg}"))]
+	_ => [Status("${ctx.path}: ${ctx.texts.len().to_str()} selections")]
 }
 
 sort_lines : Str -> Str

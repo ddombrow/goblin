@@ -18,9 +18,31 @@ test "actions" {
 test "a plugin's replacements are one undo step" {
     let e = Editor.new(std.bytes.of_str("one two\n"))
     e.select([Range.new(0, 3), Range.new(4, 7)], 0)
-    e.perform([.Replace { texts: ["1", "twenty"] }, .Status { text: "ok" }])
+    e.perform([.Replace { texts: ["1", "twenty"] }, .Status { text: "ok" }], e.selected_spans(), false)
     assert lossy(e.text()) == "1 twenty\n"
     assert e.selection.ranges[1] == Range.new(2, 8)
     e.keys("u")
     assert lossy(e.text()) == "one two\n"
+}
+
+test "a command on lines gets whole lines and leaves the cursors on their text" {
+    let e = Editor.new(std.bytes.of_str("  one\r\n  two\nx"))
+    // On the `n` of one, and from the `w` of two to the end.
+    e.select([Range.new(3, 4), Range.new(10, 14)], 0)
+    let spans = e.touched_spans()
+    assert spans == [(0, 5), (7, 12), (13, 14)]
+    e.perform([.Replace { texts: ["  // one", "  // two", "// x"] }], spans, true)
+    assert lossy(e.text()) == "  // one\r\n  // two\n// x"
+    assert e.selection.ranges[0] == Range.new(6, 7)
+    assert lossy(e.text())[e.selection.ranges[1].from()..e.selection.ranges[1].to()] == "wo\n// x"
+    e.keys("u")
+    assert lossy(e.text()) == "  one\r\n  two\nx"
+}
+
+test "smallest edit" {
+    assert smallest_edit(5, "a", "a") is .None
+    assert smallest_edit(5, "  a", "  // a") == .Some(Edit { from: 7, to: 7, text: std.bytes.of_str("// ") })
+    // These share a first byte, or a last one, but no character.
+    assert smallest_edit(0, "\u{e9}", "\u{e8}") == .Some(Edit { from: 0, to: 2, text: std.bytes.of_str("\u{e8}") })
+    assert smallest_edit(0, "\u{e9}", "\u{129}") == .Some(Edit { from: 0, to: 2, text: std.bytes.of_str("\u{129}") })
 }

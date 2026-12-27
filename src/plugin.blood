@@ -20,7 +20,7 @@ extern service Wasm {
     fn copy_out(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy"
 }
 
-priv const API_VERSION: u32 = 1
+priv const API_VERSION: u32 = 2
 /// Where a runaway plugin is stopped, in wasm3's weighted steps. Calls weigh a lot, so this is a
 /// second or two of a tight loop but sorts tens of thousands of lines.
 priv const MAX_STEPS: u64 = 300000000000
@@ -28,10 +28,14 @@ priv const MAX_MEMORY: u64 = 268435456
 priv const LIMIT_MEMORY: i32 = 0
 priv const LIMIT_STEPS: i32 = 2
 
+/// `on_lines` commands get every line the selections touch, others get the selections.
+@derive(Eq, Show)
+pub struct PluginCommand { pub name: str, pub on_lines: bool }
+
 pub struct Plugin {
     pub path: str
     pub modified: i64
-    pub commands: Vec<str>
+    pub commands: Vec<PluginCommand>
     /// Why it couldn't be loaded, if it couldn't.
     pub problem: str = ""
     priv runtime: u64 = 0
@@ -143,7 +147,13 @@ priv fn boot(mut p: Plugin, env: u64, cell: u64) needs { Wasm } fails { PluginFa
     ok(Wasm.load(p.runtime, p.module))?
     if call(p, cell, c"plugin_api", [])? != API_VERSION { fail PluginFault { why: "it was built for another version of goblin" } }
     let at = call(p, cell, c"plugin_commands", [])?
-    p.commands = read_list(p, cell, at)?
+    let commands: Vec<PluginCommand> = []
+    for c in read_list(p, cell, at)? {
+        if c.starts_with("lines ") { commands.push(PluginCommand { name: c[6..c.len()].clone(), on_lines: true }) }
+            else if c.starts_with("selections ") { commands.push(PluginCommand { name: c[11..c.len()].clone(), on_lines: false }) }
+            else { fail PluginFault { why: "it returned a broken command" } }
+    }
+    p.commands = move commands
 }
 
 /// Loads what is new or has changed in the plugin directory, and drops what is gone.
@@ -175,14 +185,22 @@ priv fn Plugins.load(mut all: Plugins, path: str) needs { Wasm, std.sys.Fs } fai
     }
 }
 
+/// The command called `name`, if a plugin has it.
+pub fn Plugins.find(all: Plugins, name: str) -> Option<PluginCommand> {
+    for p in all.loaded { for c in p.commands { if c.name == name { return .Some(c.clone()) } } }
+    .None
+}
+
 /// Runs `command` in the plugin that has it. `None` if no plugin does.
-pub fn Plugins.run(mut all: Plugins, command: str, arg: str, path: str, selections: Vec<str>) -> Option<Vec<Action>>
+pub fn Plugins.run(mut all: Plugins, command: str, arg: str, path: str, texts: Vec<str>) -> Option<Vec<Action>>
     needs { Wasm } fails { PluginFault }
 {
     for i in 0..all.loaded.len() {
-        if !all.loaded[i].commands.contains(command) { continue }
+        let has = false
+        for c in all.loaded[i].commands { if c.name == command { has = true } }
+        if !has { continue }
         let input: Vec<str> = [command.clone(), arg.clone(), path.clone()]
-        for s in selections { input.push(s.clone()) }
+        for s in texts { input.push(s.clone()) }
         let bytes = pack(input)
         let p = all.loaded[i]
         ok(Wasm.limit(p.runtime, LIMIT_STEPS, MAX_STEPS))?
@@ -200,11 +218,13 @@ pub fn Plugins.run(mut all: Plugins, command: str, arg: str, path: str, selectio
 /// Runs a plugin command on the editor. What it does is one undo step.
 pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) needs { Wasm, std.sys.Fs } {
     all.refresh()
+    let on_lines = if all.find(name) is .Some(c) { c.on_lines } else { false }
+    let spans = if on_lines { e.touched_spans() } else { e.selected_spans() }
     let texts: Vec<str> = []
-    for r in e.selection.ranges { texts.push(e.store.string(e.root, r.from(), r.to())) }
+    for (from, to) in spans { texts.push(e.store.string(e.root, from, to)) }
     try {
         match all.run(name, arg, e.path, texts)? {
-            .Some(actions) => e.perform(actions)
+            .Some(actions) => e.perform(actions, spans, on_lines)
             .None => {
                 let broken = ""
                 for p in all.loaded { if p.problem != "" { broken = " (${p.path}: ${p.problem})" } }
@@ -214,14 +234,56 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) n
     } catch { PluginFault { why } => e.complain("$name failed: $why") }
 }
 
-pub fn Editor.perform(mut e: Editor, actions: Vec<Action>) {
+pub fn Editor.selected_spans(e: Editor) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for r in e.selection.ranges { out.push((r.from(), r.to())) }
+    out
+}
+
+/// Every line the selections touch, without its ending.
+pub fn Editor.touched_spans(e: Editor) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for line in e.touched_lines() { out.push((e.store.line_start(e.root, line), e.store.line_end(e.root, line))) }
+    out
+}
+
+/// The change from `old`, which is at `at`, to `new`, without what they have in common at the ends.
+pub fn smallest_edit(at: u64, old: str, new: str) -> Option<Edit> {
+    if old == new { return .None }
+    let a = std.bytes.of_str(old)
+    let b = std.bytes.of_str(new)
+    let most = std.num.min(a.len(), b.len())
+    let head = 0u64
+    while head < most && a[head] == b[head] { head += 1 }
+    // Not inside a character.
+    while head > 0 && ((head < a.len() && a[head] & 0xC0 == 0x80) || (head < b.len() && b[head] & 0xC0 == 0x80)) { head -= 1 }
+    let tail = 0u64
+    while tail < most - head && a[a.len() - tail - 1] == b[b.len() - tail - 1] { tail += 1 }
+    while tail > 0 && a[a.len() - tail] & 0xC0 == 0x80 { tail -= 1 }
+    .Some(Edit { from: at + head, to: at + a.len() - tail, text: b[head..b.len() - tail].to_vec() })
+}
+
+/// Does what a plugin asked. `spans` is where the texts it was given are.
+pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, on_lines: bool) {
+    let replaced = false
     for a in actions {
         match a {
             .Status { text } => e.say(text.clone())
             .Insert { text } => e.insert_text(text)
             .Replace { texts } => {
-                if texts.len() != e.selection.ranges.len() { e.complain("the plugin returned ${texts.len()} texts for ${e.selection.ranges.len()} selections"); break }
+                if replaced { e.complain("the plugin replaced the text twice"); break }
+                if texts.len() != spans.len() { e.complain("the plugin returned ${texts.len()} texts for ${spans.len()} ${if on_lines { "lines" } else { "selections" }}"); break }
+                replaced = true
                 let edits: Vec<Edit> = []
+                if on_lines {
+                    // The selections stay on the text they were on.
+                    for i in 0..texts.len() {
+                        let (from, to) = spans[i]
+                        if smallest_edit(from, e.store.string(e.root, from, to), texts[i]) is .Some(edit) { edits.push(edit) }
+                    }
+                    if edits.len() > 0 { e.apply(edits, .None) }
+                    continue
+                }
                 let ranges: Vec<Range> = []
                 let end = 0u64
                 let last = 0u64

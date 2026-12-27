@@ -1,6 +1,6 @@
 platform ""
 	requires {
-		commands : List(Str),
+		commands : List(Editor.Command),
 		run : Editor.Context -> List(Editor.Action)
 	}
 	exposes [Editor]
@@ -17,14 +17,17 @@ platform ""
 import Editor
 
 commands_for_host : {} -> List(Str)
-commands_for_host = |{}| commands
+commands_for_host = |{}| commands.map(|command| match command {
+	OnSelections(name) => "selections ${name}"
+	OnLines(name) => "lines ${name}"
+})
 
 # The editor and the plugin only ever pass each other a list of strings. Here is where that
 # becomes the types plugins see.
 run_for_host : List(Str) -> List(Str)
 run_for_host = |input| match input {
-	[command, arg, path, .. as selections] =>
-		run({ command, arg, path, selections }).map(encode).join()
+	[command, arg, path, .. as texts] =>
+		run({ command, arg, path, texts }).map(encode).join()
 	_ => []
 }
 
