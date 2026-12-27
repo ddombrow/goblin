@@ -228,6 +228,7 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) n
             .None => {
                 let broken = ""
                 for p in all.loaded { if p.problem != "" { broken = " (${p.path}: ${p.problem})" } }
+                if all.loaded.len() == 0 { broken = " (there are no plugins in ${all.dir})" }
                 e.complain("no such command: $name$broken")
             }
         }

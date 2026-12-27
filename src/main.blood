@@ -1,21 +1,27 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .wasm files in $$GOBLIN_PLUGINS, or ~/.config/goblin/plugins.\n"
+priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .wasm files in $$GOBLIN_PLUGINS, ~/.config/goblin/plugins,\nor else plugins/build beside the program.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 
-priv fn plugin_dir() -> str needs { std.sys.Env } {
+priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return d }
-    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) { return "$d/goblin/plugins" }
-    "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config/goblin/plugins"
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
+    let own = "$config/goblin/plugins"
+    if std.sys.Fs.exists(own) catch { std.sys.IoError { .. } => false } { return own }
+    "${program_dir()}/plugins/build"
+}
+
+priv fn program_dir() -> str needs { std.sys.Fs } {
+    let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => "" }
+    exe[0..exe.rfind("/") ?? 0].clone()
 }
 
 /// Where the grammars are: next to the program unless told otherwise.
 priv fn grammar_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty("GOBLIN_RUNTIME") is .Some(d) { return "$d/grammars" }
-    let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => "" }
-    "${exe[0..exe.rfind("/") ?? 0]}/runtime/grammars"
+    "${program_dir()}/runtime/grammars"
 }
 
 /// The colours for the open file: one if there is a grammar for it, else none.
@@ -79,6 +85,9 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
             let (from, to) = e.visible()
             syntax[0].update(e)
             tones = syntax[0].tones(from, to)
+        } else if e.path.ends_with(".roc") {
+            let (from, to) = e.visible()
+            tones = roc_tones(e.store.slice(e.root, from, to))
         }
         draw(mut screen.grid, e, tones)
         let look = if e.prompt is .Some(_) { Mode.Insert } else { e.mode }

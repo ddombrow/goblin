@@ -7,12 +7,14 @@ A modal terminal editor with Helix's keys, written in [Blood](https://github.com
 ./build.sh            # the editor and the plugins
 ./build.sh test       # and run all the tests
 ./build.sh install    # and link them into ~/.local/bin and ~/.config/goblin/plugins
-GOBLIN_PLUGINS=plugins/build ./goblin FILE    # to run it without installing
+./goblin FILE         # to run it without installing
 ```
 
 This needs Blood 0.0.25 in `.tools/blood`, and `roc` and `clang`. The first build downloads a few Blood packages.
-`./blood build goblin.main -o goblin` builds just the
-editor, and `plugins/build.sh comment.roc` just one plugin.
+`./blood build goblin.main -o goblin` builds just the editor, and `plugins/build.sh comment.roc` just one plugin.
+
+Plugins are the `.wasm` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
+`plugins/build` beside the program.
 
 ## What works
 
@@ -34,11 +36,12 @@ and a step limit that stops a runaway one within seconds. Rebuild one and the ne
 
 ## Syntax colours
 
-Blood, C, Go, JSON and JavaScript, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it
+Blood, C, Go, JSON, JavaScript and Roc. All but Roc use Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it
 with one thing added: the scanner that Blood's own grammar needs (`scanner_blood.blood`). `tools/grammars/build.py` turns a grammar's
 generated C into a table in `runtime/grammars`. Grammars that need their own scanner, such as Rust and Python, need
 that scanner written in Blood first. The package stops at the first syntax error, so `src/syntax.blood` parses
-in pieces, starting again after each one.
+in pieces, starting again after each one. Roc is coloured a line at a time by
+`src/roc_syntax.blood`, which needs no grammar.
 
 `tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
 repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.

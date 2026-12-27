@@ -6,9 +6,15 @@ priv fn tones_of(name: str, text: str) -> str needs { std.sys.Fs } fails { std.s
     if load_syntax("runtime/grammars", name)? is .Some(found) {
         let list: Vec<Syntax> = [found]
         list[0].update(e)
-        for t in list[0].tones(0, text.len()) {
-            out.push(match t { .Plain => ".", .Comment => "#", .Keyword => "k", .Text => "s", .Constant => "c", .Function => "f", .Type => "t", .Attribute => "a", .Special => "!" })
-        }
+        out = letters(list[0].tones(0, text.len()))
+    }
+    out
+}
+
+priv fn letters(tones: Vec<Tone>) -> str {
+    let out = ""
+    for t in tones {
+        out.push(match t { .Plain => ".", .Comment => "#", .Keyword => "k", .Text => "s", .Constant => "c", .Function => "f", .Type => "t", .Attribute => "a", .Special => "!" })
     }
     out
 }
@@ -46,4 +52,23 @@ test "a mistake in a Blood function leaves the rest of it coloured" {
         assert tones_of("a.blood", "fn a() {\n if y {\n 4\n}\nfn b() { 5 }")?
             == "kk........kk......c......f.....c.."
     }
+}
+
+priv fn roc(text: str) -> str { letters(roc_tones(std.bytes.of_str(text))) }
+
+test "Roc's colours" {
+    assert roc("run : A -> B # x") == "fff...t....t.###"
+    assert roc("f! = |x| x.map(2)") == "ff.........fff.c."
+    assert roc("x = Str.if(1.5) != 0x1F") == "....ttt.ff.ccc.....cccc"
+    assert roc("app [a] { pf: platform \"p\" }") == "kkk...........kkkkkkkk.sss.."
+    // Only words in a header.
+    assert roc("package = app") == "............."
+    assert roc("x = if a.in True else 'b'") == "....kk......cccc.kkkk.sss"
+}
+
+test "Roc's strings" {
+    assert roc("\"a$${ {b}.f(\"c\") }\\n#\" 1") == "ss!!.....f.sss..!ccss.c"
+    // To the end of the line, whatever is in it, and no further.
+    assert roc("\\\\a\"#$${1}#\nif") == "sssss!!c!s.kk"
+    assert roc("\"open\nif") == "sssss.kk"
 }
