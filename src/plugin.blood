@@ -11,6 +11,8 @@ priv const PLUGIN_TIMEOUT_NS: u64 = 2000000000
 priv const TONES_TIMEOUT_NS: u64 = 500000000
 /// More than this from a plugin is a mistake.
 priv const MAX_ANSWER: u64 = 268435456
+/// The same for why it failed.
+priv const MAX_REASON: u64 = 65536
 /// The exit code that means stderr says why.
 priv const EXPLAINED: u8 = 3
 
@@ -61,7 +63,7 @@ priv fn ask(path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs
         try { child.write_all(input)? } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut { fail std.sys.io(kind, path) } }
         child.close_stdin()
         while child.read_stdout_some(mut out)? > 0 { if out.len() > MAX_ANSWER { fail std.sys.io(.Invalid, path) } }
-        while child.read_stderr_some(mut err)? > 0 {}
+        while child.read_stderr_some(mut err)? > 0 { if err.len() > MAX_REASON { fail std.sys.io(.Invalid, path) } }
         ""
     } catch {
         std.sys.IoError { kind, .. } => if kind == .TimedOut { "it took too long" } else if kind == .Invalid { "it returned too much" } else { why(kind) }
@@ -109,9 +111,10 @@ pub fn pack(list: Vec<str>) -> Vec<u8> {
 pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
     let out: Vec<Action> = []
     let i = 0u64
-    while i + 1 < list.len() {
+    while i < list.len() {
+        if i + 1 == list.len() { fail PluginFault { why: "it returned a broken action" } }
         let n = std.num.parse_u64(list[i + 1]) ?? std.u64.MAX
-        if n > list.len() - i - 2 { fail PluginFault { why: "it returned a broken action" } }
+        if n > list.len() - i - 2 || (list[i] != "replace" && n != 1) { fail PluginFault { why: "it returned a broken action" } }
         match list[i] {
             "replace" => { let texts: Vec<str> = []; for k in 0..n { texts.push(list[i + 2 + k].clone()) }; out.push(.Replace { texts }) }
             "insert" => out.push(.Insert { text: list[i + 2].clone() })
@@ -140,16 +143,18 @@ pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>) -> Vec<PluginComm
 /// Asks what is new or has changed in the plugin directory for its commands, and drops what is gone.
 pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let found: Vec<Plugin> = []
-    try {
-        for f in std.sys.Fs.list(all.dir)? {
-            if !f.name.ends_with(".plugin") { continue }
-            let path = "${all.dir}/${f.name}"
-            let modified = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns
-            let known: Option<Plugin> = .None
-            for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
-            found.push(known ?? inspect(path, modified))
-        }
-    } catch { std.sys.IoError { .. } => {} }
+    let names: Vec<str> = []
+    try { for f in std.sys.Fs.list(all.dir)? { if f.name.ends_with(".plugin") { names.push(f.name.clone()) } } } catch { std.sys.IoError { .. } => {} }
+    // Where two have the same command, it's the first by name.
+    names.sort()
+    for name in names {
+        let path = "${all.dir}/$name"
+        // One that can't be read, such as a dead link, doesn't stop the others.
+        let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
+        let known: Option<Plugin> = .None
+        for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
+        found.push(known ?? inspect(path, modified))
+    }
     all.loaded = move found
 }
 
@@ -186,7 +191,13 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) n
     let on_lines = if all.find(name) is .Some(c) { c.on_lines } else { false }
     let spans = if on_lines { e.touched_spans() } else { e.selected_spans() }
     let texts: Vec<str> = []
-    for (from, to) in spans { texts.push(e.store.string(e.root, from, to)) }
+    for (from, to) in spans {
+        let raw = e.store.slice(e.root, from, to)
+        let text = lossy(raw)
+        // A plugin only takes text, so bytes that aren't would come back as something else.
+        if std.bytes.of_str(text) != raw { e.complain("can't: there are bytes that aren't UTF-8 in there"); return }
+        texts.push(move text)
+    }
     try {
         match all.run(name, arg, e.path, texts)? {
             .Some(actions) => e.perform(actions, spans, on_lines)
@@ -214,12 +225,13 @@ priv fn tone_letter(c: u8) -> Tone {
     }
 }
 
-/// The tone of each byte of `text`, which is whole lines of the file, if a plugin has colours for
+/// The tone of each byte of `raw`, which is whole lines of the file, if a plugin has colours for
 /// it. Asks again only when the text or the plugin has changed.
-pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, text: str) -> Vec<Tone> needs { std.sys.Process, std.sys.Fs } {
+pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<Tone> needs { std.sys.Process, std.sys.Fs } {
     let dot = e.path.rfind(".") ?? return []
     let ending = e.path[dot + 1..e.path.len()].clone()
     all.refresh()
+    let text = lossy(raw)
     for i in 0..all.loaded.len() {
         if all.loaded[i].problem != "" || !all.loaded[i].syntaxes.contains(ending) { continue }
         let wanted = "${all.loaded[i].path} ${all.loaded[i].modified} $text"
@@ -238,6 +250,19 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, text: str) -> Vec<To
         } catch {
             // Left alone until it is rebuilt.
             PluginFault { why } => { all.loaded[i].problem = why.clone(); e.complain("no colours, the plugin failed: $why"); return [] }
+        }
+        // A byte that isn't UTF-8 was three in the text.
+        if text.len() != raw.len() {
+            let own: Vec<Tone> = []
+            let at = 0u64
+            let k = 0u64
+            while k < raw.len() {
+                let c = decode(raw[k..raw.len()])
+                for b in 0..c.len { own.push(out[at + b]) }
+                at += if c.code == 0xFFFD { 3 } else { c.len }
+                k += c.len
+            }
+            out = move own
         }
         all.tones = out.clone()
         all.tones_of = move wanted
@@ -277,15 +302,24 @@ pub fn smallest_edit(at: u64, old: str, new: str) -> Option<Edit> {
 
 /// Does what a plugin asked. `spans` is where the texts it was given are.
 pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, on_lines: bool) {
-    let replaced = false
+    // The texts are for what `spans` had in it, so nothing may have changed by then.
+    let changed = false
+    for a in actions {
+        match a {
+            .Status { .. } => {}
+            .Insert { .. } => changed = true
+            .Replace { texts } => {
+                if changed { e.complain("the plugin replaced the text after changing it"); return }
+                if texts.len() != spans.len() { e.complain("the plugin returned ${texts.len()} texts for ${spans.len()} ${if on_lines { "lines" } else { "selections" }}"); return }
+                changed = true
+            }
+        }
+    }
     for a in actions {
         match a {
             .Status { text } => e.say(text.clone())
             .Insert { text } => e.insert_text(text)
             .Replace { texts } => {
-                if replaced { e.complain("the plugin replaced the text twice"); break }
-                if texts.len() != spans.len() { e.complain("the plugin returned ${texts.len()} texts for ${spans.len()} ${if on_lines { "lines" } else { "selections" }}"); break }
-                replaced = true
                 let edits: Vec<Edit> = []
                 if on_lines {
                     // The selections stay on the text they were on.

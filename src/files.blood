@@ -9,8 +9,8 @@ pub struct Seen { pub modified: i64, pub len: u64 }
 pub struct Disk {
     /// `None` when the file didn't exist.
     pub seen: Option<Seen> = .None
-    /// The text in the recovery file we wrote, or 0 if there is none.
-    pub kept: u32 = 0
+    /// The text in the recovery file we wrote, if we did.
+    pub kept: Option<u32> = .None
     priv kept_age: u64 = 0
     /// A recovery file from an earlier session is there. We never touch it until it is dealt with.
     pub leftover: bool = false
@@ -67,10 +67,14 @@ pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool nee
             }
         }
         drop_recovery(e, mut d)
-        e.path = path.clone()
-        d.seen = seen_now(path)?
+        if path != e.path {
+            // The new name may have unsaved work of its own, and the old one's stays with it.
+            e.path = path.clone()
+            d.leftover = std.sys.Fs.exists(recovery_path(path)) catch { std.sys.IoError { .. } => false }
+        }
         e.saved = e.root
-        e.say("wrote $size bytes to $path")
+        e.say("wrote $size bytes to $path${if d.leftover { "; it has unsaved work from an earlier session, see :recover" } else { "" }}")
+        d.seen = seen_now(path)?
         true
     } catch { std.sys.IoError { kind, .. } => { e.complain("couldn't save $path: ${why(kind)}"); false } }
 }
@@ -84,16 +88,16 @@ priv fn write_in_place(path: str, text: Vec<u8>) needs { std.sys.Fs } fails { st
 
 /// Writes the recovery file if there is unsaved work it doesn't have.
 pub fn keep_recovery(mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
-    if e.path == "" || d.leftover || (d.kept == e.root && d.kept_age == e.age) { return }
+    if e.path == "" || d.leftover || (d.kept == .Some(e.root) && d.kept_age == e.age) { return }
     if !e.is_modified() { drop_recovery(e, mut d); return }
-    try { std.sys.Fs.write(recovery_path(e.path), e.text())?; d.kept = e.root; d.kept_age = e.age }
+    try { std.sys.Fs.write(recovery_path(e.path), e.text())?; d.kept = .Some(e.root); d.kept_age = e.age }
         catch { std.sys.IoError { kind, .. } => e.complain("couldn't write the recovery file: ${why(kind)}") }
 }
 
 /// Removes our own recovery file, once it isn't needed.
 pub fn drop_recovery(e: Editor, mut d: Disk) needs { std.sys.Fs } {
-    if d.kept == 0 { return }
-    d.kept = 0
+    if d.kept is .None { return }
+    d.kept = .None
     try { std.sys.Fs.remove(recovery_path(e.path))? } catch { std.sys.IoError { .. } => {} }
 }
 
@@ -107,7 +111,7 @@ pub fn recover(mut e: Editor, mut d: Disk, discard: bool) needs { std.sys.Fs } {
             let end = e.store.len(e.root)
             e.apply([Edit { from: 0, to: end, text: move text }], .Some([Range.point(0)]))
             e.commit()
-            d.kept = e.root
+            d.kept = .Some(e.root)
             d.kept_age = e.age
             e.say("recovered; :w to keep it, or u to go back to the file")
         }

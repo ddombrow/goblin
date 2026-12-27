@@ -779,6 +779,7 @@ priv fn Editor.paste(mut e: Editor, after: bool) {
     let edits: Vec<Edit> = []
     let ranges: Vec<Range> = []
     let shift = 0u64
+    let len = e.len()
     for i in 0..e.selection.ranges.len() {
         let r = e.selection.ranges[i]
         let at = if linewise {
@@ -787,7 +788,18 @@ priv fn Editor.paste(mut e: Editor, after: bool) {
         } else if after { r.to() } else { r.from() }
         let text: Vec<u8> = []
         for _ in 0..e.n() { text.append_copy(values[std.num.min(i, values.len() - 1)]) }
-        ranges.push(Range.new(shift + at, shift + at + text.len()).facing(r))
+        let lead = 0u64
+        if linewise && after && at == len && len > 0 && e.store.byte(e.root, len - 1) != '\n' {
+            // After a last line with no ending: that goes before the text rather than after it, so
+            // the file still has none. (Helix joins the two lines.)
+            if text.len() > 0 && text[text.len() - 1] == '\n' { text.truncate(text.len() - 1) }
+            if text.len() > 0 && text[text.len() - 1] == '\r' { text.truncate(text.len() - 1) }
+            let whole = std.bytes.of_str(e.eol())
+            lead = whole.len()
+            whole.append_copy(text)
+            text = move whole
+        }
+        ranges.push(Range.new(shift + at + lead, shift + at + text.len()).facing(r))
         shift += text.len()
         edits.push(Edit { from: at, to: at, text: move text })
     }
@@ -883,7 +895,8 @@ priv fn Editor.newline(mut e: Editor) {
         let to = if blank { start } else { at }
         last_at = at
         let head = r.head + shift_in + text.len() - shift_out - (to - from)
-        let anchor = if at > r.anchor { r.anchor + shift_in - shift_out } else { r.anchor + shift_in + text.len() - shift_out - (to - from) }
+        // The blanks that go may include the anchor.
+        let anchor = if at > r.anchor { std.num.min(r.anchor, if blank { r.anchor } else { from }) + shift_in - shift_out } else { r.anchor + shift_in + text.len() - shift_out - (to - from) }
         ranges.push(Range.new(anchor, head))
         shift_in += text.len()
         shift_out += to - from
@@ -983,11 +996,11 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "w" | "write" => e.requests.push(.Save { path: move path, force: false })
         "w!" | "write!" => e.requests.push(.Save { path: move path, force: true })
         "wq" | "x" | "write-quit" => { e.requests.push(.Save { path: move path, force: false }); e.requests.push(.Quit) }
-        "wq!" | "x!" => { e.requests.push(.Save { path: move path, force: true }); e.requests.push(.Quit) }
+        "wq!" | "x!" | "write-quit!" => { e.requests.push(.Save { path: move path, force: true }); e.requests.push(.Quit) }
         "q" | "quit" => if e.is_modified() { e.complain("unsaved changes; use :q! to discard them") } else { e.requests.push(.Quit) }
         "q!" | "quit!" => e.requests.push(.Quit)
         "o" | "open" | "e" | "edit" => if arg == "" { e.complain("open what?") } else { e.requests.push(.Open { path: move arg, force: false }) }
-        "o!" | "open!" | "e!" => e.requests.push(.Open { path: move path, force: true })
+        "o!" | "open!" | "e!" | "edit!" => e.requests.push(.Open { path: move path, force: true })
         "recover" => e.requests.push(.Recover { discard: false })
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {

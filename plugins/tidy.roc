@@ -16,9 +16,10 @@ run = |ctx| match ctx.command {
 
 sort_lines : Str -> Str
 sort_lines = |text| {
-	ending = if text.ends_with("\n") "\n" else ""
-	lines = text.drop_suffix("\n").split_on("\n")
-	Str.join_with(lines.sort_with(|a, b| compare(a.to_utf8(), b.to_utf8(), 0)), "\n").concat(ending)
+	eol = if text.contains("\r\n") "\r\n" else "\n"
+	ending = if text.ends_with(eol) eol else ""
+	lines = text.drop_suffix(ending).split_on(eol)
+	Str.join_with(lines.sort_with(|a, b| compare(a.to_utf8(), b.to_utf8(), 0)), eol).concat(ending)
 }
 
 compare : List(U8), List(U8), U64 -> [Before, Same, After]
@@ -28,3 +29,9 @@ compare = |a, b, at| match (a.get(at), b.get(at)) {
 	(Ok(_), Err(_)) => After
 	_ => Same
 }
+
+expect sort_lines("b\na\n") == "a\nb\n"
+expect sort_lines("b\na") == "a\nb"
+expect sort_lines("b\r\na") == "a\r\nb"
+expect sort_lines("ab\na\n\n") == "\na\nab\n"
+expect run({ command: "surround", arg: "*", path: "", texts: ["a", "b"] }) == [Replace(["*a*", "*b*"])]

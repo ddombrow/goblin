@@ -17,7 +17,7 @@ case "${1:-}" in
     "") ;;
     test)
         ./blood test
-        for f in plugins/*.roc; do roc test "$f"; done ;;
+        if command -v roc >/dev/null; then for f in plugins/*.roc; do roc test "$f"; done; fi ;;
     install)
         config=${XDG_CONFIG_HOME:-$HOME/.config}/goblin
         mkdir -p "$HOME/.local/bin" "$config"

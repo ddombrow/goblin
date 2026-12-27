@@ -11,8 +11,8 @@ test "lists of strings cross over intact" {
 test "actions" {
     let list: Vec<str> = ["replace", "2", "a", "b", "status", "1", "done"]
     assert decode_actions(list)? == [.Replace { texts: ["a", "b"] }, .Status { text: "done" }]
-    let bad: Vec<str> = ["replace", "9", "a"]
-    assert (try { let _ = decode_actions(bad)?; false } catch { PluginFault { .. } => true })
+    let bad: Vec<Vec<str>> = [["replace", "9", "a"], ["insert", "0"], ["status", "2", "a", "b"], ["status", "1", "a", "insert"], ["what", "1", "a"]]
+    for b in bad { assert (try { let _ = decode_actions(b)?; false } catch { PluginFault { .. } => true }) }
 }
 
 test "a plugin's replacements are one undo step" {
@@ -79,8 +79,40 @@ test "colours from a plugin" {
         let all = Plugins.new("plugins/build")
         let e = Editor.new([])
         e.path = "a.roc"
-        assert letters(e.plugin_tones(mut all, "if x\n\"\u{e9}\" # c\n")) == "kk...ssss.###.."
+        assert letters(e.plugin_tones(mut all, std.bytes.of_str("if x\n\"\u{e9}\" # c\n"))) == "kk...ssss.###.."
+        // One tone for each byte, even for those that aren't UTF-8.
+        assert letters(e.plugin_tones(mut all, ['"', 0xFF, 0xC3, '"', ' ', 'i', 'f'])) == "ssss.kk"
         e.path = "a.unknown"
-        assert e.plugin_tones(mut all, "if x\n").len() == 0
+        assert e.plugin_tones(mut all, std.bytes.of_str("if x\n")).len() == 0
+    }
+}
+
+test "a plugin can't replace text it has changed" {
+    let e = Editor.new(std.bytes.of_str("one two\n"))
+    e.select([Range.new(0, 3)], 0)
+    for first in [Action.Insert { text: "zz" }, .Replace { texts: ["zz"] }] {
+        e.perform([first.clone(), .Replace { texts: ["1"] }], e.selected_spans(), false)
+        assert lossy(e.text()) == "one two\n" && e.is_error
+    }
+}
+
+test "a plugin isn't given bytes that aren't text" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let e = Editor.new([0xFF, 'a', '\n'])
+        let all = Plugins.new("plugins/build")
+        e.run_plugin(mut all, "comment", "")
+        assert e.text() == [0xFF, 'a', '\n'] && e.is_error
+    }
+}
+
+test "a plugin that can't be read doesn't hide the others" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
+        let dir = "plugins/build/test-dir"
+        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS)?
+        let all = Plugins.new(dir)
+        all.refresh()
+        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
+        assert all.loaded.len() == 2 && all.loaded[0].path.ends_with("b.plugin")
     }
 }

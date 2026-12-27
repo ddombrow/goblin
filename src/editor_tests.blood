@@ -1,0 +1,58 @@
+namespace goblin
+
+/// `keys` with `from..to` of `text` selected.
+priv fn after(text: str, from: u64, to: u64, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.select([Range.new(from, to)], 0)
+    e.keys(keys)
+    e
+}
+
+test "a new line while appending over trailing blanks" {
+    // The selection starts in the blanks that go.
+    assert lossy(after("ab        \n", 8, 9, "a<ret>x").text()) == "ab\nx \n"
+    let e = after("ab          ", 10, 11, "a<ret>")
+    for r in e.selection.ranges { assert r.to() <= e.text().len() && !r.is_backward() }
+    e.keys("x<esc>;d")
+    assert lossy(e.text()) == "ab\n "
+}
+
+test "a paste isn't an answer to a waiting key" {
+    let e = after("a\n", 0, 1, "3f")
+    e.paste_text("b")
+    assert e.wait == .None && e.count == 0
+    e.keys("x")
+    assert lossy(e.text()) == "ba\n"
+}
+
+test "pasting lines after a last line without an ending" {
+    let paste = pasted("foo", "bar\n", "p")
+    assert lossy(paste.text()) == "foo\nbar"
+    assert paste.selection.ranges == [Range.new(4, 7)]
+    paste.keys("u")
+    assert lossy(paste.text()) == "foo"
+    assert lossy(pasted("foo", "bar\n", "2p").text()) == "foo\nbar\nbar"
+    assert lossy(pasted("foo", "\n", "p").text()) == "foo\n"
+    assert lossy(pasted("a\r\nfoo", "bar\r\n", "gep").text()) == "a\r\nfoo\r\nbar"
+    // As ever everywhere else.
+    assert lossy(pasted("foo", "bar\n", "P").text()) == "bar\nfoo"
+    assert lossy(pasted("foo", "bar", "p").text()) == "fbaroo"
+    assert lossy(pasted("foo\n", "bar\n", "p").text()) == "foo\nbar\n"
+    assert lossy(pasted("foo\n", "bar\n", "gep").text()) == "foo\nbar\n"
+    assert lossy(pasted("", "bar\n", "p").text()) == "bar\n"
+
+    // Two cursors on that line, each with a line of its own.
+    let e = Editor.new(std.bytes.of_str("foo"))
+    e.registers.insert("\"", [std.bytes.of_str("a\n"), std.bytes.of_str("b\n")])
+    e.select([Range.new(0, 1), Range.new(2, 3)], 0)
+    e.keys("p")
+    assert lossy(e.text()) == "foo\na\nb"
+}
+
+/// `keys` at the start of `text`, with `yanked` to paste.
+priv fn pasted(text: str, yanked: str, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.registers.insert("\"", [std.bytes.of_str(yanked)])
+    e.keys(keys)
+    e
+}

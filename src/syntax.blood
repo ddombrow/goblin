@@ -56,6 +56,9 @@ pub struct Syntax {
     priv root: u32 = 0
     priv age: u64 = 0
     priv ready: bool = false
+    /// The last tones asked for, and which bytes they are of.
+    priv shown: Vec<Tone> = []
+    priv shown_of: Option<(u64, u64)> = .None
 }
 
 /// The grammar for a file, by its name.
@@ -140,6 +143,7 @@ priv fn in_common(a: [u8], b: [u8]) -> (u64, u64) {
 pub fn Syntax.update(mut x: Syntax, e: Editor) {
     if x.ready && x.root == e.root && x.age == e.age { return }
     x.ready = true
+    x.shown_of = .None
     x.root = e.root
     x.age = e.age
     if e.store.len(e.root) > SYNTAX_MAX { x.text = []; x.pieces = []; x.next = Place { from: 0, line_end: 0, tries: 0 }; return }
@@ -282,6 +286,7 @@ priv fn Syntax.stopped_at(mut x: Syntax, tree: tree_sitter.Tree, len: u64) -> Op
 /// The tone of each byte in `from..to`. When captures overlap the innermost wins, and then the
 /// one from the later pattern, as in Helix.
 pub fn Syntax.tones(mut x: Syntax, from: u64, to: u64) -> Vec<Tone> {
+    if x.shown_of == .Some((from, to)) { return x.shown.clone() }
     let out: Vec<Tone> = Vec.filled<Tone>(if to > from { to - from } else { 0 }, .Plain)
     tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
     for i in 0..x.pieces.len() {
@@ -305,5 +310,7 @@ pub fn Syntax.tones(mut x: Syntax, from: u64, to: u64) -> Vec<Tone> {
             for at in std.num.max(start, from)..std.num.max(std.num.min(end, to), std.num.max(start, from)) { out[at - from] = tone }
         }
     }
+    x.shown = out.clone()
+    x.shown_of = .Some((from, to))
     out
 }

@@ -93,7 +93,7 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
             let w = cell_width(bytes, col, e.tab)
             if col + w > left {
                 if col >= left + width { break }
-                let shown = if bytes[0] == '\t' { " ".repeat(col + w - std.num.max(col, left)) } else if bytes[0] < 0x20 { control(bytes[0]) } else if col < left { " " } else { lossy(bytes) }
+                let shown = if bytes[0] == '\t' { " ".repeat(col + w - std.num.max(col, left)) } else if bytes[0] < 0x20 || bytes[0] == 0x7F { control(bytes[0]) } else if col < left { " " } else { lossy(bytes) }
                 let x = gutter + (if col > left { col - left } else { 0 })
                 terminal.put_str_clipped(mut g, x, row, cols - x, shown, style)
             }
@@ -114,7 +114,7 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
 }
 
 /// A one-cell picture of a control character.
-priv fn control(b: u8) -> str { let s = ""; s.push_char(std.text.Char(0x2400 + b.to_u32())); s }
+priv fn control(b: u8) -> str { let s = ""; s.push_char(std.text.Char(if b == 0x7F { 0x2421 } else { 0x2400 + b.to_u32() })); s }
 
 priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64) {
     let bar = terminal.style_full(.Default, .Default, terminal.ATTR_REVERSE)

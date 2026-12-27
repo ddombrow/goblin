@@ -34,3 +34,57 @@ test "saved text survives tidying and undo" {
     e.keys("3000U")
     assert e.text().len() == 27002
 }
+
+test "an emptied file is kept for recovery too" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one\n"))?
+        let (e, d) = open_file("/a")?
+        e.keys("%d")
+        keep_recovery(mut e, mut d)
+        assert std.sys.Fs.read_text("/.a.goblin-recovery")? == ""
+        assert save_file(mut e, mut d, "/a", false)
+        assert !std.sys.Fs.exists("/.a.goblin-recovery")?
+    }
+}
+
+test "recovery files stay with their names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a", std.bytes.of_str("a\n"))?
+        std.sys.Fs.write("/.a.goblin-recovery", std.bytes.of_str("old a\n"))?
+        std.sys.Fs.write("/.c.goblin-recovery", std.bytes.of_str("old c\n"))?
+        let (e, d) = open_file("/a")?
+        assert save_file(mut e, mut d, "/b", false)
+        assert !d.leftover && std.sys.Fs.exists("/.a.goblin-recovery")?
+        e.keys("ix<esc>")
+        keep_recovery(mut e, mut d)
+        assert std.sys.Fs.read_text("/.b.goblin-recovery")? == "xa\n"
+        assert save_file(mut e, mut d, "/c", false)
+        assert d.leftover && !std.sys.Fs.exists("/.b.goblin-recovery")?
+        e.keys("iy<esc>")
+        keep_recovery(mut e, mut d)
+        assert std.sys.Fs.read_text("/.c.goblin-recovery")? == "old c\n"
+    }
+}
+
+test "opening again" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        // The same length and shape, so only `age` tells the new text from the old.
+        let path = "plugins/build/test-open.c"
+        std.sys.Fs.write(path, std.bytes.of_str("int a;"))?
+        let (e, d) = open_file(path)?
+        let plugins = Plugins.new("/nothing")
+        let .Some(x) = load_syntax("runtime/grammars", path)? else { return }
+        x.update(e)
+        assert letters(x.tones(0, 6)) == "ttt..."
+        e.keys("xy")
+        std.sys.Fs.write(path, std.bytes.of_str("// int"))?
+        e.command("e!")
+        assert serve(mut e, mut d, mut plugins)
+        x.update(e)
+        std.sys.Fs.remove(path)?
+        assert letters(x.tones(0, 6)) == "######"
+        // What was yanked is still there.
+        e.keys("P")
+        assert lossy(e.text()) == "int a;// int"
+    }
+}

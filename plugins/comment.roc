@@ -55,8 +55,9 @@ is_commented = |line, style| {
 	text.starts_with(style.open) and text.drop_prefix(style.open).ends_with(style.close)
 }
 
+## How many spaces and tabs a line starts with. Other blanks count as text, as they're several bytes.
 indent_of : Str -> U64
-indent_of = |line| line.count_utf8_bytes() - line.trim_start().count_utf8_bytes()
+indent_of = |line| line.to_utf8().fold_until(0, |n, byte| if byte == ' ' or byte == '\t' Continue(n + 1) else Break(n))
 
 ## Comments start in the same column, that of the line furthest to the left.
 add : List(Str), Style -> List(Str)
@@ -64,8 +65,7 @@ add = |lines, style| {
 	column = lines.keep_if(|line| !is_blank(line)).fold(1000000, |least, line| if indent_of(line) < least indent_of(line) else least)
 	end = if style.close.is_empty() "" else " ${style.close}"
 	lines.map(|line| {
-		indent = line.drop_suffix(line.trim_start())
-		kept = Str.from_utf8_lossy(indent.to_utf8().take_first(column))
+		kept = Str.from_utf8_lossy(line.to_utf8().take_first(column))
 		if is_blank(line) line else "${kept}${style.open} ${line.drop_prefix(kept)}${end}"
 	})
 }
@@ -103,3 +103,5 @@ expect toggle("a.css", ["  /* é {} */"]) == [Replace(["  é {}"])]
 expect toggle("a.css", ["a", "/* b */"]) == [Status("can't: there is already a */ in there")]
 expect toggle("a.c", ["", "  "]) == [Status("nothing to comment")]
 expect run({ command: "comment", arg: "--", path: "a.c", texts: ["x"] }) == [Replace(["-- x"])]
+expect toggle("a.c", [" a", "  b", "\tc"]) == [Replace([" // a", " //  b", "\t// c"])]
+expect toggle("a.c", [" a", " b"]) == [Replace(["//  a", "//  b"])]

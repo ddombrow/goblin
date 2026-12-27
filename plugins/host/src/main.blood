@@ -48,8 +48,8 @@ priv fn bytes_at(p: u64, n: u64) -> Vec<u8> needs { C } {
     out
 }
 
-@export("roc_alloc") pub fn roc_alloc(n: u64, _align: u64) -> u64 { provide { C } { checked(C.malloc(n)) } }
-@export("roc_realloc") pub fn roc_realloc(p: u64, n: u64, _align: u64) -> u64 { provide { C } { checked(C.realloc(p, n)) } }
+@export("roc_alloc") pub fn roc_alloc(n: u64, _align: u64) -> u64 { provide { C } { checked(C.malloc(std.num.max(n, 1))) } }
+@export("roc_realloc") pub fn roc_realloc(p: u64, n: u64, _align: u64) -> u64 { provide { C } { checked(C.realloc(p, std.num.max(n, 1))) } }
 @export("roc_dealloc") pub fn roc_dealloc(p: u64, _align: u64) { provide { C } { C.free(p) } }
 @export("roc_crashed") pub fn roc_crashed(why: u64, n: u64) {
     provide { C } { die(bytes_at(why, n).to_str() catch { std.Malformed { .. } => "crashed" }) }

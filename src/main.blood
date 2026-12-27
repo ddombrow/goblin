@@ -8,7 +8,7 @@ priv const IDLE_NS: u64 = 1000000000
 /// together, so this only has to cover them being split on the way, as ssh might.
 priv const ESC_NS: u64 = 5000000
 
-priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return d }
     let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
     let own = "$config/goblin/plugins"
@@ -16,13 +16,13 @@ priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     "${program_dir()}/plugins/build"
 }
 
-priv fn program_dir() -> str needs { std.sys.Fs } {
-    let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => "" }
+priv fn program_dir() -> str needs { std.os.Libc } {
+    let exe = std.os.self_path() catch { std.os.Errno { .. } => "" }
     exe[0..exe.rfind("/") ?? 0].clone()
 }
 
 /// Where the grammars are: next to the program unless told otherwise.
-priv fn grammar_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+priv fn grammar_dir() -> str needs { std.sys.Env, std.os.Libc } {
     if std.sys.Env.var_non_empty("GOBLIN_RUNTIME") is .Some(d) { return "$d/grammars" }
     "${program_dir()}/runtime/grammars"
 }
@@ -91,7 +91,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
             tones = syntax[0].tones(from, to)
         } else {
             let (from, to) = e.visible()
-            tones = e.plugin_tones(mut plugins, lossy(e.store.slice(e.root, from, to)))
+            tones = e.plugin_tones(mut plugins, e.store.slice(e.root, from, to))
         }
         draw(mut screen.grid, e, tones)
         let look = if e.prompt is .Some(_) { Mode.Insert } else { e.mode }
@@ -138,6 +138,9 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { s
                 try {
                     let (new, disk) = open_file(path)?
                     drop_recovery(e, mut d)
+                    new.registers = std.mem.take(mut e.registers)
+                    // So that nothing kept for the old text, such as its colours, is taken for the new.
+                    new.age = e.age + 1
                     e = move new
                     d = move disk
                 } catch { std.sys.IoError { kind, .. } => e.complain("couldn't open $path: ${why(kind)}") }
@@ -151,6 +154,11 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { s
 pub fn Editor.paste_text(mut e: Editor, text: str) {
     let clean = text.replace("\r\n", "\n").replace("\r", "\n")
     if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); return }
+    // It isn't an answer to a key that was waiting for one.
+    e.wait = .None
+    e.prefix = ""
+    e.count = 0
+    e.status = ""
     e.insert_text(if e.crlf { clean.replace("\n", "\r\n") } else { move clean })
     if e.mode != .Insert { e.commit() }
 }
