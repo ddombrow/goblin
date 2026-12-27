@@ -4,12 +4,15 @@ A modal terminal editor with Helix's keys, written in [Blood](https://github.com
 [Roc](https://roc-lang.org).
 
 ```sh
-./blood build -o goblin     # the compiler lives in .tools/blood (0.0.25)
-plugins/build.sh            # needs roc and clang
-GOBLIN_PLUGINS=plugins/build ./goblin FILE
+./build.sh            # the editor and the plugins
+./build.sh test       # and run all the tests
+./build.sh install    # and link them into ~/.local/bin and ~/.config/goblin/plugins
+GOBLIN_PLUGINS=plugins/build ./goblin FILE    # to run it without installing
 ```
 
-Without `GOBLIN_PLUGINS`, plugins are the `.wasm` files in `~/.config/goblin/plugins`.
+This needs Blood 0.0.25 in `.tools/blood`, and `roc` and `clang`. The first build downloads a few Blood packages.
+`./blood build goblin.main -o goblin` builds just the
+editor, and `plugins/build.sh comment.roc` just one plugin.
 
 ## What works
 
