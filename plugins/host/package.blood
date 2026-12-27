@@ -1,0 +1,11 @@
+// The Blood half of a plugin. `plugins/build.sh` puts the compiled Roc half in lib/ and links the two.
+Package {
+    name: "plugin_host"
+    version: "0.1.0"
+    src: "src"
+    entry: "plugin_host.main"
+    ffi: Ffi {
+        symbols: ["goblin_*", "roc_*", "malloc", "realloc", "free", "memcpy", "setrlimit", "write", "_exit"]
+        common: Link { libs: ["app"], lib_dirs: ["lib"] }
+    }
+}

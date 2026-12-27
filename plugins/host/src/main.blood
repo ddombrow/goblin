@@ -1,0 +1,134 @@
+/// What Roc needs from its host, and lists of strings in and out.
+///
+///     PLUGIN commands         writes "goblin 3" and then the plugin's commands
+///     PLUGIN run              reads a command and its texts, writes the actions
+///
+/// A list is each string's length (4 bytes, little-endian) followed by its bytes. goblin starts a
+/// plugin afresh for each of these, so nothing has to be cleaned up after Roc.
+namespace plugin_host
+
+/// goblin checks this. Change it here and in `src/plugin.blood` when what crosses over changes.
+priv const HELLO: str = "goblin 3"
+/// More memory than this and Roc is told there is none.
+priv const MAX_MEMORY: u64 = 536870912
+priv const RLIMIT_DATA: i32 = 2
+/// How goblin knows that what's on stderr is why.
+priv const EXPLAINED: i32 = 3
+
+/// Addresses are `u64`s here: the memory is Roc's, and only ever copied in and out.
+extern service C {
+    fn malloc(n: u64) -> u64 = "malloc"
+    fn realloc(p: u64, n: u64) -> u64 = "realloc"
+    fn free(p: u64) = "free"
+    fn copy_in(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy"
+    fn copy_out(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy"
+    fn limit(which: i32, @ptr both: [u64]) -> i32 = "setrlimit"
+    fn write(fd: i32, @ptr from: [u8], n: u64) -> i64 = "write"
+    fn exit(code: i32) = "_exit"
+}
+
+@repr(C) @derive(Copy)
+pub struct RocList { items: u64, len: u64, cap: u64 }
+
+extern service App {
+    fn commands() -> RocList = "goblin_commands"
+    fn run(move input: RocList) -> RocList = "goblin_run"
+}
+
+priv fn die(why: str) needs { C } {
+    let _ = C.write(2, std.bytes.of_str(why), why.len())
+    C.exit(EXPLAINED)
+}
+
+priv fn checked(p: u64) -> u64 needs { C } { if p == 0 { die("out of memory") }; p }
+
+priv fn bytes_at(p: u64, n: u64) -> Vec<u8> needs { C } {
+    let out: Vec<u8> = Vec.filled<u8>(n, 0)
+    if n > 0 { let _ = C.copy_out(mut out, p, n) }
+    out
+}
+
+@export("roc_alloc") pub fn roc_alloc(n: u64, _align: u64) -> u64 { provide { C } { checked(C.malloc(n)) } }
+@export("roc_realloc") pub fn roc_realloc(p: u64, n: u64, _align: u64) -> u64 { provide { C } { checked(C.realloc(p, n)) } }
+@export("roc_dealloc") pub fn roc_dealloc(p: u64, _align: u64) { provide { C } { C.free(p) } }
+@export("roc_crashed") pub fn roc_crashed(why: u64, n: u64) {
+    provide { C } { die(bytes_at(why, n).to_str() catch { std.Malformed { .. } => "crashed" }) }
+}
+@export("roc_dbg") pub fn roc_dbg(_p: u64, _n: u64) {}
+@export("roc_expect_failed") pub fn roc_expect_failed(_p: u64, _n: u64) {}
+
+priv fn push_u64(mut out: Vec<u8>, n: u64) { for i in 0..8u64 { out.push(((n >> (i * 8)) & 0xFF).to_u8()) } }
+priv fn push_u32(mut out: Vec<u8>, n: u64) { for i in 0..4u64 { out.push(((n >> (i * 8)) & 0xFF).to_u8()) } }
+
+/// Memory for Roc with `bytes` in it. The 16 bytes before it are for its reference count, where
+/// zero means it is never to be freed.
+priv fn constant(bytes: [u8]) -> u64 needs { C } {
+    let p = checked(C.malloc(bytes.len() + 16))
+    let zero: [u8; 16] = [0; 16]
+    let _ = C.copy_in(p, zero, 16)
+    if bytes.len() > 0 { let _ = C.copy_in(p + 16, bytes, bytes.len()) }
+    p + 16
+}
+
+/// A `RocStr` is an address, a capacity (doubled) and a length. Up to 23 bytes are kept in place of
+/// those, and the last byte is then the length with its top bit set.
+priv fn to_roc(b: [u8]) -> RocList needs { C } {
+    let heads: Vec<u8> = []
+    let at = 0u64
+    while at < b.len() {
+        if b.len() - at < 4 { die("goblin sent a broken list") }
+        let n = std.bytes.load_u32_le(b, at).to_u64()
+        at += 4
+        if b.len() - at < n { die("goblin sent a broken list") }
+        if n < 24 {
+            heads.push_bytes(b[at..at + n])
+            for _ in n..23 { heads.push(0) }
+            heads.push(0x80 | n.to_u8())
+        } else {
+            push_u64(mut heads, constant(b[at..at + n]))
+            push_u64(mut heads, n << 1)
+            push_u64(mut heads, n)
+        }
+        at += n
+    }
+    let count = heads.len() / 24
+    RocList { items: constant(heads), len: count, cap: count << 1 }
+}
+
+priv fn from_roc(list: RocList, mut out: Vec<u8>) needs { C } {
+    let heads = bytes_at(list.items, list.len * 24)
+    for i in 0..list.len {
+        let h = i * 24
+        if heads[h + 23] & 0x80 != 0 {
+            let n = (heads[h + 23] & 0x7F).to_u64()
+            push_u32(mut out, n)
+            out.push_bytes(heads.view_of()[h..h + n])
+        } else {
+            let n = std.bytes.load_u64_le(heads, h + 16)
+            push_u32(mut out, n)
+            out.push_bytes(bytes_at(std.bytes.load_u64_le(heads, h), n))
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, C, App } {
+        let limits: Vec<u64> = [MAX_MEMORY, MAX_MEMORY]
+        let _ = C.limit(RLIMIT_DATA, limits)
+        let args = std.os.args()
+        let what = if args.len() > 0 { args[0].clone() } else { "" }
+        let out: Vec<u8> = []
+        if what == "commands" {
+            push_u32(mut out, HELLO.len())
+            out.push_bytes(std.bytes.of_str(HELLO))
+            from_roc(App.commands(), mut out)
+        } else if what == "run" {
+            let input = std.bytes.Bytes.new()
+            try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { .. } => return 1 }
+            from_roc(App.run(to_roc(input.view_of())), mut out)
+        } else {
+            die("this is a goblin plugin: put it in ~/.config/goblin/plugins")
+        }
+        try { std.sys.Stdio.write_out(out)?; 0 } catch { std.sys.IoError { .. } => 1 }
+    }
+}

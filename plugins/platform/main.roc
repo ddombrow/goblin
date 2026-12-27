@@ -9,9 +9,12 @@ platform ""
 		"goblin_commands": commands_for_host,
 		"goblin_run": run_for_host,
 	}
+	# Blood does the linking: see ../host.
 	targets: {
-		inputs_dir: "targets/",
-		wasm32v1: { inputs: ["libhost.a", app], output: Shared, exports: ["plugin_api", "plugin_input", "plugin_commands", "plugin_run", "plugin_output_len"] },
+		x64musl: { inputs: [app], output: Archive },
+		arm64musl: { inputs: [app], output: Archive },
+		x64mac: { inputs: [app], output: Archive },
+		arm64mac: { inputs: [app], output: Archive },
 	}
 
 import Editor

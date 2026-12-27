@@ -46,3 +46,26 @@ test "smallest edit" {
     assert smallest_edit(0, "\u{e9}", "\u{e8}") == .Some(Edit { from: 0, to: 2, text: std.bytes.of_str("\u{e8}") })
     assert smallest_edit(0, "\u{e9}", "\u{129}") == .Some(Edit { from: 0, to: 2, text: std.bytes.of_str("\u{129}") })
 }
+
+test "commands" {
+    let list: Vec<str> = [HELLO, "lines comment", "selections sort"]
+    assert decode_commands(list)? == [PluginCommand { name: "comment", on_lines: true }, PluginCommand { name: "sort", on_lines: false }]
+    let bad: Vec<Vec<str>> = [[], ["goblin 2"], [HELLO, "what"]]
+    for b in bad { assert (try { let _ = decode_commands(b)?; false } catch { PluginFault { .. } => true }) }
+}
+
+/// Stands in for a plugin.
+priv fn script(text: str) -> str needs { std.sys.Process } {
+    try { lossy(ask("/bin/sh", text, [])?) } catch { PluginFault { why } => "fault: $why" }
+}
+
+test "starting a plugin that isn't one" {
+    provide { std.sys.SystemProcess } {
+        // `sh nothing-here` stops with a code of its own.
+        assert script("nothing-here").starts_with("fault: it stopped with code")
+        assert (try { let _ = ask("/nothing/here", "run", [])?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
+        // One that never reads what it is given.
+        let much: Vec<u8> = Vec.filled<u8>(1000000, 'x')
+        assert (try { ask("/bin/echo", "hi", much)?.len() == 3 } catch { PluginFault { .. } => false })
+    }
+}

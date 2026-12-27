@@ -13,7 +13,7 @@ A modal terminal editor with Helix's keys, written in [Blood](https://github.com
 This needs Blood 0.0.25 in `.tools/blood`, and `roc` and `clang`. The first build downloads a few Blood packages.
 `./blood build goblin.main -o goblin` builds just the editor, and `plugins/build.sh comment.roc` just one plugin.
 
-Plugins are the `.wasm` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
+Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
 `plugins/build` beside the program.
 
 ## What works
@@ -31,8 +31,14 @@ Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after 
 A plugin is a Roc app that lists its `commands` and has a `run` function from some text to a list of actions. An
 `OnSelections` command gets the text of each selection (see `plugins/tidy.roc`), an `OnLines` command every line the
 selections touch (see `plugins/comment.roc`, which is `Ctrl-c` and `Space c`). `roc test plugins/comment.roc` runs a
-plugin's own tests. It runs as WebAssembly inside goblin, with no access to files or the network, a memory limit,
-and a step limit that stops a runaway one within seconds. Rebuild one and the next command uses the new version.
+plugin's own tests.
+
+`plugins/build.sh` compiles the Roc to native code and links it with a small host written in Blood (`plugins/host`) into
+a program, which goblin starts afresh for each command. One that crashes, takes over two seconds or wants over 512 MB is stopped, and the text
+is left alone. Rebuild one and the next command uses the new version.
+
+Roc can only do what its platform offers, so a plugin built from source can't touch files or the network. One that
+somebody else has built is an ordinary program that can, until goblin confines them (with Landlock and Seatbelt, say).
 
 ## Syntax colours
 
@@ -53,4 +59,4 @@ features are marked `@skip`.
 
 ## Licence
 
-MPL-2.0, because much of the editing code is ported from Helix. `vendor` and the grammars are MIT.
+MPL-2.0, because much of the editing code is ported from Helix. `vendor/tree_sitter` and the grammars are MIT.

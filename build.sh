@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds everything: the editor (./goblin) and the plugins (plugins/build/*.wasm).
+# Builds everything: the editor (./goblin) and the plugins (plugins/build/*.plugin).
 #
 #     ./build.sh            build
 #     ./build.sh test       build, then run all the tests

@@ -1,7 +1,7 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .wasm files in $$GOBLIN_PLUGINS, ~/.config/goblin/plugins,\nor else plugins/build beside the program.\n"
+priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .plugin files in $$GOBLIN_PLUGINS, ~/.config/goblin/plugins,\nor else plugins/build beside the program.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 
@@ -35,7 +35,7 @@ priv fn syntax_for(mut e: Editor, dir: str) -> Vec<Syntax> needs { std.sys.Fs } 
 
 pub fn main() -> u8 {
     provide {
-        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, Wasm,
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
         terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
     } {
         try { start()? } catch { std.sys.IoError { .. } => 1 }
@@ -43,7 +43,7 @@ pub fn main() -> u8 {
 }
 
 priv fn start() -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Wasm, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
     fails { std.sys.IoError }
 {
     let args = std.os.args()
@@ -66,7 +66,7 @@ priv fn start() -> u8
 }
 
 priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, grammars: str)
-    needs { std.sys.Fs, std.sys.Env, Wasm, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
 {
     let size = host.size()
     let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
@@ -120,7 +120,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
 }
 
 /// Does what the last key asked for. False when it is time to quit.
-pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { std.sys.Fs, Wasm } {
+pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { std.sys.Fs, std.sys.Process } {
     let requests = std.mem.replace(mut e.requests, [])
     for r in requests {
         match r {

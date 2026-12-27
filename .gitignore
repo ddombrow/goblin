@@ -3,5 +3,5 @@
 .cache/
 /goblin
 plugins/build/
-plugins/platform/targets/
+plugins/host/lib/
 .*.goblin-recovery

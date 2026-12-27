@@ -4,17 +4,6 @@ Package {
     src: "src"
     deps: [Dep { name: "ui.tokens", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "tree_sitter", source: .Path { path: "vendor/tree_sitter" }, caps: [.Random] }, Dep { name: "regex", source: .Blood }]
     entry: "goblin.main"
-    ffi: Ffi {
-        symbols: ["m3_*", "malloc", "memcpy"]
-        common: Link {
-            c_sources: [
-                "vendor/wasm3/source/m3_bind.c", "vendor/wasm3/source/m3_code.c", "vendor/wasm3/source/m3_compile.c",
-                "vendor/wasm3/source/m3_core.c", "vendor/wasm3/source/m3_deterministic.c", "vendor/wasm3/source/m3_env.c",
-                "vendor/wasm3/source/m3_exec.c", "vendor/wasm3/source/m3_function.c", "vendor/wasm3/source/m3_info.c",
-                "vendor/wasm3/source/m3_module.c", "vendor/wasm3/source/m3_parse.c", "vendor/wasm3/source/m3_validate.c",
-            ]
-            c_flags: ["-O2", "-Dd_m3GuardedMemory=0"]
-        }
-        linux: Link { libs: ["m"] }
-    }
+    // For the terminal and for starting plugins, through libc.
+    ffi: Ffi {}
 }
