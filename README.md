@@ -1,20 +1,28 @@
 # goblin
 
-A modal terminal editor with Helix's keys, written in [Blood](https://github.com/anomalyco/blood), with plugins in
-[Roc](https://roc-lang.org).
+A modal terminal editor with [Helix](https://helix-editor.com)'s keys, written in
+[Blood](https://github.com/anomalyco/blood), with plugins in [Roc](https://roc-lang.org).
+
+![goblin with a Roc file open and a few lines selected](docs/screenshot.svg)
+
+It's young. It edits files well and is careful with them, but there is no search yet, and it has only been run on
+Linux (x86-64).
+
+## Getting started
+
+You need `clang`, `curl` and [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) (`roc` on your `PATH`).
 
 ```sh
-./build.sh            # the editor and the plugins
-./build.sh test       # and run all the tests
-./build.sh install    # and link them into ~/.local/bin and ~/.config/goblin/plugins
-./goblin FILE         # to run it without installing
+tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), once
+./build.sh              # builds the editor and the plugins
+./goblin FILE
 ```
 
-This needs Blood 0.0.25 in `.tools/blood`, and `roc` and `clang`. The first build downloads a few Blood packages.
-`./blood build goblin.main -o goblin` builds just the editor, and `plugins/build.sh comment.roc` just one plugin.
+`./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin` and its plugins
+into `~/.config/goblin/plugins`. Without Roc you get the editor and no plugins.
 
-Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
-`plugins/build` beside the program.
+If you don't know Helix: `i` to type, `Esc` to stop, `x` to select a line, `d` to delete, `u` to undo, `:w` to save
+and `:q` to quit.
 
 ## What works
 
@@ -34,26 +42,29 @@ selections touch (see `plugins/comment.roc`, which is `Ctrl-c` and `Space c`). `
 plugin's own tests.
 
 `plugins/build.sh` compiles the Roc to native code and links it with a small host written in Blood (`plugins/host`) into
-a program, which goblin starts afresh for each command. One that crashes, takes over two seconds or wants over 512 MB is stopped, and the text
-is left alone. Rebuild one and the next command uses the new version.
+a program, which goblin starts afresh for each command. One that crashes, takes over two seconds or wants over 512 MB
+is stopped, and the text is left alone. Rebuild one (`plugins/build.sh comment.roc`) and the next command uses the new
+version.
 
-Roc can only do what its platform offers, so a plugin built from source can't touch files or the network. One that
-somebody else has built is an ordinary program that can, until goblin confines them (with Landlock and Seatbelt, say).
+Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
+`plugins/build` beside the program.
+
+**Only run plugins you have built from source.** Roc can only do what its platform offers, so a plugin built from source
+can't touch files or the network. One that somebody else has built is an ordinary program that can, until goblin
+confines them (with Landlock and Seatbelt, say).
 
 ## Syntax colours
 
-A plugin can colour languages that goblin doesn't know: `plugins/roc-syntax.roc` does it for Roc. Such a
-plugin lists file `extensions` and has a `highlight` function from one line to spans of it, on the platform
-`plugins/platform/highlighter.roc`. It only ever sees the lines on screen, one at a time, so it can't follow strings or
-comments that go on over several lines. One that fails or takes over half a second is switched off until it's rebuilt.
+Blood, C, Go, JSON and JavaScript are built in, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of
+it with one thing added: the scanner that Blood's own grammar needs (`scanner_blood.blood`). `tools/grammars/build.py`
+turns a grammar's generated C into a table in `runtime/grammars`. Grammars that need their own scanner, such as Rust's
+and Python's, need that scanner written in Blood first. The package stops at the first syntax error, so
+`src/syntax.blood` parses in pieces, starting again after each one.
 
-Built in are:
-
-Blood, C, Go, JSON and JavaScript, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it
-with one thing added: the scanner that Blood's own grammar needs (`scanner_blood.blood`). `tools/grammars/build.py` turns a grammar's
-generated C into a table in `runtime/grammars`. Grammars that need their own scanner, such as Rust and Python, need
-that scanner written in Blood first. The package stops at the first syntax error, so `src/syntax.blood` parses
-in pieces, starting again after each one.
+Plugins can colour other languages: `plugins/roc-syntax.roc` does it for Roc. Such a plugin lists file `extensions` and
+has a `highlight` function from one line to spans of it, on the platform `plugins/platform/highlighter.roc`. It only
+sees the lines on screen, one at a time, so it can't follow strings or comments that go on over several lines. One that
+fails or takes over half a second is switched off until it's rebuilt.
 
 `tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
 repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.
@@ -65,4 +76,6 @@ features are marked `@skip`.
 
 ## Licence
 
-MPL-2.0, because much of the editing code is ported from Helix. `vendor/tree_sitter` and the grammars are MIT.
+[MPL-2.0](LICENSE), as much of the editing code, its tests and most of the highlight queries are ported or taken from
+[Helix](https://github.com/helix-editor/helix). `vendor/tree_sitter`, the grammar tables and Blood's highlight query are
+MIT, with their licences beside them.
