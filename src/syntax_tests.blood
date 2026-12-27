@@ -53,22 +53,3 @@ test "a mistake in a Blood function leaves the rest of it coloured" {
             == "kk........kk......c......f.....c.."
     }
 }
-
-priv fn roc(text: str) -> str { letters(roc_tones(std.bytes.of_str(text))) }
-
-test "Roc's colours" {
-    assert roc("run : A -> B # x") == "fff...t....t.###"
-    assert roc("f! = |x| x.map(2)") == "ff.........fff.c."
-    assert roc("x = Str.if(1.5) != 0x1F") == "....ttt.ff.ccc.....cccc"
-    assert roc("app [a] { pf: platform \"p\" }") == "kkk...........kkkkkkkk.sss.."
-    // Only words in a header.
-    assert roc("package = app") == "............."
-    assert roc("x = if a.in True else 'b'") == "....kk......cccc.kkkk.sss"
-}
-
-test "Roc's strings" {
-    assert roc("\"a$${ {b}.f(\"c\") }\\n#\" 1") == "ss!!.....f.sss..!ccss.c"
-    // To the end of the line, whatever is in it, and no further.
-    assert roc("\\\\a\"#$${1}#\nif") == "sssss!!c!s.kk"
-    assert roc("\"open\nif") == "sssss.kk"
-}

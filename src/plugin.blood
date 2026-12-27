@@ -7,6 +7,8 @@ namespace goblin
 priv const HELLO: str = "goblin 3"
 /// How long a plugin gets before it is stopped.
 priv const PLUGIN_TIMEOUT_NS: u64 = 2000000000
+/// The same for colours, which are wanted at every change.
+priv const TONES_TIMEOUT_NS: u64 = 500000000
 /// More than this from a plugin is a mistake.
 priv const MAX_ANSWER: u64 = 268435456
 /// The exit code that means stderr says why.
@@ -20,11 +22,19 @@ pub struct Plugin {
     pub path: str
     pub modified: i64
     pub commands: Vec<PluginCommand>
+    /// The file endings it has colours for.
+    pub syntaxes: Vec<str> = []
     /// Why it couldn't be used, if it couldn't.
     pub problem: str = ""
 }
 
-pub struct Plugins { pub dir: str, pub loaded: Vec<Plugin> = [] }
+pub struct Plugins {
+    pub dir: str
+    pub loaded: Vec<Plugin> = []
+    /// The last colours asked for, and what they were for.
+    priv tones: Vec<Tone> = []
+    priv tones_of: str = ""
+}
 
 pub struct PluginFault { pub why: str }
 
@@ -37,10 +47,10 @@ pub fn Plugins.new(dir: str) -> Plugins { Plugins { dir: dir.clone() } }
 ///
 /// Every plugin is started here, so this is the place to confine them: run goblin itself as a
 /// helper that gives up its rights (Landlock, or Seatbelt on macOS) and then becomes the plugin.
-priv fn ask(path: str, what: str, input: [u8]) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
+priv fn ask(path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
     let cmd = std.sys.command(path)
     cmd.args.push(what.clone())
-    cmd.timeout_ns = PLUGIN_TIMEOUT_NS
+    cmd.timeout_ns = timeout_ns
     // Its own group, so that keys meant for goblin's terminal never reach it.
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
     let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
@@ -114,13 +124,14 @@ pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
 }
 
 /// Reads what a plugin says about itself.
-pub fn decode_commands(list: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
+pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
     if list.len() == 0 || list[0] != HELLO { fail PluginFault { why: "it was built for another version of goblin" } }
     let out: Vec<PluginCommand> = []
     for i in 1..list.len() {
         let c = list[i]
         if c.starts_with("lines ") { out.push(PluginCommand { name: c[6..c.len()].clone(), on_lines: true }) }
             else if c.starts_with("selections ") { out.push(PluginCommand { name: c[11..c.len()].clone(), on_lines: false }) }
+            else if c.starts_with("syntax ") { syntaxes.push(c[7..c.len()].clone()) }
             else { fail PluginFault { why: "it returned a broken command" } }
     }
     out
@@ -144,7 +155,7 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
 
 priv fn inspect(path: str, modified: i64) -> Plugin needs { std.sys.Process } {
     let p = Plugin { path: path.clone(), modified, commands: [] }
-    try { p.commands = decode_commands(unpack(ask(path, "commands", [])?)?)? } catch { PluginFault { why } => p.problem = why }
+    try { p.commands = decode_commands(unpack(ask(path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes)? } catch { PluginFault { why } => p.problem = why }
     p
 }
 
@@ -164,7 +175,7 @@ pub fn Plugins.run(all: Plugins, command: str, arg: str, path: str, texts: Vec<s
         if !has { continue }
         let input: Vec<str> = [command.clone(), arg.clone(), path.clone()]
         for s in texts { input.push(s.clone()) }
-        return .Some(decode_actions(unpack(ask(all.loaded[i].path, "run", pack(input))?)?)?)
+        return .Some(decode_actions(unpack(ask(all.loaded[i].path, "run", pack(input), PLUGIN_TIMEOUT_NS)?)?)?)
     }
     .None
 }
@@ -187,6 +198,52 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) n
             }
         }
     } catch { PluginFault { why } => e.complain("$name failed: $why") }
+}
+
+priv fn tone_letter(c: u8) -> Tone {
+    match c {
+        '#' => .Comment
+        'k' => .Keyword
+        's' => .Text
+        'c' => .Constant
+        'f' => .Function
+        't' => .Type
+        'a' => .Attribute
+        '!' => .Special
+        _ => .Plain
+    }
+}
+
+/// The tone of each byte of `text`, which is whole lines of the file, if a plugin has colours for
+/// it. Asks again only when the text or the plugin has changed.
+pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, text: str) -> Vec<Tone> needs { std.sys.Process, std.sys.Fs } {
+    let dot = e.path.rfind(".") ?? return []
+    let ending = e.path[dot + 1..e.path.len()].clone()
+    all.refresh()
+    for i in 0..all.loaded.len() {
+        if all.loaded[i].problem != "" || !all.loaded[i].syntaxes.contains(ending) { continue }
+        let wanted = "${all.loaded[i].path} ${all.loaded[i].modified} $text"
+        if all.tones_of == wanted { return all.tones.clone() }
+        let lines: Vec<str> = []
+        for l in text.split("\n") { lines.push("$l") }
+        let out: Vec<Tone> = []
+        try {
+            let answers = unpack(ask(all.loaded[i].path, "run", pack(lines), TONES_TIMEOUT_NS)?)?
+            if answers.len() != lines.len() { fail PluginFault { why: "it returned ${answers.len()} lines for ${lines.len()}" } }
+            for k in 0..lines.len() {
+                let given = std.bytes.of_str(answers[k])
+                for at in 0..lines[k].len() { out.push(if at < given.len() { tone_letter(given[at]) } else { .Plain }) }
+                out.push(.Plain)
+            }
+        } catch {
+            // Left alone until it is rebuilt.
+            PluginFault { why } => { all.loaded[i].problem = why.clone(); e.complain("no colours, the plugin failed: $why"); return [] }
+        }
+        all.tones = out.clone()
+        all.tones_of = move wanted
+        return out
+    }
+    []
 }
 
 pub fn Editor.selected_spans(e: Editor) -> Vec<(u64, u64)> {

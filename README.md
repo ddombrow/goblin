@@ -42,12 +42,18 @@ somebody else has built is an ordinary program that can, until goblin confines t
 
 ## Syntax colours
 
-Blood, C, Go, JSON, JavaScript and Roc. All but Roc use Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it
+A plugin can colour languages that goblin doesn't know: `plugins/roc-syntax.roc` does it for Roc. Such a
+plugin lists file `extensions` and has a `highlight` function from one line to spans of it, on the platform
+`plugins/platform/highlighter.roc`. It only ever sees the lines on screen, one at a time, so it can't follow strings or
+comments that go on over several lines. One that fails or takes over half a second is switched off until it's rebuilt.
+
+Built in are:
+
+Blood, C, Go, JSON and JavaScript, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it
 with one thing added: the scanner that Blood's own grammar needs (`scanner_blood.blood`). `tools/grammars/build.py` turns a grammar's
 generated C into a table in `runtime/grammars`. Grammars that need their own scanner, such as Rust and Python, need
 that scanner written in Blood first. The package stops at the first syntax error, so `src/syntax.blood` parses
-in pieces, starting again after each one. Roc is coloured a line at a time by
-`src/roc_syntax.blood`, which needs no grammar.
+in pieces, starting again after each one.
 
 `tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
 repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.

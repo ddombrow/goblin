@@ -48,24 +48,39 @@ test "smallest edit" {
 }
 
 test "commands" {
-    let list: Vec<str> = [HELLO, "lines comment", "selections sort"]
-    assert decode_commands(list)? == [PluginCommand { name: "comment", on_lines: true }, PluginCommand { name: "sort", on_lines: false }]
+    let list: Vec<str> = [HELLO, "lines comment", "selections sort", "syntax roc"]
+    let syntaxes: Vec<str> = []
+    assert decode_commands(list, mut syntaxes)? == [PluginCommand { name: "comment", on_lines: true }, PluginCommand { name: "sort", on_lines: false }]
+    assert syntaxes == ["roc"]
     let bad: Vec<Vec<str>> = [[], ["goblin 2"], [HELLO, "what"]]
-    for b in bad { assert (try { let _ = decode_commands(b)?; false } catch { PluginFault { .. } => true }) }
+    for b in bad { assert (try { let _ = decode_commands(b, mut syntaxes)?; false } catch { PluginFault { .. } => true }) }
 }
 
 /// Stands in for a plugin.
 priv fn script(text: str) -> str needs { std.sys.Process } {
-    try { lossy(ask("/bin/sh", text, [])?) } catch { PluginFault { why } => "fault: $why" }
+    try { lossy(ask("/bin/sh", text, [], PLUGIN_TIMEOUT_NS)?) } catch { PluginFault { why } => "fault: $why" }
 }
 
 test "starting a plugin that isn't one" {
     provide { std.sys.SystemProcess } {
         // `sh nothing-here` stops with a code of its own.
         assert script("nothing-here").starts_with("fault: it stopped with code")
-        assert (try { let _ = ask("/nothing/here", "run", [])?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
+        assert (try { let _ = ask("/nothing/here", "run", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
         // One that never reads what it is given.
         let much: Vec<u8> = Vec.filled<u8>(1000000, 'x')
-        assert (try { ask("/bin/echo", "hi", much)?.len() == 3 } catch { PluginFault { .. } => false })
+        assert (try { ask("/bin/echo", "hi", much, PLUGIN_TIMEOUT_NS)?.len() == 3 } catch { PluginFault { .. } => false })
+    }
+}
+
+test "colours from a plugin" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // Needs `plugins/build.sh` to have been run.
+        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
+        let all = Plugins.new("plugins/build")
+        let e = Editor.new([])
+        e.path = "a.roc"
+        assert letters(e.plugin_tones(mut all, "if x\n\"\u{e9}\" # c\n")) == "kk...ssss.###.."
+        e.path = "a.unknown"
+        assert e.plugin_tones(mut all, "if x\n").len() == 0
     }
 }

@@ -85,9 +85,9 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
             let (from, to) = e.visible()
             syntax[0].update(e)
             tones = syntax[0].tones(from, to)
-        } else if e.path.ends_with(".roc") {
+        } else {
             let (from, to) = e.visible()
-            tones = roc_tones(e.store.slice(e.root, from, to))
+            tones = e.plugin_tones(mut plugins, lossy(e.store.slice(e.root, from, to)))
         }
         draw(mut screen.grid, e, tones)
         let look = if e.prompt is .Some(_) { Mode.Insert } else { e.mode }
