@@ -1,0 +1,108 @@
+# Roadmap
+
+The aim is **basic parity with Helix**: someone who uses Helix for everyday coding could switch to goblin for a day and
+not have to go back. And **whatever isn't core to the editor should be a Roc plugin**.
+
+## What is core?
+
+Something belongs in the Blood core only if at least one of these is true:
+
+- **It's needed at every key or frame:** text, selections, motions, undo, drawing, syntax trees.
+- **Other things are built on it:** search, registers, macros, several open files, the list you pick from.
+- **It needs rights a plugin shouldn't have:** the terminal, files, starting programs, confining plugins.
+
+Everything else is a plugin. Where a feature is part one and part the other, the core gets the smallest general piece
+(a list to pick from) and a plugin the rest (which files are in it). If a plugin can't do something, the first question
+is what the plugin API lacks, not how to add it to the core.
+
+| Core (Blood) | Plugins (Roc) |
+| --- | --- |
+| Search, regex selection, match mode, macros, jumps | Comments (done), increment, sort, reflow, case styles |
+| Open files, and the picker's list and matching | What's in each picker: files, open files, text in files, symbols |
+| Starting programs, when a plugin is allowed to | Formatters, shell pipes, Git changes, language servers |
+| Tree-sitter, and drawing colours | Colours for other languages (Roc done), themes |
+| Reading settings and keys | Commands to bind keys to, and what each language needs |
+
+## 1. Make plugins safe to grow
+
+Small, and best done before there are more plugins.
+
+- [ ] `plugins/build.sh` refuses a plugin whose platform isn't one of goblin's. Correct the README, which says that
+      plugins built from source can't touch files: that depends on their platform.
+- [ ] Say so when two plugins have the same command.
+- [ ] Tests on GitHub at every push, on Linux and macOS (never tried yet).
+- [ ] Tests for drawing.
+
+## 2. Search and regex selection (core)
+
+The biggest gap. Uses Blood's `regex` package, which is already a dependency.
+
+- [ ] `/` `?` `n` `N`, showing matches while typing; `*` and `A-*`
+- [ ] `s` `S` to select and split by regex; `K` `A-K` to keep and drop selections
+- [ ] A benchmark of selecting every match in a large file, in `tools/bench.py`
+
+## 3. The rest of the editing keys (core)
+
+- [ ] Match mode: `mm`, `mi` and `ma` for pairs, words and paragraphs, and `ms` `mr` `md`. 55 skipped Helix tests wait
+      for this. It could be a plugin, but it has to combine with counts and macros, and those tests run on the core.
+- [ ] `.` to repeat an insert, and macros (`Q` `q`)
+- [ ] Jumps: `C-o` `C-i` `C-s`; `gt` `gc` `gb`; `g.`
+- [ ] The system clipboard: `space y` `space p` and the rest
+- [ ] `zj` `zk`, sticky `Z`, and `A-u` `A-U`
+- [ ] Syntax tree selection: `A-o` `A-i` `A-n` `A-p`
+
+## 4. A plugin API that can do real work
+
+This decides how much can stay out of the core, so it comes before the features that need it. Today a plugin gets some
+text and can replace it, insert text, or show a message.
+
+- [ ] **See more:** where the selections are, and the whole text for those that ask
+- [ ] **Do more:** set the selections, open a file, run another command
+- [ ] **Ask for things:** a plugin returns a request (list these files, run this program), and is called again with the
+      answer. Plugins stay pure functions, and the editor does everything that has an effect.
+- [ ] **Permissions:** a plugin declares what it may ask for, and goblin shows that
+- [ ] **Confinement:** Landlock on Linux and Seatbelt on macOS, as malachi does. The editor then being the only way out
+      is what makes permissions mean something.
+- [ ] **Settings:** a file for key bindings, including to plugin commands, and per-language settings. 30 skipped Helix
+      tests wait for the latter.
+
+Then the first plugins to use it: increment (`C-a` `C-x`), shell pipes (`|` `!` `$`), reflow, and formatters (`=`).
+
+## 5. Several files, and pickers
+
+- [ ] Core: several open files, `gn` `gp` `ga`, `:bc`, and unsaved work kept for each
+- [ ] Core: a picker, which is a list, fuzzy matching (Blood has a `fuzzy` package) and a preview
+- [ ] Plugins: files (`space f`), open files (`space b`), text in files (`space /`), commands (`space ?`)
+
+This is the point where goblin is usable for a whole project.
+
+## 6. Languages
+
+- [ ] Rust, Python, TypeScript, Markdown, TOML, YAML and shell. Each needs either its scanner written in Blood, or a
+      Roc highlighter.
+- [ ] Highlighter plugins that can follow strings and comments over several lines
+- [ ] Indentation and automatic pairs, by language
+- [ ] Themes
+
+## 7. Language servers
+
+The largest piece, and the best test of the plugin API. The aim is for the protocol to be a Roc plugin, with the core
+only running the server and drawing what comes back.
+
+- [ ] Plugins that keep running and are sent events, unlike today's, which start afresh for each command
+- [ ] Core: marks beside and under the text, and a small popup. Git changes can then use the marks too.
+- [ ] Plugin: problems (`]d`), `gd` `gr`, hover (`space k`), rename, then completion
+
+If typing can't stay quick this way, the protocol moves to the core and the choices about it stay in the plugin.
+
+## Not part of basic parity
+
+Split windows, the debugger, soft wrap, the mouse and Windows. All welcome later. Splits are the likeliest to be missed.
+
+## Rules along the way
+
+- **Speed:** run `tools/bench.py` before and after each step. No plugin may run while a letter is being typed, except
+  for colours, which have half a second before they're switched off.
+- **Helix is the reference:** turn on its skipped tests as features arrive. Where goblin differs on purpose, say so in
+  the code.
+- **A plugin can always fail:** it may lose its own answer, never your text.

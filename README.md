@@ -28,7 +28,8 @@ and `:q` to quit.
 
 Selections, motions, editing, registers, undo and insert mode follow Helix, and are checked against Helix's own
 integration tests. `src/keymap.blood` lists every key. Not there yet: search and regex selection, match mode (`m`),
-macros, several files at once, pickers, LSP, per-language settings, the mouse.
+macros, several files at once, pickers, LSP, per-language settings, the mouse. The plan is in
+[docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:recover`, and any plugin's. `!` forces.
 
