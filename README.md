@@ -76,6 +76,9 @@ repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, 
 `./blood test`. `src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
 features are marked `@skip`.
 
+`tools/bench.py` times goblin in a terminal, beside Helix if that's installed, and fails if something has become far
+slower or bigger than it was. Run it before and after changing how editing, colours or drawing work. It needs Python.
+
 ## Licence
 
 [MPL-2.0](LICENSE), as much of the editing code, its tests and most of the highlight queries are ported or taken from
