@@ -56,10 +56,12 @@ confines them (with Landlock and Seatbelt, say).
 ## Syntax colours
 
 Blood, C, Go, JSON and JavaScript are built in, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of
-it with one thing added: the scanner that Blood's own grammar needs (`scanner_blood.blood`). `tools/grammars/build.py`
+it with two things added: the scanner that Blood's own grammar needs (`scanner_blood.blood`), and how far the parser
+looked ahead (`last_seen`). `tools/grammars/build.py`
 turns a grammar's generated C into a table in `runtime/grammars`. Grammars that need their own scanner, such as Rust's
 and Python's, need that scanner written in Blood first. The package stops at the first syntax error, so
-`src/syntax.blood` parses in pieces, starting again after each one.
+`src/syntax.blood` parses in pieces, starting again after each one, and after a change only the pieces it could have
+affected.
 
 Plugins can colour other languages: `plugins/roc-syntax.roc` does it for Roc. Such a plugin lists file `extensions` and
 has a `highlight` function from one line to spans of it, on the platform `plugins/platform/highlighter.roc`. It only

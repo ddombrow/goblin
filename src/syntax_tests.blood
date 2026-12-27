@@ -53,3 +53,51 @@ test "a mistake in a Blood function leaves the rest of it coloured" {
             == "kk........kk......c......f.....c.."
     }
 }
+
+/// Makes `edits` random changes to `text`, and fails unless keeping up with them gives the pieces
+/// and colours of a fresh start.
+priv fn keeps_up(name: str, text: [u8], seed: u64, edits: u64) needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
+    let bits: Vec<str> = ["{", "}", "(", ")", "\"", "/*", "*/", "//", "\n", ";", "x", " ", "`", "'", "int a;\n", "fn b() { 1 }\n", "\u{e9}", "= =", "$$"]
+    let rng = seed % 1000003 * 7919 + 12345
+    let e = Editor.new(text)
+    let a: Vec<Syntax> = []
+    let b: Vec<Syntax> = []
+    if load_syntax("runtime/grammars", name)? is .Some(x) { a.push(x) }
+    if load_syntax("runtime/grammars", name)? is .Some(x) { b.push(x) }
+    a[0].update(e)
+    let back = e.root
+    for n in 0..edits {
+        let len = e.store.len(e.root)
+        let from = next(mut rng, len + 1)
+        let to = std.num.min(len, from + if next(mut rng, 3) == 0 { next(mut rng, 40) } else { next(mut rng, 3) })
+        let put: Vec<u8> = []
+        for _ in 0..next(mut rng, 3) { put.append_copy(std.bytes.of_str(bits[next(mut rng, bits.len())])) }
+        let edit: Vec<Edit> = [Edit { from, to, text: move put }]
+        // Now and then, everything is undone at once.
+        if next(mut rng, 12) == 0 { e.root = back } else { e.root = e.store.edit(e.root, edit) }
+        a[0].update(e)
+        b[0].ready = false
+        b[0].text = []
+        b[0].pieces = []
+        b[0].next = Place { from: 0, line_end: 0, tries: 0 }
+        b[0].update(e)
+        let one: Vec<(u64, u64, Place)> = []
+        let two: Vec<(u64, u64, Place)> = []
+        for p in a[0].pieces { one.push((p.shown, p.to, p.start)) }
+        for p in b[0].pieces { two.push((p.shown, p.to, p.start)) }
+        if one != two { let now = lossy(e.text()); assert "$name, edit $n at $from..$to" == now }
+        assert a[0].next == b[0].next
+        let size = e.store.len(e.root)
+        if a[0].tones(0, size) != b[0].tones(0, size) { let now = lossy(e.text()); assert "$name colours, edit $n at $from..$to" == now }
+    }
+}
+
+test "changes give the same colours as a fresh start" (seed: u64) {
+    provide { std.sys.SystemFs } {
+        keeps_up("a.c", "#include <a.h>\n// one\nint f(int a) {\n  return a + 1; /* two */\n}\nMACRO(x) y {\n  char *s = \"a\\n\";\n}\nstruct t { int b; };\n", seed, 12)?
+        keeps_up("a.blood", "namespace a\n/// one\npub fn f(a: u64) -> str {\n    let s = \"b$$a\"\n    if a > 1 { return s }\n    r#\"c\"#\n}\nstruct T { x: u64 }\nfn g() { f(1) }\n", seed, 12)?
+        keeps_up("a.js", "let a = `b$${c}d`;\nfunction f(x) { return /r/g.test(x) }\n// one\nclass T { m() { f(1) } }\nconst o = { k: \"v\" }\n", seed, 12)?
+        keeps_up("a.go", "package a\n\nimport \"b\"\n\n// one\nfunc f(x int) string {\n\tif x > 1 { return `r` }\n\treturn \"s\"\n}\ntype T struct { a int }\n", seed, 12)?
+        keeps_up("a.json", "{ \"a\": [1, 2, { \"b\": null }], \"c\": \"d\", \"e\": { \"f\": true } }\n", seed, 12)?
+    }
+}

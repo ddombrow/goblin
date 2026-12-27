@@ -73,6 +73,9 @@ pub struct Parser {
     pub last_reused_nodes: u64,
     /// Count of tokens freshly lexed during the most recent parse.
     pub last_lexed_tokens: u64,
+    /// How far the lexer looked during the most recent parse: a change at or past this can't alter
+    /// what a fresh parse made of the text before it. Added for goblin.
+    pub last_seen: u32,
 }
 
 pub fn parser_new() -> Parser {
@@ -105,6 +108,7 @@ pub fn parser_new() -> Parser {
         accept_count: 0,
         last_reused_nodes: 0,
         last_lexed_tokens: 0,
+        last_seen: 0,
     }
 }
 
@@ -414,6 +418,7 @@ priv fn lex_token(
                 ext_mark_end(mut elex)
             }
             let ext_la = elex.pos + 1 + if elex.lookahead_valid { 0 } else { 4 }
+            if ext_la > p.last_seen { p.last_seen = ext_la }
             if ext_la > la_end {
                 la_end = ext_la
             }
@@ -466,6 +471,7 @@ priv fn lex_token(
         }
 
         let lr = run_lex_dfa(lang.main_lex, src, cur_pos, mode.lex_state, true)
+        if lr.lookahead_end > p.last_seen { p.last_seen = lr.lookahead_end }
         if lr.lookahead_end > la_end {
             la_end = lr.lookahead_end
         }
@@ -2126,6 +2132,7 @@ priv fn parse_core(mut p: Parser, mut tree: Tree, lang: Language, src: [u8], old
     ext_scanner_reset(mut p.scanner)
     p.last_reused_nodes = 0
     p.last_lexed_tokens = 0
+    p.last_seen = 0
 
     let first_new: u32 = tree.nodes.len().to_u32()
     p.cur_first_new = first_new

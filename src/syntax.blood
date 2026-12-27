@@ -2,7 +2,7 @@
 ///
 /// Blood's parser stops at the first syntax error, and code being edited is full of those. So the
 /// text is parsed in pieces: where one stops, the next starts, just past what couldn't be read.
-/// Parsing is quick enough to do the whole file again after each change.
+/// After a change, only the pieces it could have made a difference to are parsed again.
 namespace goblin
 
 /// Bigger files are shown without colours.
@@ -19,7 +19,13 @@ priv const OPENING: [u8] = b"fn f(){"
 
 /// `tree` covers the text from `from` up to `to`. Positions in it count from `from`, which includes
 /// the opening if it has one; `shown` is where the real text starts.
-priv struct Piece { shown: u64, from: u64, to: u64, tree: tree_sitter.Tree }
+/// Nothing from `seen` on had any part in it, and `start` is where it began.
+priv struct Piece { shown: u64, from: u64, to: u64, seen: u64, start: Place, tree: tree_sitter.Tree }
+
+/// Where the next piece starts, and how many have already tried the line that ends at `line_end`.
+/// A `line_end` before `from` doesn't matter any more, and is 0.
+@derive(Copy, Eq, Show)
+priv struct Place { from: u64, line_end: u64, tries: u64 }
 
 priv struct Patterns { by_id: Vec<Option<regex.Matcher>> }
 
@@ -41,6 +47,10 @@ pub struct Syntax {
     priv parser: tree_sitter.Parser
     priv cursor: tree_sitter.QueryCursor
     priv pieces: Vec<Piece> = []
+    /// Where the pieces end.
+    priv next: Place = Place { from: 0, line_end: 0, tries: 0 }
+    /// What trees are made in, before a copy just big enough is kept.
+    priv scratch: tree_sitter.Tree
     priv text: Vec<u8> = []
     /// The version of the text that `pieces` is for.
     priv root: u32 = 0
@@ -108,52 +118,148 @@ pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } f
             }
         }
     }
-    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, patterns: Patterns { by_id: move by_id }, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new() })
+    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, patterns: Patterns { by_id: move by_id }, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: tree_sitter.tree_new(0, 0, false) })
 }
 
 priv fn compile(pattern: str) -> Option<regex.Matcher> { try { .Some(regex.Matcher.compile(pattern, regex.CompileOptions {})?) } catch { regex.Refused { .. } => .None } }
 
-/// Parses the text again if it has changed.
+/// How much two texts have in common at the start, and then at the end.
+priv fn in_common(a: [u8], b: [u8]) -> (u64, u64) {
+    let most = std.num.min(a.len(), b.len())
+    let head = 0u64
+    while head + 4096 <= most && a[head..head + 4096] == b[head..head + 4096] { head += 4096 }
+    while head < most && a[head] == b[head] { head += 1 }
+    let left = most - head
+    let tail = 0u64
+    while tail + 4096 <= left && a[a.len() - tail - 4096..a.len() - tail] == b[b.len() - tail - 4096..b.len() - tail] { tail += 4096 }
+    while tail < left && a[a.len() - tail - 1] == b[b.len() - tail - 1] { tail += 1 }
+    (head, tail)
+}
+
+/// Parses what a change to the text could have made a difference to.
 pub fn Syntax.update(mut x: Syntax, e: Editor) {
     if x.ready && x.root == e.root && x.age == e.age { return }
     x.ready = true
     x.root = e.root
     x.age = e.age
-    x.pieces = []
-    if e.store.len(e.root) > SYNTAX_MAX { x.text = []; return }
-    x.text = e.text()
-    let from = 0u64
+    if e.store.len(e.root) > SYNTAX_MAX { x.text = []; x.pieces = []; x.next = Place { from: 0, line_end: 0, tries: 0 }; return }
+    let was = std.mem.replace(mut x.text, e.text())
+    let (head, tail) = in_common(was, x.text)
+    let old_end = was.len() - tail
+    let new_end = x.text.len() - tail
+    if head == old_end && head == new_end && x.next.from > 0 { return }
+
+    // The pieces before the change stay.
+    let keep = 0u64
+    while keep < x.pieces.len() && x.pieces[keep].seen <= head { keep += 1 }
+    while keep > 0 {
+        let p = if keep < x.pieces.len() { x.pieces[keep].start } else { x.next }
+        if p.from <= head && p.line_end < head { break }
+        keep -= 1
+    }
+    let at = if keep == 0 { Place { from: 0, line_end: 0, tries: 0 } } else if keep < x.pieces.len() { x.pieces[keep].start } else { x.next }
+    let old: Vec<Piece> = []
+    while x.pieces.len() > keep { old.push(x.pieces.pop() catch { NotFound => break }) }
+    old.reverse()
+    let end = x.next
+    x.next = at
+
+    let first: Option<Piece> = .None
+    // One that was read to the end can be read again with the change made to its tree. Not in Blood,
+    // where `a.b` may be a path or a member, and which one it is then depends on what was reused.
+    if x.name != "blood" && old.len() > 0 && old[0].to == was.len() && old[0].from == at.from && old[0].from <= head && at.from < x.text.len() {
+        let p = old.remove(0) catch { NotFound => return }
+        let from = p.from
+        let tree = std.mem.replace(mut p.tree, tree_sitter.tree_new(0, 0, false))
+        let before = was.view_of()[from..was.len()]
+        let now = x.text.view_of()[from..x.text.len()]
+        if tree_sitter.tree_root(tree) is .Some(root) {
+            let start = tree_sitter.point_for_offset(now, (head - from).to_u32())
+            let edited = tree_sitter.parser_edit_tree(mut x.parser, mut tree, root, tree_sitter.InputEdit {
+                start_byte: (head - from).to_u32(), old_end_byte: (old_end - from).to_u32(), new_end_byte: (new_end - from).to_u32(),
+                start_point: start,
+                old_end_point: tree_sitter.point_for_offset(before, (old_end - from).to_u32()),
+                new_end_point: tree_sitter.point_for_offset(now, (new_end - from).to_u32()),
+            })
+            tree_sitter.parse_incremental(mut x.parser, mut tree, x.lang, now, edited, now.len() / 2)
+            let stop = x.stopped_at(tree, now.len())
+            if stop is .Some(n) {
+                // The parser then gave up on the old tree and started afresh, so this is the piece.
+                first = .Some(Piece { shown: from, from, to: std.num.max(from + n, from + 1), seen: from + x.parser.last_seen.to_u64(), start: at, tree: tree.clone() })
+            } else {
+                x.pieces.push(Piece { shown: from, from, to: x.text.len(), seen: std.u64.MAX, start: at, tree: move tree })
+                x.next = Place { from: x.text.len(), line_end: 0, tries: 0 }
+                return
+            }
+        }
+    }
+
     let len = x.text.len()
-    let line_end = 0u64
-    let tries = 0u64
-    while from < len && x.pieces.len() < MAX_PIECES {
-        let best = x.piece(from, from)
-        let lead = OPENING.len()
+    let lead = OPENING.len()
+    let i = 0u64
+    while x.next.from < len && x.pieces.len() < MAX_PIECES {
+        // From where an old piece after the change started just like this, the rest is as it was.
+        let here = x.next
+        while i < old.len() && (old[i].start.from < old_end || old[i].start.from - old_end + new_end < here.from) { i += 1 }
+        if i < old.len() && here.from >= new_end && here == moved(old[i].start, old_end, new_end)
+            // Whether there is room for the opening mustn't have changed for any of them.
+            && (old_end == new_end || std.num.min(here.from, old[i].start.from) >= lead) {
+            old.reverse()
+            old.truncate(old.len() - i)
+            old.reverse()
+            for p in mut old {
+                p.start = moved(p.start, old_end, new_end)
+                p.seen = if p.seen == std.u64.MAX { p.seen } else { p.seen - old_end + new_end }
+                p.shown = p.shown - old_end + new_end
+                p.from = p.from + new_end - old_end
+                p.to = p.to - old_end + new_end
+            }
+            x.pieces.append_move(std.mem.replace(mut old, []))
+            x.next = moved(end, old_end, new_end)
+            while x.pieces.len() > MAX_PIECES { x.next = x.pieces[x.pieces.len() - 1].start; x.pieces.truncate(x.pieces.len() - 1) }
+            continue
+        }
+        let from = here.from
+        let best = if first.take() is .Some(p) { p } else { x.piece(from, from) }
         if best.to < len && x.name == "blood" && from >= lead {
             // The opening goes over text that has been read already, and is then taken away again.
             let kept = x.text.view_of()[from - lead..from].to_vec()
-            for i in 0..lead { x.text[from - lead + i] = OPENING[i] }
+            for k in 0..lead { x.text[from - lead + k] = OPENING[k] }
             let other = x.piece(from - lead, from)
-            for i in 0..lead { x.text[from - lead + i] = kept[i] }
+            for k in 0..lead { x.text[from - lead + k] = kept[k] }
+            let seen = std.num.max(best.seen, other.seen)
             if other.to > best.to { best = move other }
+            best.seen = seen
         }
+        best.start = here
         let at = best.to
         x.pieces.push(move best)
-        if at >= len { return }
+        if at >= len { x.next = Place { from: at, line_end: 0, tries: 0 }; return }
         // A few goes at the rest of the line, then on to the next one.
-        if at > line_end { tries = 0; line_end = at; while line_end < len && x.text[line_end] != '\n' { line_end += 1 } }
+        let line_end = here.line_end
+        let tries = here.tries
+        if at > line_end || line_end == 0 { tries = 0; line_end = at; while line_end < len && x.text[line_end] != '\n' { line_end += 1 } }
         tries += 1
-        from = if tries > 4 { line_end + 1 } else { at }
+        x.next = if tries > 4 { Place { from: line_end + 1, line_end: 0, tries: 0 } } else { Place { from: at, line_end, tries } }
     }
+}
+
+/// A place at or after `old_end`, now that what ended there ends at `new_end`.
+priv fn moved(p: Place, old_end: u64, new_end: u64) -> Place {
+    if p.from < old_end || (p.line_end > 0 && p.line_end < old_end) { return Place { from: std.u64.MAX, line_end: 0, tries: 0 } }
+    Place { from: p.from - old_end + new_end, line_end: if p.line_end > 0 { p.line_end - old_end + new_end } else { 0 }, tries: p.tries }
 }
 
 /// Parses from `from`, as far as that goes.
 priv fn Syntax.piece(mut x: Syntax, from: u64, shown: u64) -> Piece {
     let len = x.text.len()
-    let tree = tree_sitter.parse_fresh(mut x.parser, x.lang, x.text.view_of()[from..len])
+    let tree = std.mem.replace(mut x.scratch, tree_sitter.tree_new(0, 0, false))
+    tree_sitter.parse_incremental(mut x.parser, mut tree, x.lang, x.text.view_of()[from..len], tree_sitter.NODE_NONE, 0)
     let stop = x.stopped_at(tree, len - from)
     let to = if stop is .Some(n) { std.num.max(from + n, shown + 1) } else { len }
-    Piece { shown, from, to, tree: move tree }
+    let kept = tree.clone()
+    x.scratch = move tree
+    Piece { shown, from, to, seen: if to < len { from + x.parser.last_seen.to_u64() } else { std.u64.MAX }, start: x.next, tree: move kept }
 }
 
 /// Where the parser gave up: an error that runs to the end of the text, right under the root. `None` if it got to the end,

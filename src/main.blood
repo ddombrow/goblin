@@ -4,6 +4,9 @@ pub const VERSION: str = "0.1.0"
 priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .plugin files in $$GOBLIN_PLUGINS, ~/.config/goblin/plugins,\nor else plugins/build beside the program.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
+/// How long an Esc may turn out to be the start of another key. Terminals send a key's bytes
+/// together, so this only has to cover them being split on the way, as ssh might.
+priv const ESC_NS: u64 = 5000000
 
 priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return d }
@@ -70,6 +73,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
 {
     let size = host.size()
     let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    screen.keys.options.esc_timeout_ns = ESC_NS
     let input: Vec<u8> = Vec.filled<u8>(65536, 0)
     let shape: Option<Mode> = .None
     let rev = 0u64
