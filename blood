@@ -1,0 +1,3 @@
+#!/bin/sh
+# The Blood compiler pinned to this project.
+exec "$(dirname "$(realpath "$0")")/.tools/blood/blood" "$@"

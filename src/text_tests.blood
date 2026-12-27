@@ -1,0 +1,69 @@
+namespace goblin
+
+/// The slow, obvious version of the text store.
+priv fn naive_line_start(b: [u8], line: u64) -> u64 {
+    let n = line
+    if n == 0 { return 0 }
+    for i in 0..b.len() { if b[i] == '\n' { n -= 1; if n == 0 { return i + 1 } } }
+    b.len()
+}
+
+priv fn depth_ok(s: Store, n: u32) -> bool {
+    let node = s.nodes[n.to_u64()]
+    if node.height == 0 { return true }
+    let l = s.nodes[node.left.to_u64()].height
+    let r = s.nodes[node.right.to_u64()].height
+    l <= r + 1 && r <= l + 1 && depth_ok(s, node.left) && depth_ok(s, node.right)
+}
+
+test "random edits match a plain byte array" (seed: u64) {
+    let rng = seed * 7919 + 12345
+    let s = Store.new()
+    let plain: Vec<u8> = []
+    for i in 0..6000u64 { plain.push(if i % 37 == 0 { '\n' } else { 'a' + (i % 26).to_u8() }) }
+    let root = s.build(plain)
+    let first = root
+    let original = plain.clone()
+    for step in 0..300u64 {
+        rng = (rng * 1103515245 + 12345) % 2147483648
+        let from = rng / 8 % (plain.len() + 1)
+        let to = std.num.min(plain.len(), from + rng / 64 % 40)
+        let add: Vec<u8> = []
+        for k in 0..rng / 512 % 60 { add.push(if k % 11 == 5 { '\n' } else { 'z' }) }
+        let (a, rest) = s.split(root, from)
+        let (_, b) = s.split(rest, to - from)
+        let mid = s.build(add)
+        let am = s.join(a, mid)
+        root = s.join(am, b)
+        let next = plain.slice(0, from)
+        next.append_copy(add)
+        next.append_copy(plain.slice(to, plain.len()))
+        plain = move next
+        assert s.len(root) == plain.len()
+        let q = rng / 1024 % (plain.len() + 1)
+        let line = s.line_of(root, q)
+        assert s.line_start(root, line) == naive_line_start(plain, line)
+        assert s.line_start(root, line) <= q
+        if step % 100 == 99 {
+            let roots: Vec<u32> = [root, first]
+            s.collect(mut roots)
+            root = roots[0]
+            first = roots[1]
+        }
+    }
+    assert s.slice(root, 0, plain.len()) == plain
+    assert s.slice(first, 0, original.len()) == original
+    assert depth_ok(s, root)
+}
+
+test "graphemes and bad bytes" {
+    let s = Store.new()
+    let r = s.build("e\u{301}x\r\ny")
+    assert s.next_grapheme(r, 0) == 3
+    assert s.prev_grapheme(r, 3) == 0
+    assert s.next_grapheme(r, 4) == 6
+    assert s.prev_grapheme(r, 6) == 4
+    assert s.line_end(r, 0) == 4
+    let bad: Vec<u8> = [0xFF, 'a', 0xC3]
+    assert lossy(bad) == "\u{FFFD}a\u{FFFD}"
+}

@@ -1,0 +1,116 @@
+/// Opening and saving, and the recovery file that keeps unsaved work if goblin or the machine dies.
+namespace goblin
+
+/// What the open file looked like when we last read or wrote it.
+@derive(Copy, Eq, Show)
+pub struct Seen { pub modified: i64, pub len: u64 }
+
+/// The files behind an editor.
+pub struct Disk {
+    /// `None` when the file didn't exist.
+    pub seen: Option<Seen> = .None
+    /// The text in the recovery file we wrote, or 0 if there is none.
+    pub kept: u32 = 0
+    priv kept_age: u64 = 0
+    /// A recovery file from an earlier session is there. We never touch it until it is dealt with.
+    pub leftover: bool = false
+}
+
+pub fn why(kind: std.sys.IoKind) -> str { kind.message() }
+
+pub fn recovery_path(path: str) -> str {
+    let cut = try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 }
+    "${path[0..cut]}.${path[cut..path.len()]}.goblin-recovery"
+}
+
+priv fn seen_now(path: str) -> Option<Seen> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
+    .Some(Seen { modified: s.modified.ns, len: s.len })
+}
+
+/// Opens `path`. A file that doesn't exist yet opens empty.
+pub fn open_file(path: str) -> (Editor, Disk) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let seen = seen_now(path)?
+    let bytes: Vec<u8> = if seen is .Some(_) { std.sys.Fs.read(path)? } else { [] }
+    let e = Editor.new(bytes)
+    e.path = path.clone()
+    let d = Disk { seen, leftover: std.sys.Fs.exists(recovery_path(path))? }
+    if d.leftover { e.say("unsaved work from an earlier session: :recover to load it, :recover! to delete it") }
+        else if seen is .None { e.say("new file") }
+    (move e, move d)
+}
+
+/// Saves to `path`, which becomes the file being edited. Without `force` it won't replace a file
+/// that something else has changed, or one that isn't the one being edited. True if it saved.
+pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool needs { std.sys.Fs } {
+    if path == "" { e.complain("no file name; use :w <name>"); return false }
+    try {
+        let now = seen_now(path)?
+        if !force && path != e.path && now is .Some(_) { e.complain("$path already exists; use :w! to replace it"); return false }
+        if !force && path == e.path && now != d.seen && now is .Some(_) { e.complain("$path has changed on disk; use :w! to replace it"); return false }
+        let text = e.text()
+        let size = text.len()
+        if now is .None {
+            let fd = std.sys.Fs.open(path, .CreateNew)?
+            let failed: Option<std.sys.IoKind> = try { std.sys.Fs.write_all(fd, text)?; .None } catch { std.sys.IoError { kind, .. } => .Some(kind) }
+            std.sys.Fs.close(move fd)?
+            if failed is .Some(kind) { fail std.sys.io(kind, path) }
+        } else {
+            // The real file is replaced whole, by renaming, so a crash leaves the old one or the
+            // new one. A file with other names has to be written in place or they'd part ways.
+            let real = std.sys.Fs.resolve(path)?
+            if std.sys.Fs.stat(real)?.nlink > 1 { write_in_place(real, text)? } else {
+                try { std.sys.Fs.write(real, text)? } catch {
+                    std.sys.IoError { kind, .. } => if kind == .Denied { write_in_place(real, text)? } else { fail std.sys.io(kind, real) }
+                }
+            }
+        }
+        drop_recovery(e, mut d)
+        e.path = path.clone()
+        d.seen = seen_now(path)?
+        e.saved = e.root
+        e.say("wrote $size bytes to $path")
+        true
+    } catch { std.sys.IoError { kind, .. } => { e.complain("couldn't save $path: ${why(kind)}"); false } }
+}
+
+priv fn write_in_place(path: str, text: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    let failed: Option<std.sys.IoKind> = try { std.sys.Fs.write_all(fd, text)?; .None } catch { std.sys.IoError { kind, .. } => .Some(kind) }
+    std.sys.Fs.close(move fd)?
+    if failed is .Some(kind) { fail std.sys.io(kind, path) }
+}
+
+/// Writes the recovery file if there is unsaved work it doesn't have.
+pub fn keep_recovery(mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    if e.path == "" || d.leftover || (d.kept == e.root && d.kept_age == e.age) { return }
+    if !e.is_modified() { drop_recovery(e, mut d); return }
+    try { std.sys.Fs.write(recovery_path(e.path), e.text())?; d.kept = e.root; d.kept_age = e.age }
+        catch { std.sys.IoError { kind, .. } => e.complain("couldn't write the recovery file: ${why(kind)}") }
+}
+
+/// Removes our own recovery file, once it isn't needed.
+pub fn drop_recovery(e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    if d.kept == 0 { return }
+    d.kept = 0
+    try { std.sys.Fs.remove(recovery_path(e.path))? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Loads the earlier session's work as an ordinary edit, or deletes it.
+pub fn recover(mut e: Editor, mut d: Disk, discard: bool) needs { std.sys.Fs } {
+    if !d.leftover { e.complain("nothing to recover"); return }
+    let path = recovery_path(e.path)
+    try {
+        if discard { std.sys.Fs.remove(path)?; e.say("deleted $path") } else {
+            let text = std.sys.Fs.read(path)?
+            let end = e.store.len(e.root)
+            e.apply([Edit { from: 0, to: end, text: move text }], .Some([Range.point(0)]))
+            e.commit()
+            d.kept = e.root
+            d.kept_age = e.age
+            e.say("recovered; :w to keep it, or u to go back to the file")
+        }
+        d.leftover = false
+    } catch { std.sys.IoError { kind, .. } => e.complain("couldn't recover: ${why(kind)}") }
+}

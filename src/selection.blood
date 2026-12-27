@@ -1,0 +1,130 @@
+/// Selections, and how edits move them. Ported from Helix's `selection.rs` and `transaction.rs`.
+namespace goblin
+
+/// Positions are between characters. The block cursor sits just inside the head. `col` is the
+/// column that moving up and down tries to return to.
+@derive(Copy, Eq, Show)
+pub struct Range { pub anchor: u64, pub head: u64, pub col: Option<u64> = .None }
+
+/// One or more ranges in order, never overlapping.
+pub struct Selection { pub ranges: Vec<Range>, pub primary: u64 }
+
+/// Replaces `from..to` with `text`. A list of edits is in order, doesn't overlap, and gives every
+/// position in the text as it was before any of them.
+pub struct Edit { pub from: u64, pub to: u64, pub text: Vec<u8> }
+
+pub fn Range.new(anchor: u64, head: u64) -> Range { Range { anchor, head } }
+pub fn Range.point(at: u64) -> Range { Range { anchor: at, head: at } }
+pub fn Range.from(r: Range) -> u64 { std.num.min(r.anchor, r.head) }
+pub fn Range.to(r: Range) -> u64 { std.num.max(r.anchor, r.head) }
+pub fn Range.is_empty(r: Range) -> bool { r.anchor == r.head }
+pub fn Range.is_backward(r: Range) -> bool { r.head < r.anchor }
+pub fn Range.flip(r: Range) -> Range { Range { anchor: r.head, head: r.anchor, col: r.col } }
+
+/// Turned around if needed to point the way `other` does.
+pub fn Range.facing(r: Range, other: Range) -> Range { if r.is_backward() == other.is_backward() { r } else { r.flip() } }
+
+pub fn Range.overlaps(a: Range, b: Range) -> bool { a.from() == b.from() || (a.to() > b.from() && b.to() > a.from()) }
+
+pub fn Range.merge(a: Range, b: Range) -> Range {
+    let from = std.num.min(a.from(), b.from())
+    let to = std.num.max(a.to(), b.to())
+    if a.is_backward() && b.is_backward() { Range.new(to, from) } else { Range.new(from, to) }
+}
+
+/// The left side of the block cursor.
+pub fn Range.cursor(r: Range, s: Store, root: u32) -> u64 { if r.head > r.anchor { s.prev_grapheme(root, r.head) } else { r.head } }
+
+/// Moves the block cursor to `at`. Extending keeps the character under the anchor selected.
+pub fn Range.put_cursor(r: Range, s: Store, root: u32, at: u64, extend: bool) -> Range {
+    if !extend { return Range.point(at) }
+    let anchor = if r.head >= r.anchor && at < r.anchor { s.next_grapheme(root, r.anchor) }
+        else if r.head < r.anchor && at >= r.anchor { s.prev_grapheme(root, r.anchor) }
+        else { r.anchor }
+    if anchor <= at { Range.new(anchor, s.next_grapheme(root, at)) } else { Range.new(anchor, at) }
+}
+
+/// The first and last line the range touches.
+pub fn Range.lines(r: Range, s: Store, root: u32) -> (u64, u64) {
+    let from = r.from()
+    let to = if r.is_empty() { from } else { std.num.max(s.prev_grapheme(root, r.to()), from) }
+    (s.line_of(root, from), s.line_of(root, to))
+}
+
+pub fn Range.cursor_line(r: Range, s: Store, root: u32) -> u64 { s.line_of(root, r.cursor(s, root)) }
+
+/// At least one grapheme wide where there is one.
+pub fn Range.widen(r: Range, s: Store, root: u32) -> Range {
+    if r.is_empty() { Range { anchor: r.anchor, head: s.next_grapheme(root, r.head), col: r.col } } else { r }
+}
+
+/// Sorts the ranges and merges those that overlap.
+pub fn Selection.new(ranges: Vec<Range>, primary: u64) -> Selection {
+    let items: Vec<(Range, bool)> = []
+    for i in 0..ranges.len() { items.push((ranges[i], i == primary)) }
+    items.sort_by { a, b => a.0.from().cmp(b.0.from()) }
+    let out: Vec<Range> = []
+    let main = 0u64
+    for (r, is_primary) in items {
+        if out.len() > 0 && out[out.len() - 1].overlaps(r) {
+            let last = out.len() - 1
+            out[last] = r.merge(out[last])
+        } else { out.push(r) }
+        if is_primary { main = out.len() - 1 }
+    }
+    Selection { ranges: move out, primary: main }
+}
+
+pub fn Selection.single(r: Range) -> Selection { Selection { ranges: [r], primary: 0 } }
+pub fn Selection.main(s: Selection) -> Range { s.ranges[s.primary] }
+
+/// Where `pos` ends up after `edits`. With `after`, text inserted right at `pos` goes before it.
+/// Inside a replacement of the same length, a position keeps its place.
+pub fn map_position(s: Store, old: u32, edits: Vec<Edit>, pos: u64, after: bool) -> u64 {
+    let shift_in = 0u64
+    let shift_out = 0u64
+    for e in edits {
+        if pos < e.from { break }
+        let start = e.from + shift_in - shift_out
+        if e.from == e.to {
+            if pos == e.from { return if after { start + e.text.len() } else { start } }
+        } else if pos < e.to {
+            if e.text.len() == 0 || pos == e.from { return start }
+            let was = s.slice(old, e.from, e.to)
+            if char_count(was) == char_count(e.text) {
+                let chars = char_count(was.view_of()[0..pos - e.from])
+                let at = 0u64
+                for _ in 0..chars { at += decode(e.text.view_of()[at..e.text.len()]).len }
+                return start + at
+            }
+            return if after { start + e.text.len() } else { start }
+        }
+        shift_in += e.text.len()
+        shift_out += e.to - e.from
+    }
+    pos + shift_in - shift_out
+}
+
+pub fn Range.map(r: Range, s: Store, old: u32, edits: Vec<Edit>) -> Range {
+    if edits.len() == 0 { return r }
+    Range.new(
+        map_position(s, old, edits, r.anchor, r.anchor <= r.head),
+        map_position(s, old, edits, r.head, r.head <= r.anchor),
+    )
+}
+
+/// Applies `edits` and returns the new text.
+pub fn Store.edit(mut s: Store, root: u32, edits: Vec<Edit>) -> u32 {
+    let out = root
+    let i = edits.len()
+    while i > 0 {
+        i -= 1
+        let e = edits[i]
+        let (a, rest) = s.split(out, e.from)
+        let (_, b) = s.split(rest, e.to - e.from)
+        let mid = s.build(e.text)
+        let am = s.join(a, mid)
+        out = s.join(am, b)
+    }
+    out
+}

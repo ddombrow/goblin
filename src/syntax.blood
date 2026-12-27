@@ -1,0 +1,203 @@
+/// Syntax colours, from tree-sitter grammars and Helix's highlight queries.
+///
+/// Blood's parser stops at the first syntax error, and code being edited is full of those. So the
+/// text is parsed in pieces: where one stops, the next starts, just past what couldn't be read.
+/// Parsing is quick enough to do the whole file again after each change.
+namespace goblin
+
+/// Bigger files are shown without colours.
+pub const SYNTAX_MAX: u64 = 1048576
+priv const MAX_PIECES: u64 = 2000
+
+/// What colour a byte gets. `Plain` leaves it as it is.
+@derive(Copy, Eq, Show)
+pub enum Tone { Plain, Comment, Keyword, Text, Constant, Function, Type, Attribute, Special }
+
+/// Blood only allows statements inside a function, so a piece that starts in the middle of one is
+/// read as if this came first.
+priv const OPENING: [u8] = b"fn f(){"
+
+/// `tree` covers the text from `from` up to `to`. Positions in it count from `from`, which includes
+/// the opening if it has one; `shown` is where the real text starts.
+priv struct Piece { shown: u64, from: u64, to: u64, tree: tree_sitter.Tree }
+
+priv struct Patterns { by_id: Vec<Option<regex.Matcher>> }
+
+impl tree_sitter.TextMatcher for Patterns {
+    fn is_match(mut s: Patterns, id: tree_sitter.StringId, text: [u8]) -> bool {
+        let i = id.index()
+        if i < s.by_id.len() && s.by_id[i] is .Some(m) { m.is_match_bytes_at(text, 0) } else { false }
+    }
+}
+
+pub struct Syntax {
+    pub name: str
+    priv lang: tree_sitter.Language
+    priv query: tree_sitter.Query
+    /// Finds where a parse stopped.
+    priv errors: tree_sitter.Query
+    priv patterns: Patterns
+    priv tones: Vec<Tone>
+    priv parser: tree_sitter.Parser
+    priv cursor: tree_sitter.QueryCursor
+    priv pieces: Vec<Piece> = []
+    priv text: Vec<u8> = []
+    /// The version of the text that `pieces` is for.
+    priv root: u32 = 0
+    priv age: u64 = 0
+    priv ready: bool = false
+}
+
+/// The grammar for a file, by its name.
+pub fn language_of(path: str) -> str {
+    let dot = path.rfind(".") ?? path.len()
+    match path[dot..path.len()] {
+        ".blood" => "blood"
+        ".c" | ".h" => "c"
+        ".go" => "go"
+        ".json" => "json"
+        ".js" | ".mjs" | ".cjs" | ".jsx" => "javascript"
+        _ => ""
+    }
+}
+
+priv fn is_a(capture: str, kind: str) -> bool { capture == kind || capture.starts_with("$kind.") }
+
+/// A query's name for a piece of syntax, such as `keyword.control.return`, as one of our few colours.
+pub fn tone_of(capture: str) -> Tone {
+    if is_a(capture, "comment") { .Comment } else if is_a(capture, "keyword") { .Keyword }
+        else if is_a(capture, "special") || is_a(capture, "string.special") { .Special }
+        else if is_a(capture, "string") || is_a(capture, "constant.character") { .Text }
+        else if is_a(capture, "constant") || is_a(capture, "variable.builtin")
+            // Blood's own query has these names for them.
+            || is_a(capture, "number") || is_a(capture, "boolean") || is_a(capture, "variable.special") { .Constant }
+        else if is_a(capture, "function") || is_a(capture, "constructor") { .Function }
+        else if is_a(capture, "type") || is_a(capture, "namespace") { .Type }
+        else if is_a(capture, "attribute") || is_a(capture, "label") || is_a(capture, "tag") { .Attribute }
+        else { .Plain }
+}
+
+priv fn key() -> std.crypto.SipKey { let zero: [u8; 16] = [0; 16]; std.crypto.SipKey.from_bytes(zero) }
+
+/// Loads the grammar for `path` from `dir`. `None` if there isn't one; fails with why if it's bad.
+pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
+    let name = language_of(path)
+    if name == "" || !std.sys.Fs.exists("$dir/$name.bstb")? { return .None }
+    let lang = tree_sitter.load_language(std.sys.Fs.read("$dir/$name.bstb")?)?
+    let parser = tree_sitter.parser_new()
+    let _ = tree_sitter.parser_set_scanner(mut parser, lang)
+    let query = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.scm")?, key())?
+    let errors = tree_sitter.query_new_with_key(lang, "(ERROR) @stop", key())?
+    let tones: Vec<Tone> = []
+    for i in 0..tree_sitter.query_capture_count(query) { tones.push(tone_of(lossy(tree_sitter.query_capture_name(query, tree_sitter.CaptureId.from_u32(i))))) }
+    let by_id: Vec<Option<regex.Matcher>> = []
+    for _ in 0..tree_sitter.query_string_count(query) { by_id.push(.None) }
+    for p in 0..tree_sitter.query_pattern_count(query) {
+        let steps = tree_sitter.query_predicates_for_pattern(query, tree_sitter.PatternId.from_u16(p.to_u16()))
+        let first = true
+        let matching = false
+        for s in steps {
+            match s {
+                .Text(id) => {
+                    if first { matching = lossy(tree_sitter.query_string_value(query, id)).ends_with("match?") }
+                        else if matching { by_id[id.index()] = compile(lossy(tree_sitter.query_string_value(query, id))) }
+                    first = false
+                }
+                .Done => { first = true; matching = false }
+                _ => first = false
+            }
+        }
+    }
+    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, patterns: Patterns { by_id: move by_id }, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new() })
+}
+
+priv fn compile(pattern: str) -> Option<regex.Matcher> { try { .Some(regex.Matcher.compile(pattern, regex.CompileOptions {})?) } catch { regex.Refused { .. } => .None } }
+
+/// Parses the text again if it has changed.
+pub fn Syntax.update(mut x: Syntax, e: Editor) {
+    if x.ready && x.root == e.root && x.age == e.age { return }
+    x.ready = true
+    x.root = e.root
+    x.age = e.age
+    x.pieces = []
+    if e.store.len(e.root) > SYNTAX_MAX { x.text = []; return }
+    x.text = e.text()
+    let from = 0u64
+    let len = x.text.len()
+    let line_end = 0u64
+    let tries = 0u64
+    while from < len && x.pieces.len() < MAX_PIECES {
+        let best = x.piece(from, from)
+        let lead = OPENING.len()
+        if best.to < len && x.name == "blood" && from >= lead {
+            // The opening goes over text that has been read already, and is then taken away again.
+            let kept = x.text.view_of()[from - lead..from].to_vec()
+            for i in 0..lead { x.text[from - lead + i] = OPENING[i] }
+            let other = x.piece(from - lead, from)
+            for i in 0..lead { x.text[from - lead + i] = kept[i] }
+            if other.to > best.to { best = move other }
+        }
+        let at = best.to
+        x.pieces.push(move best)
+        if at >= len { return }
+        // A few goes at the rest of the line, then on to the next one.
+        if at > line_end { tries = 0; line_end = at; while line_end < len && x.text[line_end] != '\n' { line_end += 1 } }
+        tries += 1
+        from = if tries > 4 { line_end + 1 } else { at }
+    }
+}
+
+/// Parses from `from`, as far as that goes.
+priv fn Syntax.piece(mut x: Syntax, from: u64, shown: u64) -> Piece {
+    let len = x.text.len()
+    let tree = tree_sitter.parse_fresh(mut x.parser, x.lang, x.text.view_of()[from..len])
+    let stop = x.stopped_at(tree, len - from)
+    let to = if stop is .Some(n) { std.num.max(from + n, shown + 1) } else { len }
+    Piece { shown, from, to, tree: move tree }
+}
+
+/// Where the parser gave up: an error that runs to the end of the text, right under the root. `None` if it got to the end,
+/// even if something was still open there.
+priv fn Syntax.stopped_at(mut x: Syntax, tree: tree_sitter.Tree, len: u64) -> Option<u64> {
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .Some(1))
+    let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
+    tree_sitter.query_cursor_exec_root(mut x.cursor, tree)
+    let last: Option<u64> = .None
+    let errors = 0u64
+    while tree_sitter.query_cursor_next_match(mut x.cursor, x.errors, tree, x.lang) is .Some(m) {
+        for c in tree_sitter.query_cursor_captures(x.cursor, m) {
+            if c.node.end_byte.to_u64() == len { errors += 1; last = .Some(std.num.max(last ?? 0, c.node.start_byte.to_u64())) }
+        }
+    }
+    // One is the root itself, and the other is the part it couldn't read.
+    if errors > 1 { last } else { .None }
+}
+
+/// The tone of each byte in `from..to`. When captures overlap the innermost wins, and then the
+/// one from the later pattern, as in Helix.
+pub fn Syntax.tones(mut x: Syntax, from: u64, to: u64) -> Vec<Tone> {
+    let out: Vec<Tone> = Vec.filled<Tone>(if to > from { to - from } else { 0 }, .Plain)
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
+    for i in 0..x.pieces.len() {
+        let p = x.pieces[i]
+        if p.to <= from || p.shown >= to { continue }
+        let found: Vec<(u64, u64, u16, Tone)> = []
+        let a = std.num.max(from, p.shown) - p.from
+        let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, a.to_u32(), (std.num.min(to, p.to) - p.from).to_u32())
+        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        let src = x.text.view_of()[p.from..x.text.len()]
+        while tree_sitter.query_cursor_next_match(mut x.cursor, x.query, p.tree, x.lang) is .Some(m) {
+            let captures = tree_sitter.query_cursor_captures(x.cursor, m)
+            if !tree_sitter.query_eval_text_predicates(x.query, m.pattern, captures, src, mut x.patterns) { continue }
+            for c in captures {
+                let tone = x.tones[c.capture.index()]
+                if tone != .Plain { found.push((std.num.max(c.node.start_byte.to_u64() + p.from, p.shown), std.num.min(c.node.end_byte.to_u64() + p.from, p.to), m.pattern.raw_u16(), tone)) }
+            }
+        }
+        found.sort_by { l, r => (r.1 - std.num.min(r.0, r.1)).cmp(l.1 - std.num.min(l.0, l.1)).then(l.2.cmp(r.2)) }
+        for (start, end, _, tone) in found {
+            for at in std.num.max(start, from)..std.num.max(std.num.min(end, to), std.num.max(start, from)) { out[at - from] = tone }
+        }
+    }
+    out
+}

@@ -1,0 +1,49 @@
+namespace goblin
+
+priv fn tones_of(name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
+    let e = Editor.new(std.bytes.of_str(text))
+    let out = ""
+    if load_syntax("runtime/grammars", name)? is .Some(found) {
+        let list: Vec<Syntax> = [found]
+        list[0].update(e)
+        for t in list[0].tones(0, text.len()) {
+            out.push(match t { .Plain => ".", .Comment => "#", .Keyword => "k", .Text => "s", .Constant => "c", .Function => "f", .Type => "t", .Attribute => "a", .Special => "!" })
+        }
+    }
+    out
+}
+
+test "colours" {
+    provide { std.sys.SystemFs } {
+        assert tones_of("a.c", "int x = 1; // hi")? == "ttt.....c..#####"
+        assert tones_of("a.go", "func f() string { return `a` }")? == "kkkk.f...tttttt...kkkkkk.sss.."
+        assert tones_of("a.txt", "int")? == ""
+    }
+}
+
+test "colours go on after syntax errors" {
+    provide { std.sys.SystemFs } {
+        assert tones_of("a.js", "let x = = 3;\nlet s = \"a\"; // b\n) }\nreturn 1")?
+            == "kkk.......c..kkk.....sss..####.....kkkkkk.c"
+    }
+}
+
+test "Blood's own colours" {
+    provide { std.sys.SystemFs } {
+        // The scanner's work: a raw string, a closure's brace, and a member on the next line.
+        assert tones_of("a.blood", "fn f() -> u64 { 1 } // x")? == "kk.f......ttt...c...####"
+        assert tones_of("a.blood", "fn f() { let a = r#\"b\"c\"# }")? == "kk.f.....kkk.....ssssssss.."
+        assert tones_of("a.blood", "fn f() { let n = xs\n    .map { x => \"a$$b\" } }")? == "kk.f.....kkk........................ss!!s...."
+    }
+}
+
+test "a mistake in a Blood function leaves the rest of it coloured" {
+    provide { std.sys.SystemFs } {
+        // The parser never got to finish `a`, so its name is plain.
+        assert tones_of("a.blood", "fn a() {\n let x = = 3\n if y { 4 }\n}\nfn b() {}")?
+            == "kk........kkk.......c..kk.....c.....kk.f....."
+        // Not closed yet.
+        assert tones_of("a.blood", "fn a() {\n if y {\n 4\n}\nfn b() { 5 }")?
+            == "kk........kk......c......f.....c.."
+    }
+}

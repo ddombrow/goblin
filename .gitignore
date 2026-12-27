@@ -1,0 +1,7 @@
+.tools/
+.blood/
+.cache/
+/goblin
+plugins/build/
+plugins/platform/targets/
+.*.goblin-recovery

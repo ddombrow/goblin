@@ -1,0 +1,328 @@
+/// The text buffer: an immutable, balanced tree of chunks kept in one store.
+///
+/// Nodes never change once made, so a version of the document is just the index of its root, and
+/// keeping one for undo costs nothing. All offsets are bytes.
+namespace goblin
+
+pub const CHUNK_MAX: u64 = 1024
+priv const WINDOW: u64 = 256
+
+@derive(Copy)
+pub struct Node { pub left: u32, pub right: u32, pub height: u32, pub chunk: u32, pub bytes: u64, pub newlines: u64 }
+
+/// Node 0 is the empty text.
+pub struct Store { pub nodes: Vec<Node>, pub chunks: Vec<Vec<u8>> }
+
+/// A character and how many bytes it takes. A byte that isn't valid UTF-8 is U+FFFD, one long.
+@derive(Copy, Eq, Show)
+pub struct Char { pub code: u32, pub len: u64 }
+
+pub fn Store.new() -> Store {
+    let s = Store { nodes: [], chunks: [] }
+    s.chunks.push([])
+    s.nodes.push(Node { left: 0, right: 0, height: 0, chunk: 0, bytes: 0, newlines: 0 })
+    s
+}
+
+priv fn count_newlines(b: [u8]) -> u64 {
+    let n = 0u64
+    for c in b { if c == '\n' { n += 1 } }
+    n
+}
+
+priv fn Store.leaf(mut s: Store, b: [u8]) -> u32 {
+    if b.len() == 0 { return 0 }
+    let chunk = s.chunks.len().to_u32()
+    s.chunks.push(b.to_vec())
+    s.nodes.push(Node { left: 0, right: 0, height: 0, chunk, bytes: b.len(), newlines: count_newlines(b) })
+    (s.nodes.len() - 1).to_u32()
+}
+
+priv fn Store.at(s: Store, n: u32) -> Node { s.nodes[n.to_u64()] }
+
+priv fn Store.branch(mut s: Store, l: u32, r: u32) -> u32 {
+    let a = s.at(l)
+    let b = s.at(r)
+    let height = std.num.max(a.height, b.height) + 1
+    s.nodes.push(Node { left: l, right: r, height, chunk: 0, bytes: a.bytes + b.bytes, newlines: a.newlines + b.newlines })
+    (s.nodes.len() - 1).to_u32()
+}
+
+/// Joins two trees whose heights differ by at most two.
+priv fn Store.balance(mut s: Store, l: u32, r: u32) -> u32 {
+    let a = s.at(l)
+    let b = s.at(r)
+    if a.height > b.height + 1 {
+        if s.at(a.left).height >= s.at(a.right).height {
+            let right = s.branch(a.right, r)
+            return s.branch(a.left, right)
+        }
+        let m = s.at(a.right)
+        let left = s.branch(a.left, m.left)
+        let right = s.branch(m.right, r)
+        return s.branch(left, right)
+    }
+    if b.height > a.height + 1 {
+        if s.at(b.right).height >= s.at(b.left).height {
+            let left = s.branch(l, b.left)
+            return s.branch(left, b.right)
+        }
+        let m = s.at(b.left)
+        let left = s.branch(l, m.left)
+        let right = s.branch(m.right, b.right)
+        return s.branch(left, right)
+    }
+    s.branch(l, r)
+}
+
+pub fn Store.join(mut s: Store, l: u32, r: u32) -> u32 {
+    if l == 0 { return r }
+    if r == 0 { return l }
+    let a = s.at(l)
+    let b = s.at(r)
+    if a.height == 0 && b.height == 0 && a.bytes + b.bytes <= CHUNK_MAX {
+        let both = s.chunks[a.chunk.to_u64()].clone()
+        both.append_copy(s.chunks[b.chunk.to_u64()])
+        return s.leaf(both)
+    }
+    // A small leaf goes all the way down the edge, so typing doesn't leave a trail of tiny chunks.
+    if a.height > b.height + 1 || (a.height > 0 && b.height == 0) {
+        let right = s.join(a.right, r)
+        return s.balance(a.left, right)
+    }
+    if b.height > a.height + 1 || (b.height > 0 && a.height == 0) {
+        let left = s.join(l, b.left)
+        return s.balance(left, b.right)
+    }
+    s.branch(l, r)
+}
+
+pub fn Store.split(mut s: Store, n: u32, at: u64) -> (u32, u32) {
+    let node = s.at(n)
+    if at == 0 { return (0, n) }
+    if at >= node.bytes { return (n, 0) }
+    if node.height == 0 {
+        let b = s.chunks[node.chunk.to_u64()].clone()
+        let l = s.leaf(b[0..at])
+        let r = s.leaf(b[at..b.len()])
+        return (l, r)
+    }
+    let left_len = s.at(node.left).bytes
+    if at < left_len {
+        let (a, b) = s.split(node.left, at)
+        let r = s.join(b, node.right)
+        return (a, r)
+    }
+    let (a, b) = s.split(node.right, at - left_len)
+    let l = s.join(node.left, a)
+    (l, b)
+}
+
+/// Builds a tree for `b`, cutting only between characters.
+pub fn Store.build(mut s: Store, b: [u8]) -> u32 {
+    if b.len() <= CHUNK_MAX { return s.leaf(b) }
+    let mid = b.len() / 2
+    while mid > b.len() / 2 - 3 && (b[mid] & 0xC0) == 0x80 { mid -= 1 }
+    let l = s.build(b[0..mid])
+    let r = s.build(b[mid..b.len()])
+    s.join(l, r)
+}
+
+pub fn Store.len(s: Store, root: u32) -> u64 { s.at(root).bytes }
+
+/// Lines, counting the empty one after a final newline.
+pub fn Store.lines(s: Store, root: u32) -> u64 { s.at(root).newlines + 1 }
+
+/// The leaf that holds byte `at`, and where in the document it starts.
+priv fn Store.find(s: Store, root: u32, at: u64) -> (u32, u64) {
+    let n = root
+    let start = 0u64
+    while s.at(n).height > 0 {
+        let node = s.at(n)
+        let left = s.at(node.left).bytes
+        if at < start + left { n = node.left } else { start += left; n = node.right }
+    }
+    (n, start)
+}
+
+pub fn Store.byte(s: Store, root: u32, at: u64) -> u8 {
+    let (n, start) = s.find(root, at)
+    s.chunks[s.at(n).chunk.to_u64()][at - start]
+}
+
+pub fn Store.slice(s: Store, root: u32, from: u64, to: u64) -> Vec<u8> {
+    let end = std.num.min(to, s.len(root))
+    let out: Vec<u8> = Vec.with_capacity<u8>(if end > from { end - from } else { 0 })
+    let at = from
+    while at < end {
+        let (n, start) = s.find(root, at)
+        let node = s.at(n)
+        let stop = std.num.min(end, start + node.bytes)
+        out.push_bytes(s.chunks[node.chunk.to_u64()].view_of()[at - start..stop - start])
+        at = stop
+    }
+    out
+}
+
+pub fn Store.string(s: Store, root: u32, from: u64, to: u64) -> str { lossy(s.slice(root, from, to)) }
+
+/// Where line `line` starts, or the end of the text when there aren't that many lines.
+pub fn Store.line_start(s: Store, root: u32, line: u64) -> u64 {
+    if line == 0 { return 0 }
+    if line > s.at(root).newlines { return s.len(root) }
+    let n = root
+    let left_lines = line
+    let start = 0u64
+    while s.at(n).height > 0 {
+        let node = s.at(n)
+        let l = s.at(node.left)
+        if left_lines <= l.newlines { n = node.left } else { left_lines -= l.newlines; start += l.bytes; n = node.right }
+    }
+    let chunk = s.chunks[s.at(n).chunk.to_u64()].view_of()
+    for i in 0..chunk.len() {
+        if chunk[i] == '\n' {
+            left_lines -= 1
+            if left_lines == 0 { return start + i + 1 }
+        }
+    }
+    s.len(root)
+}
+
+pub fn Store.line_of(s: Store, root: u32, at: u64) -> u64 {
+    if at >= s.len(root) { return s.at(root).newlines }
+    let n = root
+    let start = 0u64
+    let lines = 0u64
+    while s.at(n).height > 0 {
+        let node = s.at(n)
+        let l = s.at(node.left)
+        if at < start + l.bytes { n = node.left } else { start += l.bytes; lines += l.newlines; n = node.right }
+    }
+    lines + count_newlines(s.chunks[s.at(n).chunk.to_u64()].view_of()[0..at - start])
+}
+
+/// Where the text of `line` ends, before its line ending.
+pub fn Store.line_end(s: Store, root: u32, line: u64) -> u64 {
+    let end = s.line_start(root, line + 1)
+    let start = s.line_start(root, line)
+    if end > start && s.byte(root, end - 1) == '\n' {
+        if end - 1 > start && s.byte(root, end - 2) == '\r' { end - 2 } else { end - 1 }
+    } else { end }
+}
+
+priv fn is_plain(b: u8) -> bool { b < 0x80 && b != '\r' && b != '\n' }
+
+pub fn Store.next_grapheme(s: Store, root: u32, at: u64) -> u64 {
+    let len = s.len(root)
+    if at >= len { return len }
+    if at + 1 == len { return len }
+    if is_plain(s.byte(root, at)) && s.byte(root, at + 1) < 0x80 { return at + 1 }
+    let w = s.slice(root, at, at + WINDOW)
+    at + std.text.next_grapheme_bytes(w, 0)
+}
+
+pub fn Store.prev_grapheme(s: Store, root: u32, at: u64) -> u64 {
+    if at <= 1 { return 0 }
+    if is_plain(s.byte(root, at - 1)) && s.byte(root, at - 2) < 0x80 { return at - 1 }
+    let from = if at > WINDOW { at - WINDOW } else { 0 }
+    while from > 0 && from + 4 < at && (s.byte(root, from) & 0xC0) == 0x80 { from += 1 }
+    let w = s.slice(root, from, at)
+    from + std.text.prev_grapheme_bytes(w, w.len())
+}
+
+/// `n` graphemes forward from `at`.
+pub fn Store.skip_graphemes(s: Store, root: u32, at: u64, n: u64) -> u64 {
+    let p = at
+    for _ in 0..n {
+        if p >= s.len(root) { return p }
+        p = s.next_grapheme(root, p)
+    }
+    p
+}
+
+/// Decodes the character at the start of `b`, which isn't empty.
+pub fn decode(b: [u8]) -> Char {
+    let c = b[0].to_u32()
+    if c < 0x80 { return Char { code: c, len: 1 } }
+    let bad = Char { code: 0xFFFD, len: 1 }
+    let (n, low, code) = if c >= 0xC2 && c < 0xE0 { (2u64, 0x80u32, c & 0x1F) }
+        else if c >= 0xE0 && c < 0xF0 { (3u64, 0x800u32, c & 0x0F) }
+        else if c >= 0xF0 && c < 0xF5 { (4u64, 0x10000u32, c & 0x07) }
+        else { return bad }
+    if b.len() < n { return bad }
+    for i in 1..n {
+        if (b[i] & 0xC0) != 0x80 { return bad }
+        code = (code << 6) | (b[i] & 0x3F).to_u32()
+    }
+    if code < low || code > 0x10FFFF || (code >= 0xD800 && code < 0xE000) { return bad }
+    Char { code, len: n }
+}
+
+pub fn Store.char_at(s: Store, root: u32, at: u64) -> Option<Char> {
+    if at >= s.len(root) { return .None }
+    let b = s.byte(root, at)
+    if b < 0x80 { return .Some(Char { code: b.to_u32(), len: 1 }) }
+    .Some(decode(s.slice(root, at, at + 4)))
+}
+
+pub fn Store.char_before(s: Store, root: u32, at: u64) -> Option<Char> {
+    if at == 0 { return .None }
+    let b = s.byte(root, at - 1)
+    if b < 0x80 { return .Some(Char { code: b.to_u32(), len: 1 }) }
+    for n in 2..5u64 {
+        if at >= n && (s.byte(root, at - n) & 0xC0) != 0x80 {
+            let c = decode(s.slice(root, at - n, at))
+            if c.len == n { return .Some(c) }
+            break
+        }
+    }
+    .Some(Char { code: 0xFFFD, len: 1 })
+}
+
+/// How many characters `b` holds.
+pub fn char_count(b: [u8]) -> u64 {
+    let n = 0u64
+    let i = 0u64
+    while i < b.len() { i += decode(b[i..b.len()]).len; n += 1 }
+    n
+}
+
+/// `b` as text, with U+FFFD for each byte that isn't UTF-8.
+pub fn lossy(b: [u8]) -> str {
+    let out = ""
+    let i = 0u64
+    while i < b.len() {
+        let c = decode(b[i..b.len()])
+        out.push_char(std.text.Char(c.code))
+        i += c.len
+    }
+    out
+}
+
+/// Copies what `roots` still use into a fresh store and renumbers them.
+pub fn Store.collect(mut s: Store, mut roots: Vec<u32>) {
+    let to = Store.new()
+    let map: Vec<u32> = Vec.filled<u32>(s.nodes.len(), 0)
+    for i in 0..roots.len() {
+        let r = s.move_into(roots[i], mut to, mut map)
+        roots[i] = r
+    }
+    s = move to
+}
+
+priv fn Store.move_into(mut s: Store, n: u32, mut to: Store, mut map: Vec<u32>) -> u32 {
+    if n == 0 { return 0 }
+    if map[n.to_u64()] != 0 { return map[n.to_u64()] }
+    let node = s.at(n)
+    if node.height == 0 {
+        to.chunks.push(std.mem.take(mut s.chunks[node.chunk.to_u64()]))
+        node.chunk = (to.chunks.len() - 1).to_u32()
+    } else {
+        node.left = s.move_into(node.left, mut to, mut map)
+        node.right = s.move_into(node.right, mut to, mut map)
+    }
+    to.nodes.push(node)
+    let id = (to.nodes.len() - 1).to_u32()
+    map[n.to_u64()] = id
+    id
+}

@@ -1,0 +1,143 @@
+namespace goblin
+
+pub const VERSION: str = "0.1.0"
+priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .wasm files in $$GOBLIN_PLUGINS, or ~/.config/goblin/plugins.\n"
+/// How long after the last key the recovery file is written.
+priv const IDLE_NS: u64 = 1000000000
+
+priv fn plugin_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return d }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) { return "$d/goblin/plugins" }
+    "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config/goblin/plugins"
+}
+
+/// Where the grammars are: next to the program unless told otherwise.
+priv fn grammar_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("GOBLIN_RUNTIME") is .Some(d) { return "$d/grammars" }
+    let exe = std.sys.Fs.resolve("/proc/self/exe") catch { std.sys.IoError { .. } => "" }
+    "${exe[0..exe.rfind("/") ?? 0]}/runtime/grammars"
+}
+
+/// The colours for the open file: one if there is a grammar for it, else none.
+priv fn syntax_for(mut e: Editor, dir: str) -> Vec<Syntax> needs { std.sys.Fs } {
+    try { match load_syntax(dir, e.path)? { .Some(x) => [x], .None => [] } } catch {
+        std.sys.IoError { kind, .. } => { e.complain("couldn't load the grammar: ${why(kind)}"); [] }
+        tree_sitter.BadTable { msg } => { e.complain("bad grammar: $msg"); [] }
+        tree_sitter.BadQuery { .. } => { e.complain("bad highlight query for ${language_of(e.path)}"); [] }
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, Wasm,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+    } {
+        try { start()? } catch { std.sys.IoError { .. } => 1 }
+    }
+}
+
+priv fn start() -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Wasm, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+    fails { std.sys.IoError }
+{
+    let args = std.os.args()
+    let path = if args.len() > 0 { args[0].clone() } else { "" }
+    if args.len() > 1 || path == "--help" || path == "-h" { std.sys.Stdio.write_out(USAGE)?; return if args.len() > 1 { 2 } else { 0 } }
+    if path == "--version" { std.sys.Stdio.write_out("goblin $VERSION\n")?; return 0 }
+    let (e, d) = if path == "" { (Editor.new([]), Disk {}) } else {
+        try { open_file(path)? } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: $path: ${why(kind)}\n")?; return 1 } }
+    }
+    let plugins = Plugins.new(plugin_dir())
+    let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
+    if !host.is_tty() {
+        let _ = terminal.Host.close(move host)
+        std.sys.Stdio.write_err_bytes("goblin: needs a terminal\n")?
+        return 1
+    }
+    run(mut host, mut e, mut d, mut plugins, grammar_dir())
+    let _ = terminal.Host.close(move host)
+    0
+}
+
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, grammars: str)
+    needs { std.sys.Fs, std.sys.Env, Wasm, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+{
+    let size = host.size()
+    let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    let input: Vec<u8> = Vec.filled<u8>(65536, 0)
+    let shape: Option<Mode> = .None
+    let rev = 0u64
+    let idle = 0u64
+    let open = true
+    let named = e.path.clone()
+    let syntax = syntax_for(mut e, grammars)
+    while open {
+        if e.path != named { named = e.path.clone(); syntax = syntax_for(mut e, grammars) }
+        e.fit(screen.grid.rows)
+        let tones: Vec<Tone> = []
+        if syntax.len() > 0 {
+            let (from, to) = e.visible()
+            syntax[0].update(e)
+            tones = syntax[0].tones(from, to)
+        }
+        draw(mut screen.grid, e, tones)
+        let look = if e.prompt is .Some(_) { Mode.Insert } else { e.mode }
+        if shape != .Some(look) {
+            shape = .Some(look)
+            let _ = host.set_cursor_shape(match look { .Normal => .Block, .Insert => .Bar, .Select => .Underline })
+        }
+        rev += 1
+        let frame = screen.present(rev)
+        if !host.show(mut screen, frame) { break }
+        let got = host.read(screen.wait_deadline(idle), mut input)
+        if got < 0 { break }
+        let more = input.view_of()[0..got.to_u64()]
+        screen.keys_from_host(host)
+        while open {
+            match screen.read_event(more) {
+                .None => break
+                .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE && key_of(code, mods) is .Some(k) { e.key(k) }
+                .Paste { span } => e.paste_text(lossy(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]))
+                .Resize { cols, rows, .. } => screen.fit(std.num.min(cols, 65535).to_u16(), std.num.min(rows, 65535).to_u16())
+                _ => {}
+            }
+            open = serve(mut e, mut d, mut plugins)
+        }
+        let now = std.perf.now_ns()
+        if got > 0 { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
+    }
+    // A lost terminal is not a decision to throw the work away.
+    if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d) }
+}
+
+/// Does what the last key asked for. False when it is time to quit.
+pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { std.sys.Fs, Wasm } {
+    let requests = std.mem.replace(mut e.requests, [])
+    for r in requests {
+        match r {
+            .Save { path, force } => if !save_file(mut e, mut d, path, force) { return true }
+            .Quit => return false
+            .Recover { discard } => recover(mut e, mut d, discard)
+            .Plugin { name, arg } => e.run_plugin(mut plugins, name, arg)
+            .Open { path, force } => {
+                if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); continue }
+                if path == "" { e.complain("no file name"); continue }
+                try {
+                    let (new, disk) = open_file(path)?
+                    drop_recovery(e, mut d)
+                    e = move new
+                    d = move disk
+                } catch { std.sys.IoError { kind, .. } => e.complain("couldn't open $path: ${why(kind)}") }
+            }
+        }
+    }
+    true
+}
+
+/// Text pasted into the terminal, which sends line breaks as carriage returns.
+pub fn Editor.paste_text(mut e: Editor, text: str) {
+    let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); return }
+    e.insert_text(if e.crlf { clean.replace("\n", "\r\n") } else { move clean })
+    if e.mode != .Insert { e.commit() }
+}

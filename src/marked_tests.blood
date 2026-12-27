@@ -1,0 +1,60 @@
+/// Helix's notation for a text and its selections: `#[one|]#` is the primary one, `#(two|)#` any
+/// other, and `|` is the head.
+namespace goblin
+
+/// Helix's harness makes sure both texts end in a newline, so this does too.
+priv fn unmark(given: str) -> (str, Vec<Range>, u64) {
+    let s = if given.ends_with("\n") { given.clone() } else { "$given\n" }
+    let text = ""
+    let ranges: Vec<Range> = []
+    let primary = 0u64
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == '#' && i + 1 < s.len() && (s.byte(i + 1) == '[' || s.byte(i + 1) == '(') {
+            let is_primary = s.byte(i + 1) == '['
+            let close: u8 = if is_primary { ']' } else { ')' }
+            i += 2
+            let head_first = i < s.len() && s.byte(i) == '|'
+            if head_first { i += 1 }
+            let start = text.len()
+            while i < s.len() {
+                if head_first && s.byte(i) == close && i + 1 < s.len() && s.byte(i + 1) == '#' { i += 2; break }
+                if !head_first && s.byte(i) == '|' && i + 2 < s.len() && s.byte(i + 1) == close && s.byte(i + 2) == '#' { i += 3; break }
+                let next = std.text.next_grapheme(s, i)
+                text.push(s[i..next])
+                i = next
+            }
+            // A line break that ends a selection is written twice.
+            if text.ends_with("\r\n") && s[i..s.len()].starts_with("\r\n") { i += 2 }
+                else if text.ends_with("\n") && !text.ends_with("\r\n") && i < s.len() && s.byte(i) == '\n' { i += 1 }
+            if is_primary { primary = ranges.len() }
+            ranges.push(if head_first { Range.new(text.len(), start) } else { Range.new(start, text.len()) })
+        } else {
+            let next = std.text.next_grapheme(s, i)
+            text.push(s[i..next])
+            i = next
+        }
+    }
+    (text, ranges, primary)
+}
+
+priv fn show_state(text: str, ranges: Vec<Range>, primary: u64) -> str {
+    let out = "${std.json.encode(text)} primary $primary:"
+    for r in ranges { out.push(" ${r.anchor}-${r.head}") }
+    out
+}
+
+pub fn helix_case(before: str, keys: str, after: str) needs { std.test.Asserts } {
+    let (text, ranges, primary) = unmark(before)
+    let e = Editor.new(std.bytes.of_str(text))
+    e.indent = "\t"
+    e.select(ranges, primary)
+    e.keys(keys)
+    let (want_text, want_ranges, want_primary) = unmark(after)
+    // Helix keeps an empty range through undo; here a cursor always covers a character if it can.
+    let expected = Editor.new(std.bytes.of_str(want_text))
+    expected.select(want_ranges, want_primary)
+    let want = move expected.selection
+    let got = show_state(lossy(e.text()), e.selection.ranges, e.selection.primary)
+    assert got == show_state(want_text, want.ranges, want.primary)
+}

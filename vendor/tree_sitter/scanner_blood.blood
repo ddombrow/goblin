@@ -1,0 +1,552 @@
+namespace tree_sitter
+
+// ---- tree-sitter-blood external scanner (port of editors/tree-sitter/src/scanner.c) ----
+//
+// Added by goblin; see that file for why each token exists. The functions here have the same names
+// and order as there, so the two can be compared.
+
+priv const BL_STRING_CONTENT: u16 = 0
+priv const BL_RAW_STRING: u16 = 1
+priv const BL_NO_NL_LBRACKET: u16 = 2
+priv const BL_NO_NL_LPAREN: u16 = 3
+priv const BL_NO_NL_CLOSURE_LBRACE: u16 = 4
+priv const BL_MEMBER_DOT: u16 = 5
+priv const BL_VIEW_EOL: u16 = 6
+priv const BL_APPLIED_END: u16 = 7
+priv const BL_APPLIED_LBRACE: u16 = 8
+priv const BL_TYPE_ARG_NL: u16 = 9
+priv const BL_NO_POSTFIX_OPEN: u16 = 10
+priv const BL_NO_POSTFIX_BRACE: u16 = 11
+priv const BL_NO_DETACHED_DOT: u16 = 12
+priv const BL_NO_MEMBER_DOT: u16 = 13
+priv const BL_ERROR_SENTINEL: u16 = 14
+
+priv const BL_MAX_NEST: u64 = 64
+priv const BL_MAX_LOOKAHEAD: u32 = 4096
+/// For lookahead that C leaves unbounded: no source is this long.
+priv const BL_UNBOUNDED: u32 = 4294967295
+
+@derive(Copy, Eq)
+priv enum BloodRaw { Missing, Ok, Err }
+
+@derive(Copy, Eq)
+priv enum BloodPrev { Other, Dot, BraceKw, PipeOpen, PipeOpenLine }
+
+/// An identifier read during lookahead: `src[from..to]`, or `r#` and then a name if not `plain`.
+@derive(Copy)
+priv struct BloodIdent { plain: bool, from: u32, to: u32 }
+
+@inline
+priv fn bl_is_newline(c: u32) -> bool { c == '\n' || c == '\r' }
+
+@inline
+priv fn bl_is_hspace(c: u32) -> bool {
+    c == ' ' || c == 9 || c == 11 || c == 12 || c == 0xFEFF || c == 0x2060 || c == 0x200B
+}
+
+@inline
+priv fn bl_is_string_stop(c: u32) -> bool { c == '"' || c == 92 || c == 36 }
+
+@inline
+priv fn bl_is_upper(c: u32) -> bool { c >= 'A' && c <= 'Z' }
+
+@inline
+priv fn bl_is_ident_start(c: u32) -> bool { is_c_walpha(c) || c == '_' }
+
+@inline
+priv fn bl_is_ident_cont(c: u32) -> bool { bl_is_ident_start(c) || is_c_wdigit(c) }
+
+/// Whether the next character is `c`, and not the end of the source.
+@inline
+priv fn bl_at(lex: ExtLexer, c: u32) -> bool { !lex.at_eof && lex.lookahead == c }
+
+@inline
+priv fn bl_advance(mut lex: ExtLexer, src: [u8], mut budget: u32) -> bool {
+    if budget == 0 { return false }
+    budget -= 1
+    ext_advance(mut lex, src, false)
+    true
+}
+
+priv fn bl_skip_ident_cont(mut lex: ExtLexer, src: [u8], mut budget: u32) -> bool {
+    while !lex.at_eof && bl_is_ident_cont(lex.lookahead) {
+        if !bl_advance(mut lex, src, mut budget) { return false }
+    }
+    true
+}
+
+priv fn bl_skip_line(mut lex: ExtLexer, src: [u8], mut budget: u32) -> bool {
+    while !lex.at_eof && !bl_is_newline(lex.lookahead) {
+        if !bl_advance(mut lex, src, mut budget) { return false }
+    }
+    true
+}
+
+priv fn bl_scan_raw_string_after_r(mut lex: ExtLexer, src: [u8], mut budget: u32) -> BloodRaw {
+    let hashes: u32 = 0
+    while bl_at(lex, '#') {
+        hashes += 1
+        if !bl_advance(mut lex, src, mut budget) { return .Err }
+    }
+    if !bl_at(lex, '"') { return .Missing }
+    if !bl_advance(mut lex, src, mut budget) { return .Err }
+    while !lex.at_eof {
+        let quote = lex.lookahead == '"'
+        if !bl_advance(mut lex, src, mut budget) { return .Err }
+        if quote {
+            let k: u32 = 0
+            while k < hashes && bl_at(lex, '#') {
+                k += 1
+                if !bl_advance(mut lex, src, mut budget) { return .Err }
+            }
+            if k == hashes { return .Ok }
+        }
+    }
+    .Err
+}
+
+/// The next character that isn't space or in a comment, or 0. A lone `/` is consumed.
+priv fn bl_peek_next_token_char(mut lex: ExtLexer, src: [u8], mut budget: u32, mut saw_nl: bool) -> u32 {
+    while !lex.at_eof {
+        let c = lex.lookahead
+        if bl_is_newline(c) {
+            saw_nl = true
+            if !bl_advance(mut lex, src, mut budget) { return 0 }
+        } else if bl_is_hspace(c) {
+            if !bl_advance(mut lex, src, mut budget) { return 0 }
+        } else if c == '/' {
+            if !bl_advance(mut lex, src, mut budget) { return 0 }
+            if !bl_at(lex, '/') { return '/' }
+            if !bl_skip_line(mut lex, src, mut budget) { return 0 }
+        } else {
+            return c
+        }
+    }
+    0
+}
+
+priv fn bl_skip_trivia(mut lex: ExtLexer, src: [u8], mut budget: u32) -> bool {
+    let saw_nl = false
+    let c = bl_peek_next_token_char(mut lex, src, mut budget, mut saw_nl)
+    c != 0 && c != '/'
+}
+
+priv fn bl_scan_ident(mut lex: ExtLexer, src: [u8], mut budget: u32) -> Option<BloodIdent> {
+    if lex.at_eof || !bl_is_ident_start(lex.lookahead) { return .None }
+    let from = lex.pos
+    let plain = true
+    if lex.lookahead == 'r' {
+        if !bl_advance(mut lex, src, mut budget) { return .None }
+        if bl_at(lex, '#') {
+            if !bl_advance(mut lex, src, mut budget) { return .None }
+            if lex.at_eof || !bl_is_ident_start(lex.lookahead) { return .None }
+            plain = false
+        }
+    }
+    if !bl_skip_ident_cont(mut lex, src, mut budget) { return .None }
+    .Some(BloodIdent { plain, from, to: lex.pos })
+}
+
+priv fn bl_ident_eq(id: BloodIdent, src: [u8], word: [u8]) -> bool {
+    id.plain && src[id.from.to_u64()..id.to.to_u64()] == word
+}
+
+priv fn bl_skip_char_literal(mut lex: ExtLexer, src: [u8], mut budget: u32) -> bool {
+    if !bl_advance(mut lex, src, mut budget) { return false }
+    while !lex.at_eof {
+        if lex.lookahead == 92 {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if lex.at_eof || bl_is_newline(lex.lookahead) { return false }
+            if !bl_advance(mut lex, src, mut budget) { return false }
+        } else if lex.lookahead == 39 {
+            return bl_advance(mut lex, src, mut budget)
+        } else if bl_is_newline(lex.lookahead) {
+            return false
+        } else if !bl_advance(mut lex, src, mut budget) {
+            return false
+        }
+    }
+    false
+}
+
+priv fn bl_skip_string(mut lex: ExtLexer, src: [u8], mut budget: u32, depth: u64, interp: bool) -> bool {
+    if !bl_advance(mut lex, src, mut budget) { return false }
+    let is_block = false
+    if bl_at(lex, '"') {
+        if !bl_advance(mut lex, src, mut budget) { return false }
+        if !bl_at(lex, '"') { return true }
+        if !interp { return false }
+        if !bl_advance(mut lex, src, mut budget) { return false }
+        is_block = true
+    }
+    let quotes: u32 = 0
+    while !lex.at_eof {
+        let c = lex.lookahead
+        if c == 92 {
+            quotes = 0
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if lex.at_eof { return false }
+            if !bl_advance(mut lex, src, mut budget) { return false }
+        } else if interp && c == 36 {
+            quotes = 0
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if bl_at(lex, 36) {
+                if !bl_advance(mut lex, src, mut budget) { return false }
+            } else if bl_at(lex, '{') {
+                if !bl_skip_balanced(mut lex, src, mut budget, '{', depth + 1) { return false }
+            }
+        } else if c == '"' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if !is_block { return true }
+            quotes += 1
+            if quotes == 3 { return true }
+        } else {
+            quotes = 0
+            if !bl_advance(mut lex, src, mut budget) { return false }
+        }
+    }
+    false
+}
+
+priv fn bl_skip_balanced(mut lex: ExtLexer, src: [u8], mut budget: u32, open: u32, depth: u64) -> bool {
+    if depth >= BL_MAX_NEST { return false }
+    let stack: Vec<u32> = [open]
+    if !bl_advance(mut lex, src, mut budget) { return false }
+    while !lex.at_eof && stack.len() > 0 {
+        let c = lex.lookahead
+        if c == '/' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if bl_at(lex, '/') && !bl_skip_line(mut lex, src, mut budget) { return false }
+        } else if c == '"' {
+            if !bl_skip_string(mut lex, src, mut budget, depth + stack.len(), true) { return false }
+        } else if c == 39 {
+            if !bl_skip_char_literal(mut lex, src, mut budget) { return false }
+        } else if c == 'r' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            let r = bl_scan_raw_string_after_r(mut lex, src, mut budget)
+            if r == .Err { return false }
+            if r == .Missing && !bl_skip_ident_cont(mut lex, src, mut budget) { return false }
+        } else if c == 'b' || c == 'c' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if bl_at(lex, '"') {
+                if !bl_skip_string(mut lex, src, mut budget, depth + stack.len(), false) { return false }
+            } else if !bl_skip_ident_cont(mut lex, src, mut budget) {
+                return false
+            }
+        } else if bl_is_ident_start(c) {
+            if !bl_skip_ident_cont(mut lex, src, mut budget) { return false }
+        } else if c == '(' || c == '[' || c == '{' {
+            if depth + stack.len() >= BL_MAX_NEST { return false }
+            stack.push(c)
+            if !bl_advance(mut lex, src, mut budget) { return false }
+        } else if c == ')' || c == ']' || c == '}' {
+            let want: u32 = if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
+            if stack[stack.len() - 1] != want { return false }
+            stack.truncate(stack.len() - 1)
+            if !bl_advance(mut lex, src, mut budget) { return false }
+        } else if !bl_advance(mut lex, src, mut budget) {
+            return false
+        }
+    }
+    stack.len() == 0
+}
+
+priv fn bl_skip_brace_list(mut lex: ExtLexer, src: [u8], mut budget: u32) -> bool {
+    if !bl_at(lex, '{') { return false }
+    if !bl_advance(mut lex, src, mut budget) { return false }
+    while true {
+        if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+        if lex.lookahead == '}' { return bl_advance(mut lex, src, mut budget) }
+        if bl_scan_ident(mut lex, src, mut budget) is .None { return false }
+        while true {
+            if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+            if lex.lookahead != '.' { break }
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+            if bl_scan_ident(mut lex, src, mut budget) is .None { return false }
+        }
+        if lex.lookahead == ',' && !bl_advance(mut lex, src, mut budget) { return false }
+    }
+    false
+}
+
+/// Whether what follows a `{` looks like the header of a closure: `=>`, `x =>`, `(x) -> R =>`.
+priv fn bl_scan_closure_header(mut lex: ExtLexer, src: [u8]) -> bool {
+    let budget: u32 = BL_MAX_LOOKAHEAD
+    if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+    let lead_paren = false
+    let prev: BloodPrev = .Other
+    if lex.lookahead == '=' {
+        return bl_advance(mut lex, src, mut budget) && bl_at(lex, '>')
+    }
+    if lex.lookahead == '(' {
+        lead_paren = true
+    } else {
+        let id = bl_scan_ident(mut lex, src, mut budget) ?? return false
+        if bl_ident_eq(id, src, b"mut") || bl_ident_eq(id, src, b"move") {
+            if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+            if bl_scan_ident(mut lex, src, mut budget) is .None { return false }
+        }
+        if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+        let sep = lex.lookahead
+        if sep == '=' {
+            return bl_advance(mut lex, src, mut budget) && bl_at(lex, '>')
+        }
+        if sep != ',' && sep != ':' { return false }
+        if !bl_advance(mut lex, src, mut budget) { return false }
+        if sep == ':' {
+            if bl_at(lex, ':') { return false }
+            prev = .PipeOpen
+        }
+    }
+
+    // Open `(`, `[` (which becomes `;` after an array's length) and `<`.
+    let stack: Vec<u32> = []
+    let pipes: u64 = 0
+    while true {
+        let saw_nl = false
+        let c = bl_peek_next_token_char(mut lex, src, mut budget, mut saw_nl)
+        if c == 0 || c == '/' { return false }
+        if saw_nl && prev == .PipeOpenLine { prev = .Other }
+        let sp = stack.len()
+        let top: u32 = if sp > 0 { stack[sp - 1] } else { 0 }
+        if c == '=' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            return bl_at(lex, '>') && sp == 0 && pipes == 0
+        } else if c == '{' {
+            if prev != .BraceKw || !bl_skip_brace_list(mut lex, src, mut budget) { return false }
+            prev = .Other
+        } else if c == 36 {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+            if lex.lookahead == '(' {
+                if !bl_skip_balanced(mut lex, src, mut budget, '(', sp) { return false }
+            } else if bl_scan_ident(mut lex, src, mut budget) is .None {
+                return false
+            }
+            prev = .Other
+        } else if c == '(' || c == '[' || c == '<' {
+            if sp >= BL_MAX_NEST { return false }
+            stack.push(c)
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            prev = .Other
+        } else if c == ')' || c == ']' || c == '>' {
+            let ok = (c == ')' && top == '(') || (c == ']' && (top == '[' || top == ';')) || (c == '>' && top == '<')
+            if !ok { return false }
+            stack.truncate(sp - 1)
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            prev = .Other
+            if sp == 1 && lead_paren {
+                if !bl_skip_trivia(mut lex, src, mut budget) { return false }
+                if lex.lookahead != '-' { return false }
+                if !bl_advance(mut lex, src, mut budget) { return false }
+                if !bl_at(lex, '>') { return false }
+                if !bl_advance(mut lex, src, mut budget) { return false }
+                lead_paren = false
+                prev = .PipeOpen
+            }
+        } else if c == ';' {
+            if top != '[' { return false }
+            stack[sp - 1] = ';'
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            prev = .Other
+        } else if c == '|' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if bl_at(lex, '|') {
+                if !bl_advance(mut lex, src, mut budget) { return false }
+            } else if sp == 0 {
+                if prev == .PipeOpen || prev == .PipeOpenLine {
+                    if pipes >= BL_MAX_NEST { return false }
+                    pipes += 1
+                } else if pipes > 0 {
+                    pipes -= 1
+                } else {
+                    return false
+                }
+            }
+            prev = .Other
+        } else if c == '-' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if !bl_at(lex, '>') { return false }
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            prev = if sp == 0 { .PipeOpen } else { .Other }
+        } else if c == ':' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if bl_at(lex, ':') { return false }
+            prev = if sp == 0 { .PipeOpen } else { .Other }
+        } else if c == '.' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            if bl_at(lex, '.') { return false }
+            prev = .Dot
+        } else if c == ',' {
+            if !bl_advance(mut lex, src, mut budget) { return false }
+            prev = .Other
+        } else if is_c_wdigit(c) {
+            if top != '<' && top != ';' { return false }
+            if !bl_skip_ident_cont(mut lex, src, mut budget) { return false }
+            prev = .Other
+        } else if bl_is_ident_start(c) {
+            let id = bl_scan_ident(mut lex, src, mut budget) ?? return false
+            let next: BloodPrev = .Other
+            if prev != .Dot {
+                if bl_ident_eq(id, src, b"from") || bl_ident_eq(id, src, b"fails") {
+                    next = .BraceKw
+                } else if sp == 0 {
+                    if bl_ident_eq(id, src, b"mut") || bl_ident_eq(id, src, b"move") {
+                        next = .PipeOpen
+                    } else if bl_ident_eq(id, src, b"view") {
+                        next = .PipeOpenLine
+                    }
+                }
+            }
+            prev = next
+        } else {
+            return false
+        }
+    }
+    false
+}
+
+/// Which tokens the parser would take here, one bit each.
+priv fn bl_valid_mask(lang: Language, ext_lex_state: u16) -> u32 {
+    let n = lang.external_token_count.to_u64()
+    let base = ext_lex_state.to_u64() * n
+    let m: u32 = 0
+    for i in 0u64..n {
+        if i < 32 && base + i < lang.ext_states.len() && lang.ext_states[base + i] != 0u8 { m = m | (1u32 << i.to_u32()) }
+    }
+    m
+}
+
+@inline
+priv fn bl_accept(mut lex: ExtLexer, token: u16) -> bool {
+    lex.result_symbol = token
+    true
+}
+
+/// Takes the next character as the whole of `token`.
+priv fn bl_accept_char(mut lex: ExtLexer, src: [u8], token: u16) -> bool {
+    ext_advance(mut lex, src, false)
+    ext_mark_end(mut lex)
+    bl_accept(mut lex, token)
+}
+
+@inline
+priv fn bl_has(mask: u32, token: u16) -> bool { (mask >> token.to_u32()) & 1u32 != 0u32 }
+
+priv fn blood_scan(lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if bl_has(mask, BL_ERROR_SENTINEL) { return false }
+
+    if bl_has(mask, BL_STRING_CONTENT) {
+        if lex.at_eof || bl_is_string_stop(lex.lookahead) { return false }
+        while !lex.at_eof && !bl_is_string_stop(lex.lookahead) { ext_advance(mut lex, src, false) }
+        ext_mark_end(mut lex)
+        return bl_accept(mut lex, BL_STRING_CONTENT)
+    }
+    // Only the tokens that are never emitted are left.
+    if mask & 0x3FFu32 == 0u32 { return false }
+    if bl_has(mask, BL_APPLIED_END) || bl_has(mask, BL_APPLIED_LBRACE) || bl_has(mask, BL_TYPE_ARG_NL) { ext_mark_end(mut lex) }
+
+    let saw_newline = false
+    let saw_hspace = false
+    while !lex.at_eof {
+        if bl_is_newline(lex.lookahead) { saw_newline = true }
+            else if bl_is_hspace(lex.lookahead) { saw_hspace = true }
+            else { break }
+        ext_advance(mut lex, src, true)
+    }
+    if lex.at_eof { return bl_has(mask, BL_APPLIED_END) && bl_accept(mut lex, BL_APPLIED_END) }
+
+    let unbounded: u32 = BL_UNBOUNDED
+    let ignored = false
+    if bl_has(mask, BL_APPLIED_END) {
+        let c = lex.lookahead
+        if c == '/' {
+            ext_advance(mut lex, src, false)
+            if bl_at(lex, '/') { return false }
+            return saw_newline && bl_accept(mut lex, BL_APPLIED_END)
+        }
+        if c == ')' || c == ']' || c == '}' || c == ',' || c == ';' { return bl_accept(mut lex, BL_APPLIED_END) }
+        if saw_newline {
+            if c == '.' {
+                ext_advance(mut lex, src, false)
+                let next = lex.lookahead
+                if next == '.' || !bl_has(mask, BL_MEMBER_DOT) || bl_has(mask, BL_NO_MEMBER_DOT) || bl_is_upper(next) || next == '{' {
+                    return bl_accept(mut lex, BL_APPLIED_END)
+                }
+                ext_mark_end(mut lex)
+                if bl_is_hspace(next) || bl_is_newline(next) || next == '/' {
+                    let after = bl_peek_next_token_char(mut lex, src, mut unbounded, mut ignored)
+                    if bl_is_upper(after) || after == '{' { return false }
+                }
+                return bl_accept(mut lex, BL_MEMBER_DOT)
+            }
+            return bl_accept(mut lex, BL_APPLIED_END)
+        }
+    }
+
+    let c = lex.lookahead
+    if bl_has(mask, BL_APPLIED_LBRACE) && !saw_newline && c == '{' { return bl_accept(mut lex, BL_APPLIED_LBRACE) }
+
+    if bl_has(mask, BL_TYPE_ARG_NL) && saw_newline {
+        if c == 'f' {
+            let budget: u32 = BL_MAX_LOOKAHEAD
+            if bl_scan_ident(mut lex, src, mut budget) is .Some(id) {
+                if bl_ident_eq(id, src, b"from") {
+                    if bl_peek_next_token_char(mut lex, src, mut budget, mut ignored) == '{' { return false }
+                } else if bl_ident_eq(id, src, b"fails") {
+                    let after_nl = false
+                    let next = bl_peek_next_token_char(mut lex, src, mut budget, mut after_nl)
+                    if next == '{' || (!after_nl && bl_is_ident_start(next)) { return false }
+                }
+            }
+            return bl_accept(mut lex, BL_TYPE_ARG_NL)
+        }
+        if bl_is_ident_cont(c) || c == '(' || c == '[' || c == '|' || c == 36 { return bl_accept(mut lex, BL_TYPE_ARG_NL) }
+    }
+
+    if bl_has(mask, BL_VIEW_EOL) && c == 'v' {
+        for want in b"view" {
+            if !bl_at(lex, want.to_u32()) { return false }
+            ext_advance(mut lex, src, false)
+        }
+        if !lex.at_eof && bl_is_ident_cont(lex.lookahead) { return false }
+        ext_mark_end(mut lex)
+        while !lex.at_eof && bl_is_hspace(lex.lookahead) { ext_advance(mut lex, src, false) }
+        if lex.at_eof { return false }
+        let eol = bl_is_newline(lex.lookahead)
+        if !eol && lex.lookahead == '/' {
+            ext_advance(mut lex, src, false)
+            eol = bl_at(lex, '/')
+        }
+        return eol && bl_accept(mut lex, BL_VIEW_EOL)
+    }
+
+    if bl_has(mask, BL_RAW_STRING) && c == 'r' {
+        ext_advance(mut lex, src, false)
+        if bl_scan_raw_string_after_r(mut lex, src, mut unbounded) != .Ok { return false }
+        ext_mark_end(mut lex)
+        return bl_accept(mut lex, BL_RAW_STRING)
+    }
+
+    if !saw_newline {
+        if bl_has(mask, BL_NO_NL_LBRACKET) && !bl_has(mask, BL_NO_POSTFIX_OPEN) && c == '[' { return bl_accept_char(mut lex, src, BL_NO_NL_LBRACKET) }
+        if bl_has(mask, BL_NO_NL_LPAREN) && !bl_has(mask, BL_NO_POSTFIX_OPEN) && c == '(' { return bl_accept_char(mut lex, src, BL_NO_NL_LPAREN) }
+        if bl_has(mask, BL_NO_NL_CLOSURE_LBRACE) && !bl_has(mask, BL_NO_POSTFIX_BRACE) && c == '{' {
+            let _ = bl_accept_char(mut lex, src, BL_NO_NL_CLOSURE_LBRACE)
+            return bl_scan_closure_header(mut lex, src)
+        }
+    }
+
+    if bl_has(mask, BL_MEMBER_DOT) && !bl_has(mask, BL_NO_MEMBER_DOT) && !(bl_has(mask, BL_NO_DETACHED_DOT) && !saw_newline && saw_hspace) && c == '.' {
+        let _ = bl_accept_char(mut lex, src, BL_MEMBER_DOT)
+        if bl_at(lex, '.') { return false }
+        if saw_newline {
+            let next = bl_peek_next_token_char(mut lex, src, mut unbounded, mut ignored)
+            if bl_is_upper(next) || next == '{' { return false }
+        }
+        return true
+    }
+    false
+}

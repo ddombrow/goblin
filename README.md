@@ -1,0 +1,48 @@
+# goblin
+
+A modal terminal editor with Helix's keys, written in [Blood](https://github.com/anomalyco/blood), with plugins in
+[Roc](https://roc-lang.org).
+
+```sh
+./blood build -o goblin     # the compiler lives in .tools/blood (0.0.25)
+plugins/build.sh            # needs roc and clang
+GOBLIN_PLUGINS=plugins/build ./goblin FILE
+```
+
+Without `GOBLIN_PLUGINS`, plugins are the `.wasm` files in `~/.config/goblin/plugins`.
+
+## What works
+
+Selections, motions, editing, registers, undo and insert mode follow Helix, and are checked against Helix's own
+integration tests. `src/keymap.blood` lists every key. Not there yet: search and regex selection, match mode (`m`),
+macros, comments, several files at once, pickers, LSP, per-language settings, the mouse.
+
+Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:recover`, and any plugin's. `!` forces.
+
+Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing.
+
+## Plugins
+
+A plugin is a Roc app that lists its `commands` and has a `run` function from what is selected to a list of actions;
+see `plugins/tidy.roc`. It runs as WebAssembly inside goblin, with no access to files or the network, a memory limit,
+and a step limit that stops a runaway one within seconds. Rebuild one and the next command uses the new version.
+
+## Syntax colours
+
+Blood, C, Go, JSON and JavaScript, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it
+with one thing added: the scanner that Blood's own grammar needs (`scanner_blood.blood`). `tools/grammars/build.py` turns a grammar's
+generated C into a table in `runtime/grammars`. Grammars that need their own scanner, such as Rust and Python, need
+that scanner written in Blood first. The package stops at the first syntax error, so `src/syntax.blood` parses
+in pieces, starting again after each one.
+
+`tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
+repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.
+
+## Tests
+
+`./blood test`. `src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
+features are marked `@skip`.
+
+## Licence
+
+MPL-2.0, because much of the editing code is ported from Helix. `vendor` and the grammars are MIT.

@@ -1,0 +1,26 @@
+namespace goblin
+
+test "lists of strings cross over intact" {
+    let list: Vec<str> = ["", "a", "h\u{e9}llo\n", "x".repeat(5000)]
+    assert unpack(pack(list))? == list
+    let cut = pack(list)
+    let _ = cut.pop()?
+    assert (try { let _ = unpack(cut)?; false } catch { PluginFault { .. } => true })
+}
+
+test "actions" {
+    let list: Vec<str> = ["replace", "2", "a", "b", "status", "1", "done"]
+    assert decode_actions(list)? == [.Replace { texts: ["a", "b"] }, .Status { text: "done" }]
+    let bad: Vec<str> = ["replace", "9", "a"]
+    assert (try { let _ = decode_actions(bad)?; false } catch { PluginFault { .. } => true })
+}
+
+test "a plugin's replacements are one undo step" {
+    let e = Editor.new(std.bytes.of_str("one two\n"))
+    e.select([Range.new(0, 3), Range.new(4, 7)], 0)
+    e.perform([.Replace { texts: ["1", "twenty"] }, .Status { text: "ok" }])
+    assert lossy(e.text()) == "1 twenty\n"
+    assert e.selection.ranges[1] == Range.new(2, 8)
+    e.keys("u")
+    assert lossy(e.text()) == "one two\n"
+}

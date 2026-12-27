@@ -1,0 +1,168 @@
+/// Cursor motions, ported from Helix's `movement.rs`.
+namespace goblin
+
+@derive(Copy, Eq) pub enum Target { NextStart, NextEnd, PrevStart, PrevEnd }
+@derive(Copy, Eq) priv enum Kind { Space, Eol, Word, Punctuation, Unknown }
+
+pub fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+/// ASCII punctuation, and anything visible that isn't a letter, digit or space.
+priv fn kind(c: u32) -> Kind {
+    if c == '\n' { return .Eol }
+    if is_space(c) { return .Space }
+    if c == '_' || std.text.is_alphanumeric(std.text.Char(c)) { return .Word }
+    if c < 0x20 || (c >= 0x7F && c < 0xA0) { return .Unknown }
+    .Punctuation
+}
+
+priv fn is_boundary(a: u32, b: u32, long: bool) -> bool {
+    let x = kind(a)
+    let y = kind(b)
+    if long && ((x == .Word && y == .Punctuation) || (x == .Punctuation && y == .Word)) { return false }
+    x != y
+}
+
+priv fn reached(t: Target, long: bool, prev: u32, next: u32) -> bool {
+    if !is_boundary(prev, next, long) { return false }
+    match t {
+        .NextStart | .PrevEnd => next == '\n' || !is_space(next)
+        .NextEnd | .PrevStart => !is_space(prev) || next == '\n'
+    }
+}
+
+priv fn look(s: Store, root: u32, at: u64, back: bool) -> Option<Char> { if back { s.char_before(root, at) } else { s.char_at(root, at) } }
+
+priv fn to_target(s: Store, root: u32, r: Range, t: Target, long: bool, back: bool) -> Range {
+    let anchor = r.anchor
+    let head = r.head
+    let prev = look(s, root, head, !back)
+    while look(s, root, head, back) is .Some(c) {
+        if c.code != '\n' { break }
+        prev = .Some(c)
+        head = if back { head - c.len } else { head + c.len }
+    }
+    if prev is .Some(p) { if p.code == '\n' { anchor = head } }
+    let start = head
+    while look(s, root, head, back) is .Some(c) {
+        let hit = match prev { .None => true, .Some(p) => reached(t, long, p.code, c.code) }
+        if hit { if head == start { anchor = head } else { break } }
+        prev = .Some(c)
+        head = if back { head - c.len } else { head + c.len }
+    }
+    Range.new(anchor, head)
+}
+
+pub fn word_move(s: Store, root: u32, r: Range, count: u64, t: Target, long: bool) -> Range {
+    let back = t == .PrevStart || t == .PrevEnd
+    if (back && r.head == 0) || (!back && r.head == s.len(root)) { return r }
+    let out = if back {
+        if r.anchor < r.head { Range.new(r.head, s.prev_grapheme(root, r.head)) } else { Range.new(s.next_grapheme(root, r.head), r.head) }
+    } else if r.anchor < r.head { Range.new(s.prev_grapheme(root, r.head), r.head) }
+        else { Range.new(r.head, s.next_grapheme(root, r.head)) }
+    for _ in 0..count {
+        let next = to_target(s, root, out, t, long, back)
+        if next == out { break }
+        out = next
+    }
+    out
+}
+
+/// Cells `g` takes when it starts in column `col`.
+pub fn cell_width(g: [u8], col: u64, tab: u64) -> u64 {
+    if g[0] == '\t' { return tab - col % tab }
+    if g[0] < 0x20 || g[0] == 0x7F { return 1 }
+    if g[0] < 0x7F && g.len() == 1 { return 1 }
+    std.num.max(std.text.grapheme_width(lossy(g)), 1)
+}
+
+pub fn column_of(s: Store, root: u32, at: u64, tab: u64) -> u64 {
+    let start = s.line_start(root, s.line_of(root, at))
+    let b = s.slice(root, start, at)
+    let col = 0u64
+    let i = 0u64
+    while i < b.len() {
+        let next = std.text.next_grapheme_bytes(b, i)
+        col += cell_width(b.view_of()[i..next], col, tab)
+        i = next
+    }
+    col
+}
+
+/// The position on `line` that covers column `col`, or the line's end when it is shorter.
+pub fn at_column(s: Store, root: u32, line: u64, col: u64, tab: u64) -> u64 {
+    let start = s.line_start(root, line)
+    let b = s.slice(root, start, s.line_end(root, line))
+    let at = 0u64
+    let i = 0u64
+    while i < b.len() {
+        let next = std.text.next_grapheme_bytes(b, i)
+        at += cell_width(b.view_of()[i..next], at, tab)
+        if at > col { break }
+        i = next
+    }
+    start + i
+}
+
+pub fn move_vertically(s: Store, root: u32, r: Range, count: u64, back: bool, extend: bool, tab: u64) -> Range {
+    let pos = r.cursor(s, root)
+    let line = s.line_of(root, pos)
+    let col = r.col ?? column_of(s, root, pos, tab)
+    let last = s.lines(root) - 1
+    let to = if back { if count > line { 0 } else { line - count } } else { std.num.min(line + count, last) }
+    if extend && s.line_start(root, to) == s.len(root) && to == last { return r }
+    let out = r.put_cursor(s, root, at_column(s, root, to, col, tab), extend)
+    out.col = .Some(col)
+    out
+}
+
+priv fn is_blank(s: Store, root: u32, line: u64) -> bool {
+    let start = s.line_start(root, line)
+    s.line_start(root, line + 1) > start && s.line_end(root, line) == start
+}
+
+pub fn next_paragraph(s: Store, root: u32, r: Range, count: u64, extend: bool) -> Range {
+    let line = r.cursor_line(s, root)
+    let lines = s.lines(root)
+    let at = r.cursor(s, root)
+    let last_char = s.prev_grapheme(root, s.line_start(root, line + 1)) == at
+    let leaving = is_blank(s, root, line) && !is_blank(s, root, std.num.min(lines - 1, line + 1))
+    if leaving && last_char { line += 1 }
+    for _ in 0..count {
+        let was = line
+        while line < lines && !is_blank(s, root, line) { line += 1 }
+        while line < lines && is_blank(s, root, line) { line += 1 }
+        if line == was { break }
+    }
+    let head = s.line_start(root, line)
+    if extend { Range.new(r.put_cursor(s, root, head, true).anchor, head) }
+        else { Range.new(if leaving && last_char { r.head } else { at }, head) }
+}
+
+pub fn prev_paragraph(s: Store, root: u32, r: Range, count: u64, extend: bool) -> Range {
+    let line = r.cursor_line(s, root)
+    let at = r.cursor(s, root)
+    let first_char = s.line_start(root, line) == at
+    let leaving = is_blank(s, root, if line > 0 { line - 1 } else { 0 }) && !is_blank(s, root, line)
+    if leaving && !first_char { line += 1 }
+    for _ in 0..count {
+        let was = line
+        while line > 0 && is_blank(s, root, line - 1) { line -= 1 }
+        while line > 0 && !is_blank(s, root, line - 1) { line -= 1 }
+        if line == was { break }
+    }
+    let head = s.line_start(root, line)
+    if extend { Range.new(r.put_cursor(s, root, head, true).anchor, head) }
+        else { Range.new(if leaving && first_char { at } else { r.head }, head) }
+}
+
+/// The `n`th `c` at or after `at`, or before it when going back.
+pub fn find_char(s: Store, root: u32, c: u32, n: u64, at: u64, back: bool) -> Option<u64> {
+    let left = n
+    let pos = at
+    while look(s, root, pos, back) is .Some(x) {
+        if back { pos -= x.len }
+        if x.code == c { left -= 1; if left == 0 { return .Some(pos) } }
+        if !back { pos += x.len }
+    }
+    .None
+}

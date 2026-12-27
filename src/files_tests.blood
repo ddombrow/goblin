@@ -1,0 +1,36 @@
+namespace goblin
+
+test "save, refuse what changed outside, recover" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one\n"))?
+        let (e, d) = open_file("/a")?
+        e.keys("ix<esc>")
+        keep_recovery(mut e, mut d)
+        assert std.sys.Fs.read_text("/.a.goblin-recovery")? == "xone\n"
+
+        // As if we had died there and been started again.
+        let (e2, d2) = open_file("/a")?
+        assert d2.leftover
+        keep_recovery(mut e2, mut d2)
+        recover(mut e2, mut d2, false)
+        assert lossy(e2.text()) == "xone\n" && e2.is_modified()
+        assert save_file(mut e2, mut d2, "/a", false)
+        assert !e2.is_modified() && std.sys.Fs.read_text("/a")? == "xone\n"
+
+        std.sys.Fs.write("/a", std.bytes.of_str("someone else's\n"))?
+        e2.keys("iy<esc>")
+        assert !save_file(mut e2, mut d2, "/a", false)
+        assert std.sys.Fs.read_text("/a")? == "someone else's\n"
+        assert save_file(mut e2, mut d2, "/a", true)
+        assert !std.sys.Fs.exists("/.a.goblin-recovery")?
+    }
+}
+
+test "saved text survives tidying and undo" {
+    let e = Editor.new(std.bytes.of_str("a\n"))
+    for _ in 0..3000 { e.keys("ibcdefghij<esc>") }
+    e.keys("3000u")
+    assert lossy(e.text()) == "a\n" && !e.is_modified()
+    e.keys("3000U")
+    assert e.text().len() == 27002
+}

@@ -1,0 +1,180 @@
+/// Helix's default keys.
+namespace goblin
+
+@derive(Copy, Eq, Show) pub enum Mode { Normal, Select, Insert }
+
+/// `name` is the key as Helix writes it (`w`, `A-;`, `C-u`, `esc`), `text` what it types, if anything.
+@derive(Eq, Show)
+pub struct Key { pub name: str, pub text: str }
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    Nothing, Prefix,
+    Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
+    FileStart, GotoLine, LastLine, NextParagraph, PrevParagraph,
+    WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
+    Find, FindBack, Till, TillBack, RepeatFind,
+    Replace, ReplaceYanked, SwitchCase, Lower, Upper,
+    SelectMode, NormalMode, Insert, InsertLineStart, Append, InsertLineEnd, OpenBelow, OpenAbove,
+    Delete, DeleteNoYank, Change, ChangeNoYank,
+    CopyBelow, CopyAbove, SplitLines, Merge, MergeAdjacent, Collapse, Flip, FaceForward,
+    All, LineBelow, LineBounds, ShrinkToLines, KeepPrimary, DropPrimary, RotateNext, RotatePrev,
+    ContentsNext, ContentsPrev, Trim, Align, Indent, Unindent, Join, JoinSpace,
+    Undo, Redo, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
+    PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, CommandLine,
+    DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
+}
+
+pub fn lookup(mode: Mode, prefix: str, key: str) -> Cmd {
+    if mode == .Insert { insert_key(key) } else if prefix != "" { prefix_key(prefix, key) } else { normal_key(mode, key) }
+}
+
+priv fn normal_key(mode: Mode, key: str) -> Cmd {
+    match key {
+        "h" | "left" => .Left
+        "l" | "right" => .Right
+        "k" | "up" => .Up
+        "j" | "down" => .Down
+        "home" => .LineStart
+        "end" => .LineEnd
+        "w" => .WordNext
+        "e" => .WordEnd
+        "b" => .WordPrev
+        "W" => .LongNext
+        "E" => .LongEnd
+        "B" => .LongPrev
+        "f" => .Find
+        "F" => .FindBack
+        "t" => .Till
+        "T" => .TillBack
+        "A-." => .RepeatFind
+        "r" => .Replace
+        "R" => .ReplaceYanked
+        "~" => .SwitchCase
+        "`" => .Lower
+        "A-`" => .Upper
+        "v" => if mode == .Select { .NormalMode } else { .SelectMode }
+        "esc" => .NormalMode
+        "G" => .GotoLine
+        "g" | "z" | "[" | "]" => .Prefix
+        ":" => .CommandLine
+        "i" => .Insert
+        "I" => .InsertLineStart
+        "a" => .Append
+        "A" => .InsertLineEnd
+        "o" => .OpenBelow
+        "O" => .OpenAbove
+        "d" => .Delete
+        "A-d" => .DeleteNoYank
+        "c" => .Change
+        "A-c" => .ChangeNoYank
+        "C" => .CopyBelow
+        "A-C" => .CopyAbove
+        "A-s" => .SplitLines
+        "A--" | "A-minus" => .Merge
+        "A-_" => .MergeAdjacent
+        ";" => .Collapse
+        "A-;" => .Flip
+        "A-:" => .FaceForward
+        "%" => .All
+        "x" => .LineBelow
+        "X" => .LineBounds
+        "A-x" => .ShrinkToLines
+        "," => .KeepPrimary
+        "A-," => .DropPrimary
+        ")" => .RotateNext
+        "(" => .RotatePrev
+        "A-)" => .ContentsNext
+        "A-(" => .ContentsPrev
+        "_" => .Trim
+        "&" => .Align
+        ">" => .Indent
+        "<" => .Unindent
+        "J" => .Join
+        "A-J" => .JoinSpace
+        "u" => .Undo
+        "U" => .Redo
+        "y" => .Yank
+        "p" => .PasteAfter
+        "P" => .PasteBefore
+        "\"" => .Register
+        "C-b" | "pageup" => .PageUp
+        "C-f" | "pagedown" => .PageDown
+        "C-u" => .HalfUp
+        "C-d" => .HalfDown
+        _ => .Nothing
+    }
+}
+
+priv fn prefix_key(prefix: str, key: str) -> Cmd {
+    match prefix {
+        "g" => match key {
+            "g" => .FileStart
+            "e" => .LastLine
+            "h" => .LineStart
+            "l" => .LineEnd
+            "s" => .FirstNonblank
+            "|" => .Column
+            _ => .Nothing
+        }
+        "z" => match key { "z" | "c" => .ViewCenter, "t" => .ViewTop, "b" => .ViewBottom, _ => .Nothing }
+        "]" => match key { "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
+        "[" => match key { "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
+        _ => .Nothing
+    }
+}
+
+priv fn insert_key(key: str) -> Cmd {
+    match key {
+        "esc" => .NormalMode
+        "backspace" | "S-backspace" | "C-h" => .DeleteBack
+        "del" | "C-d" => .DeleteForward
+        "C-w" | "A-backspace" => .DeleteWordBack
+        "A-d" | "A-del" => .DeleteWordForward
+        "C-u" => .KillStart
+        "C-k" => .KillEnd
+        "ret" | "C-j" => .Newline
+        "tab" | "S-tab" => .Tab
+        "C-r" => .InsertRegister
+        "left" => .Left
+        "right" => .Right
+        "up" => .Up
+        "down" => .Down
+        "pageup" => .PageUp
+        "pagedown" => .PageDown
+        "home" => .LineStart
+        "end" => .LineEndNewline
+        _ => .Nothing
+    }
+}
+
+/// Splits Helix's key notation, such as `vll<A-;><esc>`.
+pub fn parse_keys(s: str) -> Vec<Key> {
+    let out: Vec<Key> = []
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == '<' {
+            let end = s.find_from(">", i) ?? s.len()
+            let name = s[i + 1..end].clone()
+            out.push(named_key(name))
+            i = end + 1
+        } else {
+            let next = std.text.next_grapheme(s, i)
+            out.push(named_key(s[i..next].clone()))
+            i = next
+        }
+    }
+    out
+}
+
+pub fn named_key(name: str) -> Key {
+    match name {
+        " " | "space" => Key { name: "space", text: " " }
+        "lt" => Key { name: "<", text: "<" }
+        "gt" => Key { name: ">", text: ">" }
+        "minus" => Key { name: "-", text: "-" }
+        "ret" | "esc" | "tab" | "del" | "up" | "down" | "left" | "right" | "home" | "end"
+            | "backspace" | "pageup" | "pagedown" => Key { name: name.clone(), text: "" }
+        _ => Key { name: name.clone(), text: if name.len() > 2 && name.byte(1) == '-' { "" } else { name.clone() } }
+    }
+}
