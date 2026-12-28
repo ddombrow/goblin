@@ -116,3 +116,36 @@ test "a plugin that can't be read doesn't hide the others" {
         assert all.loaded.len() == 2 && all.loaded[0].path.ends_with("b.plugin")
     }
 }
+
+test "two plugins with the same command" {
+    let all = Plugins.new("p")
+    let sort = PluginCommand { name: "sort", on_lines: false }
+    let shout = PluginCommand { name: "shout", on_lines: false }
+    all.loaded = [
+        Plugin { path: "p/a.plugin", modified: 0, commands: [shout.clone()] },
+        Plugin { path: "p/b.plugin", modified: 0, commands: [sort.clone(), shout.clone()] },
+        Plugin { path: "p/c.plugin", modified: 0, commands: [shout.clone()] },
+    ]
+    assert all.shared("sort") == "" && all.shared("nothing") == ""
+    assert all.shared("shout") == "shout is from a.plugin, but also in b.plugin, c.plugin"
+}
+
+test "running a command that two plugins have says so" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
+        let dir = "plugins/build/test-shared"
+        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS)?
+        let all = Plugins.new(dir)
+        let e = Editor.new(std.bytes.of_str("b\na\n"))
+        e.select([Range.new(0, 4)], 0)
+        e.run_plugin(mut all, "sort", "")
+        let sorted = e.status.clone()
+        // As every key does.
+        e.status = ""
+        e.run_plugin(mut all, "shout", "")
+        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
+        assert lossy(e.text()) == "A\nB\n"
+        assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"
+        assert e.status == "shout is from a.plugin, but also in b.plugin" && !e.is_error
+    }
+}

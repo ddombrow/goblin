@@ -47,11 +47,15 @@ a program, which goblin starts afresh for each command. One that crashes, takes 
 is stopped, and the text is left alone. Rebuild one (`plugins/build.sh comment.roc`) and the next command uses the new
 version.
 
+If two plugins have the same command, the first by file name gets it, and goblin says so when you use it.
+
 Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
 `plugins/build` beside the program.
 
-**Only run plugins you have built from source.** Roc can only do what its platform offers, so a plugin built from source
-can't touch files or the network. One that somebody else has built is an ordinary program that can, until goblin
+**Only run plugins you have built with `plugins/build.sh`.** Roc can only do what its platform offers. Those in
+`plugins/platform` offer nothing but text in and actions out, so a plugin on them can't touch files or the network, and
+`plugins/build.sh` refuses one on any other. Being built from source isn't enough by itself: another platform could
+offer anything. A plugin that somebody else has built is an ordinary program that can do whatever you can, until goblin
 confines them (with Landlock and Seatbelt, say).
 
 ## Syntax colours
@@ -74,7 +78,8 @@ repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, 
 
 ## Tests
 
-`./blood test`. `src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
+`./build.sh test` runs them all, as GitHub does at every push, on Linux and macOS; `./blood test` runs the editor's.
+`src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
 features are marked `@skip`.
 
 `tools/bench.py` times goblin in a terminal, beside Helix if that's installed, and fails if something has become far

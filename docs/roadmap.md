@@ -27,11 +27,10 @@ is what the plugin API lacks, not how to add it to the core.
 
 Small, and best done before there are more plugins.
 
-- [ ] `plugins/build.sh` refuses a plugin whose platform isn't one of goblin's. Correct the README, which says that
-      plugins built from source can't touch files: that depends on their platform.
-- [ ] Say so when two plugins have the same command.
+- [x] `plugins/build.sh` refuses a plugin whose platform isn't one of goblin's.
+- [x] Say so when two plugins have the same command.
 - [ ] Tests on GitHub at every push, on Linux and macOS (never tried yet).
-- [ ] Tests for drawing.
+- [x] Tests for drawing.
 
 ## 2. Search and regex selection (core)
 
