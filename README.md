@@ -5,8 +5,8 @@ A modal terminal editor with [Helix](https://helix-editor.com)'s keys, written i
 
 ![goblin with a Roc file open and a few lines selected](docs/screenshot.svg)
 
-It's young. It edits files well and is careful with them, but there is no search yet, and it has only been run on
-Linux (x86-64).
+It's young. It edits files well and is careful with them, but there is no search yet, and it has only been used on
+Linux (x86-64). On macOS its tests pass, but nobody has tried it yet.
 
 ## Getting started
 
