@@ -1,0 +1,136 @@
+namespace goblin
+
+priv fn typed(text: str, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.keys(keys)
+    e
+}
+
+priv fn text_after(text: str, keys: str) -> str { lossy(typed(text, keys).text()) }
+
+test "repeating an insert" {
+    assert text_after("one\ntwo\nthree\n", "Ix <esc>j.j.") == "x one\nx two\nx three\n"
+    assert text_after("one\n", "ob<ret>c<esc>.") == "one\nb\nc\nb\nc\n"
+    assert text_after("one two\n", "ecx<esc>w.") == "x x\n"
+    // It deletes again as well, and everything typed counts, not only text.
+    assert text_after("one two\n", "eca bc<backspace>d<C-w>e<esc>") == "a e two\n"
+    assert text_after("a\nb\n", "Axyz<C-w>q<left>-<esc>j.") == "-q\n-q\n"
+    // Nothing yet.
+    assert text_after("one\n", "3.") == "one\n"
+}
+
+test "repeating an insert some number of times is one change" {
+    let e = typed("x\n", "oa<esc>3.")
+    assert lossy(e.text()) == "x\na\na\na\na\n"
+    e.keys("u")
+    assert lossy(e.text()) == "x\na\n"
+    // The first one's count isn't part of it.
+    assert text_after("x\n", "3oa<esc>,.") == "x\na\na\na\na\n"
+}
+
+test "repeating what was put in from a register or pasted" {
+    assert text_after("one two\n", "yi<C-r>\"<esc>w.") == "ooone two\n"
+    let e = typed("a\nb\n", "A")
+    e.paste_text("1\r\n2")
+    e.keys("<esc>j.")
+    assert lossy(e.text()) == "a1\n2\nb1\n2\n"
+}
+
+test "macros" {
+    assert text_after("one\ntwo\nthree\nfour\n", "QA;<esc>jQ3q") == "one;\ntwo;\nthree;\nfour;\n"
+    assert text_after("one\ntwo\n", "\"aQA;<esc>jQ\"aq") == "one;\ntwo;\n"
+    // Commands and searches too.
+    assert text_after("a x\nb x\nc x\n", "Q/x<ret>cy<esc>Q2q") == "a y\nb y\nc y\n"
+    // Each change is one to undo.
+    assert text_after("one\ntwo\nthree\n", "QA;<esc>jQ2qu") == "one;\ntwo;\nthree\n"
+    // `.` in one, and one that ends in an insert.
+    assert text_after("a\nb\nc\n", "A1<esc>jQ.jQq") == "a1\nb1\nc1\n"
+    assert text_after("a\n", "Qix<esc>Qi-q<esc>") == "x-qa\n"
+}
+
+test "macros in macros" {
+    assert text_after("", "\"aQiab<esc>QQ\"aqi-<esc>Q") == "abab-"
+    // One that would play itself doesn't.
+    let e = typed("a\n", "i<esc>")
+    e.registers.insert("@", [std.bytes.of_str("Ax<esc>q")])
+    e.keys("q")
+    assert lossy(e.text()) == "ax\n" && e.is_error && !e.is_playing()
+    e.registers.insert("a", [std.bytes.of_str("Ay<esc>q")])
+    e.registers.insert("@", [std.bytes.of_str("Ax<esc>\"aq")])
+    e.keys("q")
+    assert lossy(e.text()) == "axxy\n" && e.is_error
+}
+
+test "macros are text" {
+    let e = typed("one\n", "Qi<lt>a-<ret><C-w><A-minus><esc>Q")
+    assert lossy(e.registers.get("@")?[0]) == "i<lt>a<minus><ret><C-w><A-minus><esc>"
+    // Written in the text, and played from there.
+    assert text_after("Ax<esc>\n", "x_\"@yq") == "Ax<esc>x\n"
+    // Helix may say that a capital has shift.
+    let e = typed("one\n", "")
+    e.registers.insert("@", [std.bytes.of_str("<S-A>x<S-C-w>y<esc>")])
+    e.keys("q")
+    assert lossy(e.text()) == "y\n"
+}
+
+test "pasted text in a macro" {
+    let e = typed("a\n", "QA")
+    e.paste_text("<b>-\r\n\tc")
+    e.keys("<esc>Q")
+    let kept = lossy(e.registers.get("@")?[0])
+    assert kept == "A<paste><lt>b<gt><minus><ret><tab>c</paste><esc>"
+    e.keys("ggq")
+    assert lossy(e.text()) == "a<b>-<b>-\n\tc\n\tc\n"
+    assert write_macro(read_macro(kept) ?? []) == kept
+}
+
+test "notation comes back as it was" {
+    let names = ["a", "<", ">", "-", "space", "ret", "esc", "tab", "pageup", "C-a", "A--", "A-;", "C-A-x", "A-<", "C->", "S-tab", "A-space", "\u{e9}", "A-\u{e9}"]
+    for name in names {
+        let once: Vec<Input> = [.Key { key: named_key(name) }]
+        let back = read_macro(write_macro(once)) ?? []
+        assert back.len() == 1 && write_macro(back) == write_macro(once)
+        if back[0] is .Key { key } { assert key == named_key(name) }
+    }
+    for bad in ["a>", "<esc", "<what>", "<X-a>", "<>", "<C->", "<paste>a", "a</paste>", "<paste><paste></paste>"] { assert read_macro(bad) is .None }
+}
+
+test "what can't be played" {
+    for (keys, want) in [("q", "there's no macro"), ("%s[ab]<ret>y\"\"\"@yq", "has 2 texts"), ("y\"@y", "")] {
+        let e = typed("a b\n", keys)
+        assert want == "" || (e.is_error && e.status.contains(want))
+    }
+    let e = typed("a <b\n", "x\"@yq")
+    assert e.is_error && e.status.contains("isn't a macro") && lossy(e.text()) == "a <b\n"
+}
+
+test "stopping a macro" {
+    let e = typed("x\n", "QAa<esc>Q")
+    e.key(named_key("9"))
+    e.key(named_key("q"))
+    for _ in 0..4u64 { e.play() }
+    assert e.is_playing()
+    e.stop_playing()
+    assert !e.is_playing() && lossy(e.text()).len() < 6
+    e.keys("Ab<esc>")
+    assert lossy(e.text()).ends_with("b\n")
+}
+
+test "a macro goes on in the next file" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let a = "plugins/build/test-macro-a"
+        let b = "plugins/build/test-macro-b"
+        std.sys.Fs.write(a, std.bytes.of_str("one\n"))?
+        std.sys.Fs.write(b, std.bytes.of_str("two\n"))?
+        let (e, d) = open_file(a)?
+        let plugins = Plugins.new("/nothing")
+        e.registers.insert("@", [std.bytes.of_str("A1<esc>:w<ret>:o $b<ret>.:w<ret>")])
+        e.key(named_key("q"))
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins) }
+        let first = lossy(std.sys.Fs.read(a)?)
+        let second = lossy(std.sys.Fs.read(b)?)
+        std.sys.Fs.remove(a)?
+        std.sys.Fs.remove(b)?
+        assert first == "one1\n" && second == "two1\n"
+    }
+}

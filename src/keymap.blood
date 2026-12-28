@@ -25,6 +25,7 @@ pub enum Cmd {
     ToggleComments,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
     MatchBracket, SelectInside, SelectAround, SurroundAdd, SurroundReplace, SurroundDelete,
+    RepeatInsert, Record, Play,
     DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
 }
 
@@ -51,6 +52,9 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "t" => .Till
         "T" => .TillBack
         "A-." => .RepeatFind
+        "." => .RepeatInsert
+        "Q" => .Record
+        "q" => .Play
         "r" => .Replace
         "R" => .ReplaceYanked
         "~" => .SwitchCase

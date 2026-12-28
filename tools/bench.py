@@ -140,6 +140,15 @@ def measure(command, env, folder):
     found["20,000 cursors: undo"] = (e.key(b"u", 0.05), "ms")
     e.close()
 
+    # Each time a search, a change and a move.
+    e = Editor(command, path("macro.txt", "some words on a line\n" * 20000), env)
+    e.opened(b"words")
+    for key in b"Q", b"/", b"words", b"\r", b"c", b"x", b"\x1b", b"Q":
+        e.key(key, 0.05)
+    e.key(b"1000", 0.05)
+    found["macro of 7 keys, 1,000 times"] = (e.key(b"q", 0.3), "ms")
+    e.close()
+
     e = Editor(command, path("huge.txt", "".join(f"line {i} of a big file with some text here\n" for i in range(500000))), env)
     found["24 MB of text: open"] = (e.opened(b"line"), "ms")
     e.key(b"ge", 0.05)
@@ -183,6 +192,7 @@ LIMITS = {
     "20,000 cursors: type a letter": 50,
     "20,000 cursors: memory": 200,
     "20,000 cursors: undo": 20,
+    "macro of 7 keys, 1,000 times": 1500,
     "24 MB of text: open": 400,
     "24 MB of text: type a letter": 6,
     "24 MB of text: memory": 300,

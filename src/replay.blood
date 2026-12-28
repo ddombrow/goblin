@@ -1,0 +1,196 @@
+/// Doing again what was typed: `.` for the last insert, and macros. They follow Helix, except that text pasted into the
+/// terminal is part of both, as are the registers that `C-r` was given while inserting. Helix leaves these out.
+namespace goblin
+
+/// A key, or text pasted into the terminal.
+@derive(Eq, Show)
+pub enum Input { Key { key: Key }, Paste { text: str } }
+
+/// What started an insert, and what was typed until it ended.
+pub struct Insertion { cmd: Cmd, typed: Vec<Input> }
+
+/// A macro being recorded: the register it's for, and what has been typed.
+pub struct Recording { pub register: str, typed: Vec<Input> }
+
+/// A macro being played, `left` more times after this one.
+pub struct Playing { register: str, typed: Vec<Input>, at: u64, left: u64 }
+
+/// Around pasted text in a macro, where Helix has no way to say it.
+priv const PASTE: str = "paste"
+priv const PASTED: str = "/paste"
+
+/// Something typed.
+pub fn Editor.input(mut e: Editor, x: Input) {
+    if e.recording.len() > 0 { e.recording[0].typed.push(x.clone()) }
+    e.take(x)
+}
+
+pub fn Editor.key(mut e: Editor, k: Key) { e.input(.Key { key: k.clone() }) }
+pub fn Editor.paste_text(mut e: Editor, text: str) { e.input(.Paste { text: text.replace("\r\n", "\n").replace("\r", "\n") }) }
+
+/// Does what `x` is for, whether it was typed or is played.
+priv fn Editor.take(mut e: Editor, x: Input) {
+    let inserting = e.mode == .Insert && e.prompt is .None
+    match x {
+        .Key { key } => e.press(key)
+        .Paste { text } => e.put_text(text)
+    }
+    if inserting { e.last_insert.typed.push(x.clone()) }
+}
+
+/// Presses `s`, in Helix's notation, playing any macros it starts.
+pub fn Editor.keys(mut e: Editor, s: str) {
+    for k in parse_keys(s) {
+        e.key(k)
+        while e.is_playing() { e.play() }
+    }
+}
+
+/// Does the last insert again, `n` times.
+pub fn Editor.repeat_insert(mut e: Editor, n: u64) {
+    let cmd = e.last_insert.cmd
+    let typed = e.last_insert.typed.clone()
+    for _ in 0..n {
+        // The count and register were for this command, not that one.
+        e.count = 0
+        e.register = "\""
+        e.run(cmd)
+        for x in typed {
+            match x {
+                .Key { key } => e.handle(key)
+                .Paste { text } => e.put_text(text)
+            }
+        }
+    }
+}
+
+priv fn Editor.macro_register(e: Editor) -> str { if e.register == "\"" { "@" } else { e.register.clone() } }
+
+/// Starts recording a macro, or ends it.
+pub fn Editor.record(mut e: Editor) {
+    if e.recording.len() == 0 {
+        let register = e.macro_register()
+        e.say("recording to register '$register' until the next Q")
+        e.recording.push(Recording { register: move register, typed: [] })
+        return
+    }
+    let done = std.mem.replace(mut e.recording, [])
+    // All but the key that ends it, which isn't there if a macro did.
+    if !e.is_playing() { done[0].typed.truncate(std.num.max(done[0].typed.len(), 1) - 1) }
+    e.registers.insert(done[0].register.clone(), [std.bytes.of_str(write_macro(done[0].typed))])
+    e.say("recorded to register '${done[0].register}'")
+}
+
+/// Starts playing the macro in the register that was asked for.
+pub fn Editor.start_macro(mut e: Editor) {
+    let register = e.macro_register()
+    for p in e.playing { if p.register == register { e.complain("the macro in register '$register' can't play itself"); return } }
+    let values = (e.registers.get(register) ?? { e.complain("there's no macro in register '$register'"); return }).clone()
+    if values.len() != 1 { e.complain("register '$register' has ${values.len()} texts in it, not a macro"); return }
+    let typed = read_macro(lossy(values[0])) ?? { e.complain("what's in register '$register' isn't a macro"); return }
+    e.playing.push(Playing { register: move register, typed: move typed, at: 0, left: std.num.max(e.count, 1) - 1 })
+}
+
+pub fn Editor.is_playing(e: Editor) -> bool { e.playing.len() > 0 }
+pub fn Editor.stop_playing(mut e: Editor) { e.playing = []; e.complain("stopped the macro") }
+
+/// Does the next thing in the macro that's playing. One only ends after its last key has done its work, so that key
+/// can't start it again.
+pub fn Editor.play(mut e: Editor) {
+    let top = e.playing.len() - 1
+    if e.playing[top].at == e.playing[top].typed.len() {
+        if e.playing[top].left == 0 || e.playing[top].at == 0 { e.playing.truncate(top); return }
+        e.playing[top].left -= 1
+        e.playing[top].at = 0
+    }
+    let x = e.playing[top].typed[e.playing[top].at].clone()
+    e.playing[top].at += 1
+    e.take(x)
+}
+
+/// What another file that's opened takes over from this one.
+pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
+    to.registers = std.mem.take(mut e.registers)
+    to.last_search = e.last_search.clone()
+    to.last_find = e.last_find
+    to.last_insert = Insertion { cmd: e.last_insert.cmd, typed: std.mem.replace(mut e.last_insert.typed, []) }
+    to.recording = std.mem.replace(mut e.recording, [])
+    to.playing = std.mem.replace(mut e.playing, [])
+}
+
+/// Helix's notation for a key's name, with `>` and the like spelled out.
+priv fn notation(name: str) -> str {
+    let cut = 0u64
+    while name.len() - cut > 2 && name.byte(cut + 1) == '-' { cut += 2 }
+    let last = match name[cut..name.len()] { "<" => "lt", ">" => "gt", "-" => "minus", other => other }
+    let whole = "${name[0..cut]}$last"
+    if std.text.next_grapheme(whole, 0) == whole.len() { whole } else { "<$whole>" }
+}
+
+pub fn write_macro(typed: Vec<Input>) -> str {
+    let out = ""
+    for x in typed {
+        match x {
+            .Key { key } => out.push(notation(key.name))
+            .Paste { text } => {
+                out.push("<$PASTE>")
+                for c in text.chars() {
+                    let one = ""
+                    one.push_char(c)
+                    out.push(if one == "\n" { "<ret>" } else if one == "\t" { "<tab>" } else { notation(one) })
+                }
+                out.push("<$PASTED>")
+            }
+        }
+    }
+    out
+}
+
+/// Reads what `write_macro` or Helix wrote, or somebody edited. `None` if it isn't right.
+pub fn read_macro(text: str) -> Option<Vec<Input>> {
+    let out: Vec<Input> = []
+    let paste: Option<str> = .None
+    let i = 0u64
+    while i < text.len() {
+        let next = std.text.next_grapheme(text, i)
+        let one = text[i..next].clone()
+        let k = named_key(one)
+        if one == ">" { return .None }
+        if one == "<" {
+            next = (text.find_from(">", i) ?? return .None) + 1
+            let name = text[i + 1..next - 1].clone()
+            if name == PASTE { if paste is .Some(_) { return .None }; paste = .Some(""); i = next; continue }
+            if name == PASTED { out.push(.Paste { text: paste ?? return .None }); paste = .None; i = next; continue }
+            k = full_key(name) ?? return .None
+        }
+        i = next
+        if paste is .Some(so_far) { paste = .Some("$so_far${if k.name == "ret" { "\n" } else if k.name == "tab" { "\t" } else { k.text }}") }
+            else { out.push(.Key { key: move k }) }
+    }
+    if paste is .Some(_) { .None } else { .Some(move out) }
+}
+
+/// The key called `name`, which may have its modifiers in any order. `None` if there's none.
+priv fn full_key(name: str) -> Option<Key> {
+    let cut = 0u64
+    let ctrl = false
+    let alt = false
+    let shift = false
+    while name.len() - cut > 2 && name.byte(cut + 1) == '-' {
+        match name.byte(cut) { 'C' => ctrl = true, 'A' => alt = true, 'S' => shift = true, _ => return .None }
+        cut += 2
+    }
+    let base = named_key(name[cut..name.len()].clone())
+    if name.len() == cut || (base.text == "" && !is_special(base.name)) || (base.name != "space" && !is_special(base.name) && char_count(std.bytes.of_str(base.name)) > 1) { return .None }
+    // A character has any shift in it already.
+    if !is_special(base.name) { shift = false }
+    let prefix = "${if ctrl { "C-" } else { "" }}${if alt { "A-" } else { "" }}${if shift { "S-" } else { "" }}"
+    .Some(Key { name: "$prefix${base.name}", text: if ctrl || alt { "" } else { base.text } })
+}
+
+priv fn is_special(name: str) -> bool {
+    match name {
+        "ret" | "esc" | "tab" | "del" | "up" | "down" | "left" | "right" | "home" | "end" | "backspace" | "pageup" | "pagedown" => true
+        _ => false
+    }
+}

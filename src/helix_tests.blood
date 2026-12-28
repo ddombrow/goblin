@@ -180,7 +180,6 @@ test "helix commands.rs:897 :lang rust<ret><C-c>" { helix_case("#[l|]#et x = 5;\
 test "helix commands.rs:938 mdm" { helix_case("(#[|  ]#)", "mdm", "#[|  ]#") }
 test "helix commands.rs:939 md(" { helix_case("(#[|  ]#)", "md(", "#[|  ]#") }
 test "helix commands.rs:992 s\\n<ret>r," { helix_case("#[a\nb\nc\nd\ne|]#\nf\n", "s\\n<ret>r,", "a#[,|]#b#(,|)#c#(,|)#d#(,|)#e\nf\n") }
-@skip("needs macros")
 test "helix commands.rs:1022 \"aQihello<esc>QQ\"aqi<space>world<esc>Q%dqi<ret>" { helix_case("#[|]#\n", "\"aQihello<esc>QQ\"aqi<space>world<esc>Q%dqi<ret>", "hello world\n#[|]#") }
 test "helix commands.rs:1039  /\u{ab}\u{5341}\u{5206}\u{306b}\u{9577}\u{3044} \u{30de}\u{30eb}\u{30c1}\u{30d0}\u{30a4}\u{30c8}\u{30ad}\u{30e3}\u{30e9}\u{30af}\u{30bf}\u{30fc}\u{5217}\u{bb} \u{3067}\u{691c}\u{7d22}<ret><esc>" { helix_case("// Hello world!\n// #[|\n]#\n", " /\u{ab}\u{5341}\u{5206}\u{306b}\u{9577}\u{3044} \u{30de}\u{30eb}\u{30c1}\u{30d0}\u{30a4}\u{30c8}\u{30ad}\u{30e3}\u{30e9}\u{30af}\u{30bf}\u{30fc}\u{5217}\u{bb} \u{3067}\u{691c}\u{7d22}<ret><esc>", "// Hello world!\n// #[|\n]#\n") }
 test "helix commands.rs:1060 %sI<ret>&gg" { helix_case("#[|]#I    I  II I\nIIIIIIIII\nIIIII\nIIIIIIIII\n", "%sI<ret>&gg", "#[I|]#    I  II I\nI    I  II IIIII\nI    I  II I\nI    I  II IIIII\n") }

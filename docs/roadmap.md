@@ -44,7 +44,7 @@ Uses Blood's `regex` package, which is already a dependency.
 
 - [x] Match mode: `mm`, `mi` and `ma` for pairs, words and paragraphs, and `ms` `mr` `md`. It could be a plugin, but it
       has to combine with counts and macros, and Helix's tests for it run on the core.
-- [ ] `.` to repeat an insert, and macros (`Q` `q`)
+- [x] `.` to repeat an insert, and macros (`Q` `q`)
 - [ ] Jumps: `C-o` `C-i` `C-s`; `gt` `gc` `gb`; `g.`
 - [ ] The system clipboard: `space y` `space p` and the rest
 - [ ] `zj` `zk`, sticky `Z`, and `A-u` `A-U`
