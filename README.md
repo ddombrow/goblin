@@ -26,8 +26,8 @@ and `:q` to quit.
 
 ## What works
 
-Selections, motions, editing, search, registers, undo and insert mode follow Helix, and are checked against Helix's own
-integration tests. `src/keymap.blood` lists every key. Not there yet: match mode (`m`), macros,
+Selections, motions, editing, search, match mode, registers, undo and insert mode follow Helix, and are checked
+against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: macros,
 several files at once, pickers, LSP, per-language settings, the mouse. The plan is in
 [docs/roadmap.md](docs/roadmap.md).
 
@@ -78,7 +78,8 @@ repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, 
 
 ## Tests
 
-`./build.sh test` runs them all, as GitHub does for pull requests and `main`, on Linux and macOS; `./blood test` runs the editor's.
+`./build.sh test` runs them all, as GitHub does for pull requests and `main`, on Linux and macOS;
+`./blood test` runs the editor's.
 `src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
 features are marked `@skip`.
 

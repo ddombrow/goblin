@@ -16,7 +16,6 @@ FILES = ["movement.rs", "commands.rs", "commands/insert.rs", "commands/movement.
 SKIP = [
     (r"^:lang|^<C-c>", "needs per-language settings"),
     (r"^:(?!indent)", "needs that typed command"),
-    (r"^[%ge<>;\d]*m[imrdas]|^\d*m", "needs match mode"),
     (r"^[|!]|^<A-!>", "needs shell commands"),
     (r"Q", "needs macros"),
 ]

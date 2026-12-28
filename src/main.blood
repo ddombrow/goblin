@@ -156,6 +156,7 @@ pub fn Editor.paste_text(mut e: Editor, text: str) {
     if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); e.preview(); return }
     // It isn't an answer to a key that was waiting for one.
     e.wait = .None
+    e.surround_replace("")
     e.prefix = ""
     e.count = 0
     e.status = ""

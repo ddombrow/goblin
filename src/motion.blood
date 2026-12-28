@@ -168,3 +168,68 @@ pub fn find_char(s: Store, root: u32, c: u32, n: u64, at: u64, back: bool) -> Op
     }
     .None
 }
+
+/// Where the word that reaches `at` ends, going forwards or back.
+priv fn word_edge(s: Store, root: u32, at: u64, back: bool, long: bool) -> u64 {
+    let pos = at
+    let prev = if look(s, root, pos, !back) is .Some(c) { kind(c.code) } else { Kind.Space }
+    while look(s, root, pos, back) is .Some(c) {
+        let k = kind(c.code)
+        if k == .Eol || k == .Space || (!long && k != prev && pos != 0 && pos != s.len(root)) { break }
+        pos = if back { pos - c.len } else { pos + c.len }
+        prev = k
+    }
+    pos
+}
+
+/// How far the blanks at `at` go.
+priv fn blanks_edge(s: Store, root: u32, at: u64, back: bool) -> u64 {
+    let pos = at
+    while look(s, root, pos, back) is .Some(c) {
+        if c.code == '\n' || c.code == '\r' || !is_space(c.code) { break }
+        pos = if back { pos - c.len } else { pos + c.len }
+    }
+    pos
+}
+
+/// The word at the cursor. The `whole` of it has the blanks after it too, or those before if there are none.
+pub fn word_object(s: Store, root: u32, r: Range, whole: bool, long: bool) -> Range {
+    let at = r.cursor(s, root)
+    let from = word_edge(s, root, at, true, long)
+    let to = at
+    if s.char_at(root, at) is .Some(c) { if !is_space(c.code) { to = word_edge(s, root, at + c.len, false, long) } }
+    if from == to || !whole { return Range.new(from, to) }
+    let end = blanks_edge(s, root, to, false)
+    if end > to { Range.new(from, end) } else { Range.new(blanks_edge(s, root, from, true), to) }
+}
+
+/// The paragraph at the cursor and `count - 1` more. The `whole` of it has the empty lines after it.
+pub fn paragraph_object(s: Store, root: u32, r: Range, whole: bool, count: u64) -> Range {
+    let line = r.cursor_line(s, root)
+    // What's after the last line ending isn't a line here.
+    let lines = s.lines(root) - (if s.line_start(root, s.lines(root) - 1) == s.len(root) { 1 } else { 0 })
+    let last_char = s.prev_grapheme(root, s.line_start(root, line + 1)) == r.cursor(s, root)
+    let empty = is_blank(s, root, line)
+    // The first line of a paragraph, or the first empty one after it.
+    let first = empty != is_blank(s, root, if line > 0 { line - 1 } else { 0 })
+    let from = if first { line + 1 } else { line }
+    if empty && first && last_char { line += 1 } else { from = paragraph_start(s, root, from) }
+    let done = 0u64
+    for _ in 0..count {
+        let was = line
+        while line < lines && !is_blank(s, root, line) { line += 1 }
+        if line > was { done += 1 }
+        while line < lines && is_blank(s, root, line) { line += 1 }
+    }
+    // After the last paragraph there's only that one to select.
+    if done != count && line >= lines { from = paragraph_start(s, root, from) }
+    if !whole { while line > 0 && is_blank(s, root, line - 1) { line -= 1 } }
+    Range.new(s.line_start(root, from), s.line_start(root, line))
+}
+
+priv fn paragraph_start(s: Store, root: u32, from: u64) -> u64 {
+    let line = from
+    while line > 0 && is_blank(s, root, line - 1) { line -= 1 }
+    while line > 0 && !is_blank(s, root, line - 1) { line -= 1 }
+    line
+}
