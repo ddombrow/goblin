@@ -10,10 +10,12 @@ pub fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
 priv fn kind(c: u32) -> Kind {
     if c == '\n' { return .Eol }
     if is_space(c) { return .Space }
-    if c == '_' || std.text.is_alphanumeric(std.text.Char(c)) { return .Word }
+    if is_word(c) { return .Word }
     if c < 0x20 || (c >= 0x7F && c < 0xA0) { return .Unknown }
     .Punctuation
 }
+
+pub fn is_word(c: u32) -> bool { c == '_' || std.text.is_alphanumeric(std.text.Char(c)) }
 
 priv fn is_boundary(a: u32, b: u32, long: bool) -> bool {
     let x = kind(a)

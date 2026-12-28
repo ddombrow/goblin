@@ -17,8 +17,6 @@ SKIP = [
     (r"^:lang|^<C-c>", "needs per-language settings"),
     (r"^:(?!indent)", "needs that typed command"),
     (r"^[%ge<>;\d]*m[imrdas]|^\d*m", "needs match mode"),
-    (r"^%?s|^S", "needs regex selection"),
-    (r"\*|^/|[nN]$", "needs search"),
     (r"^[|!]|^<A-!>", "needs shell commands"),
     (r"Q", "needs macros"),
 ]
