@@ -22,8 +22,15 @@ pub struct Editor {
     pub saved: u32 = 0
     pub status: str = ""
     pub is_error: bool = false
-    /// The command being typed after `:`.
+    /// The command or pattern being typed, and what it's for.
     pub prompt: Option<str> = .None
+    pub asking: Ask = .Command
+    /// While a pattern is typed: the register for it, the selections and first line to go back to, and the text.
+    priv asked_register: str = ""
+    priv asked_from: Option<(Selection, u64)> = .None
+    priv asked_text: Vec<u8> = []
+    /// The register with the last pattern.
+    priv last_search: str = "/"
     pub requests: Vec<Request> = []
     /// What a tab, or one level of indent, inserts.
     pub indent: str = "\t"
@@ -332,7 +339,17 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .ViewTop => e.top = e.main_line()
         .ViewCenter => { let l = e.main_line(); e.top = if l > e.height / 2 { l - e.height / 2 } else { 0 } }
         .ViewBottom => { let l = e.main_line(); e.top = if l + 1 > e.height { l + 1 - e.height } else { 0 } }
-        .CommandLine => e.prompt = .Some("")
+        .CommandLine => e.ask_for(.Command)
+        .Search => e.ask_for(.Search { back: false })
+        .SearchBack => e.ask_for(.Search { back: true })
+        .SelectMatches => e.ask_for(.Select)
+        .SplitMatches => e.ask_for(.Split)
+        .KeepMatches => e.ask_for(.Keep)
+        .RemoveMatches => e.ask_for(.Remove)
+        .SearchNext => e.search_again(false)
+        .SearchPrev => e.search_again(true)
+        .SearchSelection => e.search_selection(false)
+        .SearchSelectionWords => e.search_selection(true)
         .ToggleComments => e.requests.push(.Plugin { name: "comment", arg: "" })
         .DeleteBack => e.delete_back()
         .DeleteForward => e.delete_in_insert(true) { s, t, r => (r.cursor(s, t), s.skip_graphemes(t, r.cursor(s, t), n)) }
@@ -973,14 +990,15 @@ priv fn Editor.delete_in_insert(mut e: Editor, forward: bool, f: (Store, u32, Ra
 priv fn Editor.prompt_key(mut e: Editor, k: Key) {
     let .Some(line) = std.mem.replace(mut e.prompt, .None) else { return }
     match k.name {
-        "esc" | "C-c" => {}
-        "ret" => e.command(line)
+        "esc" | "C-c" => { e.go_back(); e.stop_asking() }
+        "ret" => if e.asking == .Command { e.command(line) } else { e.answer(line) }
         "backspace" | "C-h" => if line != "" {
             let cut = std.text.prev_grapheme(line, line.len())
             e.prompt = .Some(line[0..cut].clone())
-        }
-        "C-u" => e.prompt = .Some("")
-        _ => { line.push(k.text); e.prompt = .Some(move line) }
+            e.preview()
+        } else { e.go_back(); e.stop_asking() }
+        "C-u" => { e.prompt = .Some(""); e.preview() }
+        _ => { line.push(k.text); e.prompt = .Some(move line); if k.text != "" { e.preview() } }
     }
 }
 

@@ -153,7 +153,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { s
 /// Text pasted into the terminal, which sends line breaks as carriage returns.
 pub fn Editor.paste_text(mut e: Editor, text: str) {
     let clean = text.replace("\r\n", "\n").replace("\r", "\n")
-    if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); return }
+    if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); e.preview(); return }
     // It isn't an answer to a key that was waiting for one.
     e.wait = .None
     e.prefix = ""

@@ -4,7 +4,7 @@
     ./build.sh && tools/bench.py        and beside Helix, if that's installed
     tools/bench.py --goblin PATH        another build of goblin
 
-Takes about half a minute, and fails if goblin is far worse than it was when the limits were set. They
+Takes about 40 seconds, and fails if goblin is far worse than it was when the limits were set. They
 are loose, mostly around ten times what one desktop needed, so going over one means something now takes
 time or memory in proportion to the whole file or the square of the cursors, not that the machine is
 slow. Run it before and after anything that touches editing, colours or drawing.
@@ -146,6 +146,23 @@ def measure(command, env, folder):
     e.key(b"i", 0.05)
     found["24 MB of text: type a letter"] = (middle(e.keys(typing, 30)), "ms")
     found["24 MB of text: memory"] = (e.memory(), "MB")
+    e.key(b"\x1b", 0.08)
+    e.key(b"gg", 0.05)
+    # At the far end, so all of it is searched.
+    e.key(b"/", 0.05)
+    e.key(b"line 49999", 0.2)
+    found["24 MB of text: search as you type"] = (e.key(b"8", 0.2), "ms")
+    e.key(b"\x1b", 0.1)
+    # One match near each end, so going to both means searching all of it.
+    e.key(b"/", 0.05)
+    e.key(b"line (9|499998) of", 0.3)
+    e.key(b"\r", 0.2)
+    for name, key in ("next", b"n"), ("previous", b"N"):
+        found[f"24 MB of text: {name} match, both ways"] = (middle([e.key(key, 0.1) + e.key(key, 0.1) for _ in range(3)]), "ms")
+    e.key(b"%", 0.1)
+    e.key(b"s", 0.1)
+    e.key(b"big fil", 0.5)
+    found["24 MB of text: select 500,000 matches"] = (e.key(b"e", 0.5), "ms")
     e.close()
     return found
 
@@ -169,6 +186,10 @@ LIMITS = {
     "24 MB of text: open": 400,
     "24 MB of text: type a letter": 6,
     "24 MB of text: memory": 300,
+    "24 MB of text: search as you type": 30,
+    "24 MB of text: next match, both ways": 200,
+    "24 MB of text: previous match, both ways": 200,
+    "24 MB of text: select 500,000 matches": 300,
 }
 
 

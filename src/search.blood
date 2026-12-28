@@ -1,0 +1,226 @@
+/// Searching and selecting by pattern, after Helix's `search_impl` and `selection.rs`. One thing differs: where several
+/// alternatives match at the same place, such as `a|ab`, the longest is usually taken rather than the first, which is
+/// what makes Blood's `regex` quick.
+namespace goblin
+
+/// What is being typed at the bottom of the screen.
+@derive(Copy, Eq, Show)
+pub enum Ask { Command, Search { back: bool }, Select, Split, Keep, Remove }
+
+/// What comes before it there.
+pub fn Ask.label(a: Ask) -> str {
+    match a {
+        .Command => ":"
+        .Search { back } => if back { "?" } else { "/" }
+        .Select => "select:"
+        .Split => "split:"
+        .Keep => "keep:"
+        .Remove => "remove:"
+    }
+}
+
+/// How much text after a stretch a match in it may depend on, as `\b` and `$` do: a character.
+priv const CONTEXT: u64 = 4
+
+/// Steps through the matches that are wholly in `at..to` of a text.
+priv struct Finder { m: regex.Matcher, scratch: regex.Scratch, at: u64 = 0, to: u64 = 0, last: Option<u64> = .None }
+
+/// `^` and `$` are the ends of lines, and case only matters if there is a capital in the pattern.
+priv fn finder(pattern: str) -> Finder fails { regex.Refused } {
+    let fold = true
+    for c in pattern.chars() { if std.text.lower_char(c) != c { fold = false } }
+    let m = regex.Matcher.compile("${if fold { "(?mi)" } else { "(?m)" }}$pattern", regex.CompileOptions { budget: .Runtime })?
+    let scratch = m.scratch()
+    Finder { m: move m, scratch: move scratch }
+}
+
+priv fn Finder.over(mut f: Finder, from: u64, to: u64) { f.at = from; f.to = to; f.last = .None }
+
+priv fn Finder.next(mut f: Finder, text: [u8]) -> Option<regex.Span> {
+    while f.at <= f.to {
+        let seen = std.num.min(text.len(), f.to + CONTEXT)
+        let hit = f.m.find_bytes_at_scratch(text[0..seen], f.at, mut f.scratch) ?? return .None
+        // A shorter one may do.
+        if hit.hi > f.to { hit = f.m.find_bytes_at_scratch(text[0..f.to], f.at, mut f.scratch) ?? return .None }
+        if hit.lo == hit.hi && f.last == .Some(hit.lo) {
+            // There's always an empty match where the last one ended, which doesn't count.
+            f.at = if hit.lo < text.len() { hit.lo + decode(text[hit.lo..text.len()]).len } else { hit.lo + 1 }
+            continue
+        }
+        f.at = hit.hi
+        f.last = .Some(hit.hi)
+        return .Some(hit)
+    }
+    .None
+}
+
+priv fn Finder.last_in(mut f: Finder, text: [u8], from: u64, to: u64) -> Option<regex.Span> {
+    f.over(from, to)
+    let out: Option<regex.Span> = .None
+    while f.next(text) is .Some(hit) { out = .Some(hit) }
+    out
+}
+
+/// Selects the next match, or the one before when going back, starting again at the other end of the text if needed.
+priv fn Editor.seek(mut e: Editor, mut f: Finder, text: [u8], back: bool, tell: bool) -> bool {
+    let main = e.selection.main()
+    let hit = if back { f.last_in(text, 0, main.from()) } else { f.over(main.to(), text.len()); f.next(text) }
+    if hit is .None {
+        hit = if back { f.last_in(text, main.from(), text.len()) } else { f.over(0, text.len()); f.next(text) }
+        if hit is .None { if tell { e.complain("no matches") }; return false }
+        if tell { e.say("wrapped around the end of the text") }
+    }
+    let .Some(found) = hit else { return false }
+    // An empty match at the very start isn't worth going to.
+    if found.hi == 0 { return true }
+    let range = Range.new(found.lo, found.hi).facing(main)
+    let ranges = e.selection.ranges.clone()
+    let at = e.selection.primary
+    if e.mode == .Select { at = ranges.len(); ranges.push(range) } else { ranges[at] = range }
+    e.select(ranges, at)
+    let line = e.main_line()
+    if line < e.top || line >= e.top + e.height { e.run(.ViewCenter) }
+    true
+}
+
+/// Selects every match in the selections, or what is between them.
+priv fn Editor.pick(mut e: Editor, mut f: Finder, text: [u8], split: bool) -> bool {
+    let out: Vec<Range> = []
+    for r in e.selection.ranges {
+        let from = r.from()
+        let to = r.to()
+        if split && from == to { out.push(r); continue }
+        f.over(from, to)
+        let at = from
+        while f.next(text) is .Some(hit) {
+            if split { out.push(Range.new(at, hit.lo)); at = hit.hi }
+                // One at the end, such as `$`, isn't in the selection.
+                else if hit.lo != to { out.push(Range.new(hit.lo, hit.hi)) }
+        }
+        if split && at < to { out.push(Range.new(at, to)) }
+    }
+    if out.len() == 0 { return false }
+    e.select(out, 0)
+    true
+}
+
+/// Keeps the selections with a match in them, or those without.
+priv fn Editor.sift(mut e: Editor, mut f: Finder, text: [u8], keep: bool) -> bool {
+    let out: Vec<Range> = []
+    for r in e.selection.ranges {
+        f.over(r.from(), r.to())
+        if (f.next(text) is .Some(_)) == keep { out.push(r) }
+    }
+    if out.len() == 0 { return false }
+    e.select(out, 0)
+    true
+}
+
+/// Starts typing something. Until it's finished, everything can go back to how it was.
+pub fn Editor.ask_for(mut e: Editor, what: Ask) {
+    e.asking = what
+    e.prompt = .Some("")
+    if what == .Command { return }
+    e.asked_register = e.search_register()
+    e.asked_from = .Some((e.selection.clone(), e.top))
+    e.asked_text = e.text()
+}
+
+/// The register that was asked for, or the one searches use.
+priv fn Editor.search_register(e: Editor) -> str { if e.register == "\"" { "/" } else { e.register.clone() } }
+
+pub fn Editor.go_back(mut e: Editor) {
+    if e.asked_from is .Some((was, top)) { e.selection = was.clone(); e.top = top }
+}
+
+/// Shows what the pattern typed so far would do.
+pub fn Editor.preview(mut e: Editor) {
+    if e.asking == .Command { return }
+    let pattern = (e.prompt ?? return).clone()
+    e.go_back()
+    // It may well be half typed.
+    if pattern != "" { try { e.act(pattern, false)? } catch { regex.Refused { .. } => {} } }
+}
+
+/// Does what was asked with the pattern `line`, or with the last one if it's empty.
+pub fn Editor.answer(mut e: Editor, line: str) {
+    e.go_back()
+    let pattern = if line == "" { e.pattern_in(e.asked_register) ?? "" } else { line.clone() }
+    if pattern != "" {
+        e.last_search = e.asked_register.clone()
+        e.registers.insert(e.asked_register.clone(), [std.bytes.of_str(pattern)])
+        try { e.act(pattern, true)? } catch { regex.Refused { why, .. } => e.complain("bad pattern: $why") }
+    }
+    e.stop_asking()
+}
+
+pub fn Editor.stop_asking(mut e: Editor) { e.asked_from = .None; e.asked_text = [] }
+
+priv fn Editor.act(mut e: Editor, pattern: str, tell: bool) fails { regex.Refused } {
+    let f = finder(pattern)?
+    let text = std.mem.take(mut e.asked_text)
+    match e.asking {
+        .Command => {}
+        .Search { back } => { let _ = e.seek(mut f, text, back, tell) }
+        .Select => if !e.pick(mut f, text, false) && tell { e.complain("nothing selected") }
+        .Split => { let _ = e.pick(mut f, text, true) }
+        .Keep => if !e.sift(mut f, text, true) && tell { e.complain("no selections remaining") }
+        .Remove => if !e.sift(mut f, text, false) && tell { e.complain("no selections remaining") }
+    }
+    e.asked_text = move text
+}
+
+/// The pattern in a register.
+pub fn Editor.pattern_in(e: Editor, register: str) -> Option<str> {
+    let values = e.registers.get(register) ?? return .None
+    if values.len() == 0 { .None } else { .Some(lossy(values[0])) }
+}
+
+/// Goes to the next or the previous match of the last pattern.
+pub fn Editor.search_again(mut e: Editor, back: bool) {
+    let register = if e.register == "\"" { e.last_search.clone() } else { e.register.clone() }
+    let pattern = e.pattern_in(register) ?? { e.complain("nothing to search for yet"); return }
+    let text = e.text()
+    try {
+        let f = finder(pattern)?
+        for _ in 0..std.num.max(e.count, 1) { if !e.seek(mut f, text, back, true) { return } }
+    } catch { regex.Refused { why, .. } => e.complain("bad pattern: $why") }
+}
+
+/// `text` as a pattern that matches just that.
+pub fn literal(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let one = ""
+        one.push_char(c)
+        if "\\.+*?()|[]{}^$$".contains(one) { out.push("\\") }
+        out.push(one)
+    }
+    out
+}
+
+/// Makes what is selected the pattern to search for. With `words`, an end that's at the edge of a word has to be there
+/// in what is found, too.
+pub fn Editor.search_selection(mut e: Editor, words: bool) {
+    let seen: Map<str, bool> = Map.new<str, bool>()
+    let pattern = ""
+    for r in e.selection.ranges {
+        let one = literal(e.store.string(e.root, r.from(), r.to()))
+        if words {
+            if !e.word_before(r.from()) && e.word_after(r.from()) { one = "\\b$one" }
+            if r.to() < e.store.len(e.root) && e.word_before(r.to()) && !e.word_after(r.to()) { one = "$one\\b" }
+        }
+        if one == "" || seen.contains(one) { continue }
+        if pattern != "" { pattern.push("|") }
+        pattern.push(one)
+        seen.insert(move one, true)
+    }
+    if pattern == "" { return }
+    let register = e.search_register()
+    e.registers.insert(register.clone(), [std.bytes.of_str(pattern)])
+    e.last_search = register.clone()
+    e.say("register '$register' set to '$pattern'")
+}
+
+priv fn Editor.word_after(e: Editor, at: u64) -> bool { if e.store.char_at(e.root, at) is .Some(c) { is_word(c.code) } else { false } }
+priv fn Editor.word_before(e: Editor, at: u64) -> bool { if e.store.char_before(e.root, at) is .Some(c) { is_word(c.code) } else { false } }
