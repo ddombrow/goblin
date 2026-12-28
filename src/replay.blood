@@ -50,6 +50,7 @@ pub fn Editor.keys(mut e: Editor, s: str) {
 pub fn Editor.repeat_insert(mut e: Editor, n: u64) {
     let cmd = e.last_insert.cmd
     let typed = e.last_insert.typed.clone()
+    if cmd == .Nothing { return }
     for _ in 0..n {
         // The count and register were for this command, not that one.
         e.count = 0
@@ -77,7 +78,7 @@ pub fn Editor.record(mut e: Editor) {
     let done = std.mem.replace(mut e.recording, [])
     // All but the key that ends it, which isn't there if a macro did.
     if !e.is_playing() { done[0].typed.truncate(std.num.max(done[0].typed.len(), 1) - 1) }
-    e.registers.insert(done[0].register.clone(), [std.bytes.of_str(write_macro(done[0].typed))])
+    e.keep(done[0].register.clone(), [std.bytes.of_str(write_macro(done[0].typed))])
     e.say("recorded to register '${done[0].register}'")
 }
 
@@ -92,7 +93,21 @@ pub fn Editor.start_macro(mut e: Editor) {
 }
 
 pub fn Editor.is_playing(e: Editor) -> bool { e.playing.len() > 0 }
-pub fn Editor.stop_playing(mut e: Editor) { e.playing = []; e.complain("stopped the macro") }
+
+/// Stops playing, and leaves whatever the macro was in the middle of.
+pub fn Editor.stop_playing(mut e: Editor) {
+    e.playing = []
+    while e.prompt is .Some(_) || e.wait != .None || e.prefix != "" || e.mode == .Insert { e.take(.Key { key: named_key("esc") }) }
+    e.count = 0
+    e.register = "\""
+    e.complain("stopped the macro")
+}
+
+/// Whether `Ctrl-c` is in `ahead` from `at` on, and where.
+pub fn interruption(ahead: Vec<Input>, at: u64) -> Option<u64> {
+    for i in at..ahead.len() { if ahead[i] is .Key { key } { if key.name == "C-c" { return .Some(i) } } }
+    .None
+}
 
 /// Does the next thing in the macro that's playing. One only ends after its last key has done its work, so that key
 /// can't start it again.

@@ -27,6 +27,8 @@ try no "app [commands, run] { pf: platform \"other/main.roc\" } # app [commands,
 try no "app [commands, run] { pf: platform \"other/main.roc\" }\napp [commands, run] { $ours }"
 try no "app [commands, run] { a: \"}\", pf: platform \"other/main.roc\" }"
 try no "# \rapp [commands, run] { pf: platform \"other/main.roc\" }"
+try no "# \rapp [commands, run] { pf: platform \"other/main.roc\" }\napp [commands, run] { $ours }"
+try yes "# A comment\r\napp [commands, run] { $ours }\r"
 try no "x = 1\napp [commands, run] { $ours }"
 ./check.sh ./*.roc || failed=1
 [ $failed = 0 ] && echo "All plugin platform tests passed."

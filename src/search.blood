@@ -36,15 +36,26 @@ priv fn finder(pattern: str) -> Finder fails { regex.Refused } {
 
 priv fn Finder.over(mut f: Finder, from: u64, to: u64) { f.at = from; f.to = to; f.last = .None }
 
-priv fn Finder.next(mut f: Finder, text: [u8]) -> Option<regex.Span> {
+/// `text` is as it was afterwards.
+priv fn Finder.next(mut f: Finder, mut text: Vec<u8>) -> Option<regex.Span> {
     while f.at <= f.to {
         let seen = std.num.min(text.len(), f.to + CONTEXT)
-        let hit = f.m.find_bytes_at_scratch(text[0..seen], f.at, mut f.scratch) ?? return .None
-        // A shorter one may do.
-        if hit.hi > f.to { hit = f.m.find_bytes_at_scratch(text[0..f.to], f.at, mut f.scratch) ?? return .None }
+        let hit = f.m.find_bytes_at_scratch(text.view_of()[0..seen], f.at, mut f.scratch) ?? return .None
+        if hit.lo > f.to { return .None }
+        // A shorter one may do. A byte that nothing matches ends it there, as with the text cut short `$` would match.
+        // What this can't tell is that a word goes on, so `\w+\b` finds the part of a word that is selected.
+        if hit.hi > f.to {
+            let was = text[f.to]
+            let stop = if was == '\n' { f.to } else { f.to + 1 }
+            if stop > f.to { text[f.to] = 0xFF }
+            let shorter = f.m.find_bytes_at_scratch(text.view_of()[0..stop], f.at, mut f.scratch)
+            text[f.to] = was
+            hit = shorter ?? return .None
+            if hit.hi > f.to { return .None }
+        }
         if hit.lo == hit.hi && f.last == .Some(hit.lo) {
             // There's always an empty match where the last one ended, which doesn't count.
-            f.at = if hit.lo < text.len() { hit.lo + decode(text[hit.lo..text.len()]).len } else { hit.lo + 1 }
+            f.at = if hit.lo < text.len() { hit.lo + decode(text.view_of()[hit.lo..text.len()]).len } else { hit.lo + 1 }
             continue
         }
         f.at = hit.hi
@@ -54,19 +65,19 @@ priv fn Finder.next(mut f: Finder, text: [u8]) -> Option<regex.Span> {
     .None
 }
 
-priv fn Finder.last_in(mut f: Finder, text: [u8], from: u64, to: u64) -> Option<regex.Span> {
+priv fn Finder.last_in(mut f: Finder, mut text: Vec<u8>, from: u64, to: u64) -> Option<regex.Span> {
     f.over(from, to)
     let out: Option<regex.Span> = .None
-    while f.next(text) is .Some(hit) { out = .Some(hit) }
+    while f.next(mut text) is .Some(hit) { out = .Some(hit) }
     out
 }
 
 /// Selects the next match, or the one before when going back, starting again at the other end of the text if needed.
-priv fn Editor.seek(mut e: Editor, mut f: Finder, text: [u8], back: bool, tell: bool) -> bool {
+priv fn Editor.seek(mut e: Editor, mut f: Finder, mut text: Vec<u8>, back: bool, tell: bool) -> bool {
     let main = e.selection.main()
-    let hit = if back { f.last_in(text, 0, main.from()) } else { f.over(main.to(), text.len()); f.next(text) }
+    let hit = if back { f.last_in(mut text, 0, main.from()) } else { f.over(main.to(), text.len()); f.next(mut text) }
     if hit is .None {
-        hit = if back { f.last_in(text, main.from(), text.len()) } else { f.over(0, text.len()); f.next(text) }
+        hit = if back { f.last_in(mut text, main.from(), text.len()) } else { f.over(0, text.len()); f.next(mut text) }
         if hit is .None { if tell { e.complain("no matches") }; return false }
         if tell { e.say("wrapped around the end of the text") }
     }
@@ -84,7 +95,7 @@ priv fn Editor.seek(mut e: Editor, mut f: Finder, text: [u8], back: bool, tell: 
 }
 
 /// Selects every match in the selections, or what is between them.
-priv fn Editor.pick(mut e: Editor, mut f: Finder, text: [u8], split: bool) -> bool {
+priv fn Editor.pick(mut e: Editor, mut f: Finder, mut text: Vec<u8>, split: bool) -> bool {
     let out: Vec<Range> = []
     for r in e.selection.ranges {
         let from = r.from()
@@ -92,7 +103,7 @@ priv fn Editor.pick(mut e: Editor, mut f: Finder, text: [u8], split: bool) -> bo
         if split && from == to { out.push(r); continue }
         f.over(from, to)
         let at = from
-        while f.next(text) is .Some(hit) {
+        while f.next(mut text) is .Some(hit) {
             if split { out.push(Range.new(at, hit.lo)); at = hit.hi }
                 // One at the end, such as `$`, isn't in the selection.
                 else if hit.lo != to { out.push(Range.new(hit.lo, hit.hi)) }
@@ -105,11 +116,11 @@ priv fn Editor.pick(mut e: Editor, mut f: Finder, text: [u8], split: bool) -> bo
 }
 
 /// Keeps the selections with a match in them, or those without.
-priv fn Editor.sift(mut e: Editor, mut f: Finder, text: [u8], keep: bool) -> bool {
+priv fn Editor.sift(mut e: Editor, mut f: Finder, mut text: Vec<u8>, keep: bool) -> bool {
     let out: Vec<Range> = []
     for r in e.selection.ranges {
         f.over(r.from(), r.to())
-        if (f.next(text) is .Some(_)) == keep { out.push(r) }
+        if (f.next(mut text) is .Some(_)) == keep { out.push(r) }
     }
     if out.len() == 0 { return false }
     e.select(out, 0)
@@ -148,7 +159,7 @@ pub fn Editor.answer(mut e: Editor, line: str) {
     let pattern = if line == "" { e.pattern_in(e.asked_register) ?? "" } else { line.clone() }
     if pattern != "" {
         e.last_search = e.asked_register.clone()
-        e.registers.insert(e.asked_register.clone(), [std.bytes.of_str(pattern)])
+        e.keep(e.asked_register.clone(), [std.bytes.of_str(pattern)])
         try { e.act(pattern, true)? } catch { regex.Refused { why, .. } => e.complain("bad pattern: $why") }
     }
     e.stop_asking()
@@ -161,11 +172,11 @@ priv fn Editor.act(mut e: Editor, pattern: str, tell: bool) fails { regex.Refuse
     let text = std.mem.take(mut e.asked_text)
     match e.asking {
         .Command => {}
-        .Search { back } => { let _ = e.seek(mut f, text, back, tell) }
-        .Select => if !e.pick(mut f, text, false) && tell { e.complain("nothing selected") }
-        .Split => { let _ = e.pick(mut f, text, true) }
-        .Keep => if !e.sift(mut f, text, true) && tell { e.complain("no selections remaining") }
-        .Remove => if !e.sift(mut f, text, false) && tell { e.complain("no selections remaining") }
+        .Search { back } => { let _ = e.seek(mut f, mut text, back, tell) }
+        .Select => if !e.pick(mut f, mut text, false) && tell { e.complain("nothing selected") }
+        .Split => { let _ = e.pick(mut f, mut text, true) }
+        .Keep => if !e.sift(mut f, mut text, true) && tell { e.complain("no selections remaining") }
+        .Remove => if !e.sift(mut f, mut text, false) && tell { e.complain("no selections remaining") }
     }
     e.asked_text = move text
 }
@@ -183,7 +194,7 @@ pub fn Editor.search_again(mut e: Editor, back: bool) {
     let text = e.text()
     try {
         let f = finder(pattern)?
-        for _ in 0..std.num.max(e.count, 1) { if !e.seek(mut f, text, back, true) { return } }
+        for _ in 0..std.num.max(e.count, 1) { if !e.seek(mut f, mut text, back, true) { return } }
     } catch { regex.Refused { why, .. } => e.complain("bad pattern: $why") }
 }
 
@@ -217,7 +228,7 @@ pub fn Editor.search_selection(mut e: Editor, words: bool) {
     }
     if pattern == "" { return }
     let register = e.search_register()
-    e.registers.insert(register.clone(), [std.bytes.of_str(pattern)])
+    e.keep(register.clone(), [std.bytes.of_str(pattern)])
     e.last_search = register.clone()
     e.say("register '$register' set to '$pattern'")
 }

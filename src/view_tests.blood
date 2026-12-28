@@ -130,6 +130,11 @@ test "drawing which macro is being recorded" {
     assert row_of(shown(mut e, 60, 4, []), 3).ends_with("[a]  1:1")
     e.keys("Q")
     assert !row_of(shown(mut e, 60, 4, []), 3).contains("[a]")
+    // However many bytes its name takes.
+    e.keys("\"\u{65e5}Q")
+    e.status = ""
+    let g = shown(mut e, 60, 4, [])
+    assert row_of(g, 3).ends_with("[\u{65e5}]  1:1") && terminal.cell_text(g, 58, 3) == "1"
 }
 
 test "drawing the prompt" {

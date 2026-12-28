@@ -124,7 +124,14 @@ priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u
     let count = e.selection.ranges.len()
     let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${e.prefix}"
     let right = "$typed  ${if e.recording.len() > 0 { "[${e.recording[0].register}]  " } else { "" }}${if count > 1 { "${e.selection.primary + 1}/$count sel  " } else { "" }}${e.main_line() + 1}:${col + 1} "
-    let right_at = if cols > right.len() { cols - right.len() } else { 0 }
+    let wide = 0u64
+    let i = 0u64
+    while i < right.len() {
+        let next = std.text.next_grapheme(right, i)
+        wide += cell_width(std.bytes.of_str(right[i..next]), wide, e.tab)
+        i = next
+    }
+    let right_at = if cols > wide { cols - wide } else { 0 }
     let x = terminal.put_str_clipped(mut g, 0, row, cols, " $mode  $name${if e.is_modified() { " [+]" } else { "" }}  ", bar)
     if e.status != "" && x < right_at {
         let style = if e.is_error { terminal.style_full(terminal.ansi(1), .Default, terminal.attr_with(terminal.ATTR_REVERSE, terminal.ATTR_BOLD)) } else { bar }

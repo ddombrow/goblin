@@ -116,6 +116,31 @@ test "stopping a macro" {
     assert lossy(e.text()).ends_with("b\n")
 }
 
+test "stopping a macro leaves nothing half done" {
+    for (part, text) in [("mr(", "(a) b\n"), ("%s[ab]", "(a) b\n"), ("ix", "(xa) b\n"), ("i<C-r>", "(a) b\n"), ("\"a5g", "(a) b\n")] {
+        let e = typed("(a) b\n", "l")
+        e.registers.insert("@", [std.bytes.of_str("${part}zzz")])
+        e.key(named_key("q"))
+        for _ in 0..parse_keys(part).len() { e.play() }
+        e.stop_playing()
+        assert lossy(e.text()) == text && e.mode == .Normal && e.prompt is .None && e.status == "stopped the macro"
+        // The next key is just itself, and `.` knows how the insert ended.
+        e.keys("gg")
+        assert e.selection.main().from() == 0 && e.selection.ranges.len() == 1
+        e.keys(".")
+        assert e.mode == .Normal
+    }
+    let ahead: Vec<Input> = [.Key { key: named_key("C-c") }, .Paste { text: "C-c" }, .Key { key: named_key("C-c") }]
+    assert interruption(ahead, 1) == .Some(2) && interruption(ahead, 3) is .None
+}
+
+test "registers for macros" {
+    // Nothing stays in `_`, and a key that isn't a character is no register.
+    let e = typed("a\n", "\"_QAx<esc>Q\"_q")
+    assert lossy(e.text()) == "ax\n" && e.is_error
+    assert typed("a\n", "\"<ret>Q").recording[0].register == "@"
+}
+
 test "a macro goes on in the next file" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
         let a = "plugins/build/test-macro-a"

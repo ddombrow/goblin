@@ -188,6 +188,7 @@ priv fn Editor.redo(mut e: Editor) {
 pub fn Editor.press(mut e: Editor, k: Key) {
     if e.prompt is .Some(_) { e.prompt_key(k); return }
     e.status = ""
+    e.is_error = false
     e.handle(k)
     if e.mode != .Insert { e.commit() }
 }
@@ -205,8 +206,8 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
                     e.find(c, back, till, e.n())
                 }
                 .Replace => e.replace_chars(typed)
-                .Register => { e.register = move typed; return }
-                .InsertRegister => { e.register = move typed; e.paste_at_cursor() }
+                .Register => if k.text != "" { e.register = k.text.clone(); return }
+                .InsertRegister => if k.text != "" { e.register = k.text.clone(); e.paste_at_cursor() }
                 .Object { whole } => if k.text != "" { e.select_object(k.text, whole) }
                 .Surround => e.surround(typed)
                 .SurroundDelete => e.surround_delete(typed)
@@ -555,10 +556,14 @@ priv fn Editor.open(mut e: Editor, above: bool) {
 }
 
 priv fn Editor.yank(mut e: Editor) {
-    if e.register == "_" { return }
     let values: Vec<Vec<u8>> = []
     for r in e.selection.ranges { values.push(e.store.slice(e.root, r.from(), r.to())) }
-    e.registers.insert(e.register.clone(), move values)
+    e.keep(e.register.clone(), move values)
+}
+
+/// Puts `values` in a register. Nothing stays in `_`.
+pub fn Editor.keep(mut e: Editor, register: str, move values: Vec<Vec<u8>>) {
+    if register != "_" { e.registers.insert(register.clone(), move values) }
 }
 
 priv fn Editor.is_linewise(e: Editor) -> bool {

@@ -62,6 +62,19 @@ test "searching with anchors" {
     assert picks(e) == "[1:oo]" && e.status == "nothing selected"
 }
 
+test "a match that's cut short doesn't end a line or the text" {
+    for (keys, want) in [("sfoo.*$$<ret>", "nothing selected"), ("sfoo\\w*$$<ret>", "nothing selected"), ("sfoo.*<ret>", "")] {
+        let e = Editor.new(std.bytes.of_str("foo-bar\u{e9}\n"))
+        e.select([Range.new(0, 3)], 0)
+        e.keys(keys)
+        assert picks(e) == "[0:foo]" && e.status == want && lossy(e.text()) == "foo-bar\u{e9}\n"
+    }
+    let e = Editor.new(std.bytes.of_str("foo\nbar\n"))
+    e.select([Range.new(0, 3)], 0)
+    e.keys("s[a-z\\n]+$$<ret>")
+    assert picks(e) == "[0:foo]" && e.status == ""
+}
+
 test "selecting and splitting" {
     assert found("one, two,three", "%s\\w+<ret>") == "[0:one] 5:two 9:three"
     assert found("one, two,three", "%S, *<ret>") == "[0:one] 5:two 9:three"
