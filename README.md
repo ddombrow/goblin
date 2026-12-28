@@ -78,7 +78,7 @@ repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, 
 
 ## Tests
 
-`./build.sh test` runs them all, as GitHub does at every push, on Linux and macOS; `./blood test` runs the editor's.
+`./build.sh test` runs them all, as GitHub does for pull requests and `main`, on Linux and macOS; `./blood test` runs the editor's.
 `src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
 features are marked `@skip`.
 
