@@ -11,12 +11,15 @@ here=$(pwd)
 # Downloads the Blood packages in package.lock, the first time.
 ./blood pkg fetch
 ./blood build goblin.main -o goblin
+# Some tests write here, plugins or not.
+mkdir -p plugins/build
 if command -v roc >/dev/null; then plugins/build.sh; else echo "roc isn't installed, so no plugins were built" >&2; fi
 
 case "${1:-}" in
     "") ;;
     test)
         ./blood test
+        plugins/check_tests.sh
         if command -v roc >/dev/null; then for f in plugins/*.roc; do roc test "$f"; done; fi ;;
     install)
         config=${XDG_CONFIG_HOME:-$HOME/.config}/goblin

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Refuses a plugin that isn't on one of goblin's own platforms. A platform is what lets Roc do things such as reading
+# files, so on goblin's a plugin can't, and on any other it may.
+#
+#     plugins/check.sh FILE...
+#
+# The header has to be just what is expected, from the start of the file, so there's no hiding another platform in a
+# string or a comment. Comments may be on lines of their own.
+set -eu
+name='[a-z][A-Za-z0-9_]*'
+package="$name *: *\"[^\"\\\\]*\""
+platform="$name *: *platform *\"platform/(main|highlighter)\\.roc\""
+header="^ *app *\\[[^]\"]*\\] *\\{ *($package *, *)*$platform *(, *$package *)*,? *\\}"
+bad=0
+for f in "$@"; do
+    [ -r "$f" ] || { echo "$f can't be read" >&2; bad=1; continue; }
+    if ! sed '/^[[:space:]]*#/d' "$f" | tr '\n\t' '  ' | LC_ALL=C grep -Eq "$header"; then
+        echo "$f isn't on one of goblin's platforms, so it wasn't built. It has to start like this:" >&2
+        echo '    app [commands, run] { pf: platform "platform/main.roc" }' >&2
+        echo '    app [extensions, highlight] { pf: platform "platform/highlighter.roc" }' >&2
+        bad=1
+    fi
+done
+exit $bad

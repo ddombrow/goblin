@@ -1,0 +1,143 @@
+namespace goblin
+
+/// `text` with `ranges` selected, the first of them the main one, on a screen of `cols` by `rows`.
+priv fn drawn(text: str, ranges: Vec<Range>, cols: u64, rows: u64) -> terminal.Grid {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.select(ranges, 0)
+    shown(mut e, cols, rows, [])
+}
+
+priv fn shown(mut e: Editor, cols: u64, rows: u64, tones: Vec<Tone>) -> terminal.Grid {
+    let g = terminal.new_grid(cols, rows)
+    e.fit(rows)
+    draw(mut g, e, tones)
+    g
+}
+
+/// What a row says, without the blanks at its end.
+priv fn row_of(g: terminal.Grid, row: u64) -> str {
+    let out = ""
+    for c in 0..g.cols { if c < g.cols && row < g.rows { out.push(terminal.cell_text(g, c, row)) } }
+    out.trim_end().clone()
+}
+
+priv fn style_at(g: terminal.Grid, col: u64, row: u64) -> terminal.Style {
+    if col < g.cols && row < g.rows { terminal.cell_style(g, col, row) } else { terminal.default_style() }
+}
+
+/// A letter for each cell of a row: `s`elected, another `c`ursor, or neither.
+priv fn picked(g: terminal.Grid, row: u64) -> str {
+    let out = ""
+    for c in 0..g.cols {
+        let s = style_at(g, c, row)
+        out.push(if terminal.attr_has(s.attr, terminal.ATTR_REVERSE) { "c" } else if s.bg == terminal.ansi(8) { "s" } else { "." })
+    }
+    out
+}
+
+test "drawing text, line numbers and what is after the end" {
+    let g = drawn("one\ntwo\n", [Range.new(4, 5)], 20, 5)
+    assert row_of(g, 0) == "   1 one"
+    assert row_of(g, 1) == "   2 two"
+    assert row_of(g, 2) == " ~"
+    assert row_of(g, 3) == " ~"
+    // Only the number of the line you're on stands out.
+    assert style_at(g, 3, 0).fg == terminal.ansi(8) && style_at(g, 3, 1).fg == terminal.Color.Default
+    assert (g.cursor_col, g.cursor_row, g.cursor_visible) == (5, 1, true)
+}
+
+test "drawing selections" {
+    // The terminal shows the main cursor, at the end of the first selection.
+    let g = drawn("one two\nsix\n", [Range.new(0, 3), Range.new(4, 7), Range.new(8, 12)], 13, 4)
+    assert picked(g, 0) == ".....ss..ssc."
+    assert (g.cursor_col, g.cursor_row) == (7, 0)
+    // One that has the line ending in it goes a cell further.
+    assert picked(g, 1) == ".....sssc...."
+    let back = drawn("one\n", [Range.new(3, 0)], 12, 3)
+    assert picked(back, 0) == "......ss...." && back.cursor_col == 5
+}
+
+test "drawing colours" {
+    let e = Editor.new(std.bytes.of_str("if x # c\n"))
+    let tones: Vec<Tone> = [.Keyword, .Keyword, .Plain, .Plain, .Plain, .Comment, .Comment, .Comment, .Plain]
+    let g = shown(mut e, 20, 3, tones)
+    assert style_at(g, 5, 0).fg == terminal.ansi(5) && style_at(g, 6, 0).fg == terminal.ansi(5)
+    assert style_at(g, 8, 0).fg == terminal.Color.Default
+    assert style_at(g, 10, 0).fg == terminal.ansi(8)
+    // A comment is the colour that selections are drawn on, so there it isn't.
+    e.select([Range.new(0, 9)], 0)
+    let g = shown(mut e, 20, 3, tones)
+    assert style_at(g, 10, 0).bg == terminal.ansi(8) && style_at(g, 10, 0).fg == terminal.Color.Default
+    assert style_at(g, 5, 0).fg == terminal.ansi(5)
+}
+
+test "drawing tabs, wide and control characters" {
+    assert row_of(drawn("\ta\tb\n", [Range.new(0, 1)], 20, 3), 0) == "   1     a   b"
+    let wide = drawn("\u{65e5}x\n", [Range.new(3, 4)], 20, 3)
+    assert row_of(wide, 0) == "   1 \u{65e5}x" && wide.cursor_col == 7
+    assert row_of(drawn("a\u{1b}b\u{7f}\n", [Range.new(0, 1)], 20, 3), 0) == "   1 a\u{241b}b\u{2421}"
+}
+
+test "scrolling sideways to the cursor" {
+    // Room for ten cells of text.
+    let g = drawn("0123456789abcdef\n", [Range.new(12, 13)], 15, 3)
+    assert row_of(g, 0) == "   1 3456789abc" && g.cursor_col == 14
+    // Starting in the middle of a wide character, and of a tab.
+    assert row_of(drawn("\u{65e5}23456789a\n", [Range.new(11, 12)], 15, 3), 0) == "   1  23456789a"
+    assert row_of(drawn("\t456789abc\n", [Range.new(7, 8)], 15, 3), 0) == "   1    456789a"
+}
+
+test "scrolling keeps lines around the cursor" {
+    let e = Editor.new(std.bytes.of_str("x\n".repeat(100)))
+    e.keys("50G")
+    let g = shown(mut e, 20, 21, [])
+    assert e.top == 35 && row_of(g, 14) == "  50 x" && g.cursor_row == 14
+    e.keys("39G")
+    e.fit(21)
+    assert e.top == 33
+    e.keys("1G")
+    e.fit(21)
+    assert e.top == 0
+    // With no room for them, just the cursor.
+    e.keys("50G")
+    assert shown(mut e, 20, 2, []).cursor_row == 0 && e.top == 49
+}
+
+test "drawing the status line" {
+    let e = Editor.new(std.bytes.of_str("one\ntwo\n"))
+    assert row_of(shown(mut e, 40, 4, []), 3).starts_with(" NOR  [scratch]  ")
+    assert row_of(shown(mut e, 40, 4, []), 3).ends_with(" 1:1")
+    e.path = "a.txt"
+    e.select([Range.new(5, 6), Range.new(0, 1)], 0)
+    e.keys("ix")
+    let row = row_of(shown(mut e, 40, 4, []), 3)
+    assert row.starts_with(" INS  a.txt [+]  ") && row.ends_with("  2/2 sel  2:3")
+    e.keys("<esc>")
+    e.say("fine")
+    let g = shown(mut e, 40, 4, [])
+    assert row_of(g, 3).contains("[+]  fine ") && style_at(g, 17, 3).fg == terminal.Color.Default
+    e.complain("bad")
+    let g = shown(mut e, 40, 4, [])
+    assert row_of(g, 3).contains("[+]  bad ") && style_at(g, 17, 3).fg == terminal.ansi(1)
+    // A long message stops where the position starts.
+    e.say("m".repeat(100))
+    assert row_of(shown(mut e, 40, 4, []), 3).ends_with("m  2/2 sel  2:3")
+}
+
+test "drawing the prompt" {
+    let e = Editor.new(std.bytes.of_str("one\n"))
+    e.keys(":w")
+    let g = shown(mut e, 20, 3, [])
+    assert row_of(g, 2) == ":w" && (g.cursor_col, g.cursor_row) == (2, 2)
+}
+
+test "drawing where there's no room" {
+    for cols in 1..12u64 { for rows in 1..4u64 {
+        let e = Editor.new(std.bytes.of_str("one \u{65e5}\ttwo\nthree\n"))
+        e.keys("%")
+        e.say("hello")
+        assert terminal.verify_invariants(shown(mut e, cols, rows, []))
+        e.keys(":write")
+        assert terminal.verify_invariants(shown(mut e, cols, rows, []))
+    } }
+}

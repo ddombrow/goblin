@@ -170,7 +170,17 @@ pub fn Plugins.find(all: Plugins, name: str) -> Option<PluginCommand> {
     .None
 }
 
-/// Runs `command` in the plugin that has it. `None` if no plugin does.
+/// What to add to a message about the command `name` when more than one plugin has it, else nothing.
+pub fn Plugins.shared(all: Plugins, name: str) -> str {
+    let having: Vec<str> = []
+    for p in all.loaded { for c in p.commands { if c.name == name { having.push(p.path[all.dir.len() + 1..p.path.len()].clone()); break } } }
+    if having.len() < 2 { return "" }
+    let others = having[1].clone()
+    for i in 2..having.len() { others = "$others, ${having[i]}" }
+    "$name is from ${having[0]}, but also in $others"
+}
+
+/// Runs `command` in the plugin that has it, the first if several do. `None` if no plugin does.
 pub fn Plugins.run(all: Plugins, command: str, arg: str, path: str, texts: Vec<str>) -> Option<Vec<Action>>
     needs { std.sys.Process } fails { PluginFault }
 {
@@ -209,6 +219,9 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) n
             }
         }
     } catch { PluginFault { why } => e.complain("$name failed: $why") }
+    // The one that ran may not be the one that was meant.
+    let shared = all.shared(name)
+    if shared != "" { e.status = if e.status == "" { move shared } else { "${e.status} ($shared)" } }
 }
 
 priv fn tone_letter(c: u8) -> Tone {
