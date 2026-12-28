@@ -42,13 +42,14 @@ Uses Blood's `regex` package, which is already a dependency.
 
 ## 3. The rest of the editing keys (core)
 
-- [ ] Match mode: `mm`, `mi` and `ma` for pairs, words and paragraphs, and `ms` `mr` `md`. 55 skipped Helix tests wait
-      for this. It could be a plugin, but it has to combine with counts and macros, and those tests run on the core.
+- [x] Match mode: `mm`, `mi` and `ma` for pairs, words and paragraphs, and `ms` `mr` `md`. It could be a plugin, but it
+      has to combine with counts and macros, and Helix's tests for it run on the core.
 - [ ] `.` to repeat an insert, and macros (`Q` `q`)
 - [ ] Jumps: `C-o` `C-i` `C-s`; `gt` `gc` `gb`; `g.`
 - [ ] The system clipboard: `space y` `space p` and the rest
 - [ ] `zj` `zk`, sticky `Z`, and `A-u` `A-U`
-- [ ] Syntax tree selection: `A-o` `A-i` `A-n` `A-p`
+- [ ] Syntax tree selection: `A-o` `A-i` `A-n` `A-p`, functions and the like in `mi` and `ma`, and brackets that are in
+      strings and comments not counting
 
 ## 4. A plugin API that can do real work
 

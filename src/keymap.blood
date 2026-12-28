@@ -24,6 +24,7 @@ pub enum Cmd {
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, CommandLine,
     ToggleComments,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
+    MatchBracket, SelectInside, SelectAround, SurroundAdd, SurroundReplace, SurroundDelete,
     DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
 }
 
@@ -58,7 +59,7 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "v" => if mode == .Select { .NormalMode } else { .SelectMode }
         "esc" => .NormalMode
         "G" => .GotoLine
-        "g" | "z" | "[" | "]" | "space" => .Prefix
+        "g" | "m" | "z" | "[" | "]" | "space" => .Prefix
         ":" => .CommandLine
         "/" => .Search
         "?" => .SearchBack
@@ -128,6 +129,15 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "l" => .LineEnd
             "s" => .FirstNonblank
             "|" => .Column
+            _ => .Nothing
+        }
+        "m" => match key {
+            "m" => .MatchBracket
+            "i" => .SelectInside
+            "a" => .SelectAround
+            "s" => .SurroundAdd
+            "r" => .SurroundReplace
+            "d" => .SurroundDelete
             _ => .Nothing
         }
         "z" => match key { "z" | "c" => .ViewCenter, "t" => .ViewTop, "b" => .ViewBottom, _ => .Nothing }

@@ -1,0 +1,135 @@
+namespace goblin
+
+/// `text` after `keys`, with each selection marked `<from|to>` as Helix's tests do with other signs.
+priv fn done(text: str, at: u64, keys: str) -> str { let e = started(text, at); e.keys(keys); marked(e) }
+
+priv fn started(text: str, at: u64) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.select([Range.point(at)], 0)
+    e
+}
+
+priv fn marked(e: Editor) -> str {
+    let out = ""
+    let at = 0u64
+    for r in e.selection.ranges {
+        out.push("${e.store.string(e.root, at, r.from())}<${e.store.string(e.root, r.from(), r.to())}>")
+        at = r.to()
+    }
+    out.push(e.store.string(e.root, at, e.store.len(e.root)))
+    out
+}
+
+test "words as objects" {
+    assert done("one two-x  z", 5, "miw") == "one <two>-x  z"
+    assert done("one two-x  z", 5, "maw") == "one<\u{20}two>-x  z"
+    assert done("one two-x  z", 5, "miW") == "one <two-x>  z"
+    assert done("one two-x  z", 5, "maW") == "one <two-x  >z"
+    assert done("one two", 3, "miw") == "one< >two"
+    assert done("\u{e9}_\u{e9} x", 1, "maw") == "<\u{e9}_\u{e9} >x"
+}
+
+test "paragraphs as objects" {
+    let text = "a\nb\n\n\nc\nd\n\n"
+    assert done(text, 2, "mip") == "<a\nb\n>\n\nc\nd\n\n"
+    assert done(text, 2, "map") == "<a\nb\n\n\n>c\nd\n\n"
+    assert done(text, 2, "2mip") == "<a\nb\n\n\nc\nd\n>\n"
+    // As in Helix, on the first empty line it's those after that one, and on the next ones the paragraph before.
+    assert done(text, 4, "map") == "a\nb\n\n<\n>c\nd\n\n"
+    assert done(text, 5, "map") == "<a\nb\n\n\n>c\nd\n\n"
+    assert done("", 0, "map") == "<>" && done("a", 0, "3map") == "<a>"
+}
+
+test "quotes and brackets as objects" {
+    assert done("f(\"a b\", c)", 4, "mi\"") == "f(\"<a b>\", c)"
+    assert done("f(\"a b\", c)", 4, "ma\"") == "f(<\"a b\">, c)"
+    assert done("f(\"a b\", c)", 4, "ma)") == "f<(\"a b\", c)>"
+    // On the quote itself it could be either side.
+    assert done("f(\"a b\", c)", 2, "mi\"") == "f(<\">a b\", c)"
+    assert done("f()", 1, "mi(") == "f<(>)"
+    assert done("\u{201c}a\u{201d}", 3, "ma\u{201d}") == "<\u{201c}a\u{201d}>"
+    let e = started("f(x)", 2)
+    e.keys("mif")
+    assert e.is_error && marked(e) == "f(<x>)"
+}
+
+test "adding, replacing and removing pairs" {
+    assert done("one two", 4, "miwms(") == "one <(two)>"
+    assert done("one two", 0, "%s\\w+<ret>ms'") == "<'one'> <'two'>"
+    assert done("(a b)", 1, "mr([") == "[<a> b]"
+    assert done("((a) b)", 2, "2md(") == "(<a>) b"
+    assert done("(a) (b)", 0, "%s[ab]<ret>mr({") == "{<a>} {<b>}"
+    // One inside another.
+    assert done("(a (b))", 0, "%s[ab]<ret>md(") == "<a> <b>"
+    let e = started("x\r\ny\r\n", 0)
+    e.keys("ms<ret>")
+    assert lossy(e.text()) == "\r\nx\r\n\r\ny\r\n"
+    e.keys("u")
+    assert marked(e) == "<x>\r\ny\r\n"
+}
+
+test "pairs that can't be changed" {
+    let e = started("(a b) c", 6)
+    e.keys("md(")
+    assert e.is_error && marked(e) == "(a b) <c>"
+    e.keys("%s[ab]<ret>md(")
+    assert e.is_error && marked(e) == "(<a> <b>) c"
+}
+
+test "changing your mind about what to replace a pair with" {
+    let e = started("(a b)", 1)
+    e.keys("mr(")
+    assert marked(e) == "<(>a b<)>"
+    e.keys("<esc>")
+    assert marked(e) == "(<a> b)" && !e.is_modified()
+    e.keys("mr(")
+    e.paste_text("x")
+    assert marked(e) == "(x<a> b)"
+    // Undoing goes back to what was selected, not to the pair.
+    let e = started("(a b)", 1)
+    e.keys("mr([u")
+    assert marked(e) == "(<a> b)"
+}
+
+test "the other bracket" {
+    assert done("f(a, (b))", 1, "mm") == "f(a, (b)<)>" && done("f(a, (b))", 1, "mmmm") == "f<(>a, (b))"
+    assert done("f(a, (b))", 1, "vmm") == "f<(a, (b))>"
+    assert done("f(a", 1, "mm") == "f<(>a"
+    // From inside, only in code.
+    assert done("f(a, b)", 2, "mm") == "f(<a>, b)"
+    let e = started("f(a, b)", 2)
+    e.path = "a.c"
+    e.keys("mm")
+    assert marked(e) == "f(a, b<)>"
+}
+
+test "arrows and comparisons aren't brackets in code" {
+    let text = "if (a < b) { p->x = c > d; }"
+    let e = started(text, 16)
+    e.path = "a.c"
+    e.keys("mam")
+    assert marked(e) == "if (a < b) <{ p->x = c > d; }>"
+    let e = started("Vec<Map<a, b>>", 8)
+    e.path = "a.blood"
+    e.keys("2mim")
+    assert marked(e) == "Vec<<Map<a, b>>>"
+}
+
+test "many cursors find the same pairs as one does" {
+    // With more than a few, those that can't be in a pair are left out first.
+    let text = "a (b [c) d] {e <f> g} ) h ( i \u{201c}j {k\u{201d} l} m ".repeat(3)
+    for what in ["m", "(", "]", "{", "<", "\u{201c}", "\""] {
+        for keys in ["ma$what", "2mi$what"] {
+            let all = started(text, 0)
+            all.keys("%s[a-z]<ret>")
+            let each = all.selection.ranges.clone()
+            assert each.len() > 16
+            let want: Vec<Range> = []
+            for r in each { let one = started(text, r.from()); one.keys(keys); want.push(one.selection.main()) }
+            all.keys(keys)
+            let e = started(text, 0)
+            e.select(want, 0)
+            assert marked(all) == marked(e)
+        }
+    }
+}

@@ -8,99 +8,52 @@ test "helix movement.rs:25 vll<A-;><esc>" { helix_case("#[f|]#oo\n", "vll<A-;><e
 test "helix movement.rs:26 vll<A-;><esc>" { helix_case("#[f|]#oo\n#(b|)#ar", "vll<A-;><esc>", "#[|foo]#\n#(|bar)#") }
 test "helix movement.rs:39 a" { helix_case("#[f|]#oo\n#(b|)#ar", "a", "#[fo|]#o\n#(ba|)#r") }
 test "helix movement.rs:52 a<esc>" { helix_case("#[f|]#oo\n#(b|)#ar", "a<esc>", "#[f|]#oo\n#(b|)#ar") }
-@skip("needs match mode")
 test "helix movement.rs:71 mi{" { helix_case("(so [many {go#[o|]#d} text] here)", "mi{", "(so [many {#[good|]#} text] here)") }
-@skip("needs match mode")
 test "helix movement.rs:77 mi[" { helix_case("(so [many {go#[o|]#d} text] here)", "mi[", "(so [#[many {good} text|]#] here)") }
-@skip("needs match mode")
 test "helix movement.rs:83 mi(" { helix_case("(so [many {go#[o|]#d} text] here)", "mi(", "(#[so [many {good} text] here|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:91 mi'" { helix_case("'so 'many 'go#[o|]#d' text' here'", "mi'", "'so 'many '#[good|]#' text' here'") }
-@skip("needs match mode")
 test "helix movement.rs:97 2mi'" { helix_case("'so 'many 'go#[o|]#d' text' here'", "2mi'", "'so '#[many 'good' text|]#' here'") }
-@skip("needs match mode")
 test "helix movement.rs:103 mi\"" { helix_case("'so \"many 'go#[o|]#d' text\" here'", "mi\"", "'so \"#[many 'good' text|]#\" here'") }
-@skip("needs match mode")
 test "helix movement.rs:111 mi{" { helix_case("(so [many {go#[|od]#} text] here)", "mi{", "(so [many {#[|good]#} text] here)") }
-@skip("needs match mode")
 test "helix movement.rs:125 mim" { helix_case("#[(|]#something)", "mim", "#[(|]#something)") }
-@skip("needs match mode")
 test "helix movement.rs:128 mim" { helix_case("some (#[t|]#ext) here", "mim", "some (#[text|]#) here") }
-@skip("needs match mode")
 test "helix movement.rs:133 mim" { helix_case("some (text#[)|]# here", "mim", "some (#[text|]#) here") }
-@skip("needs match mode")
 test "helix movement.rs:136 mim" { helix_case("so#[m|]#e (text) here", "mim", "so#[m|]#e (text) here") }
-@skip("needs match mode")
 test "helix movement.rs:139 1mim" { helix_case("(so (many (go#[o|]#d) text) here)", "1mim", "(so (many (#[good|]#) text) here)") }
-@skip("needs match mode")
 test "helix movement.rs:145 2mim" { helix_case("(so (many (go#[o|]#d) text) here)", "2mim", "(so (#[many (good) text|]#) here)") }
-@skip("needs match mode")
 test "helix movement.rs:151 3mim" { helix_case("(so (many (go#[o|]#d) text) here)", "3mim", "(#[so (many (good) text) here|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:159 mim" { helix_case("((so)((many) go#[o|]#d (text))(here))", "mim", "((so)(#[(many) good (text)|]#)(here))") }
-@skip("needs match mode")
 test "helix movement.rs:165 2mim" { helix_case("((so)((many) go#[o|]#d (text))(here))", "2mim", "(#[(so)((many) good (text))(here)|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:173 mim" { helix_case("(so [many {go#[o|]#d} text] here)", "mim", "(so [many {#[good|]#} text] here)") }
-@skip("needs match mode")
 test "helix movement.rs:179 2mim" { helix_case("(so [many {go#[o|]#d} text] here)", "2mim", "(so [#[many {good} text|]#] here)") }
-@skip("needs match mode")
 test "helix movement.rs:185 3mim" { helix_case("(so [many {go#[o|]#d} text] here)", "3mim", "(#[so [many {good} text] here|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:193 mim" { helix_case("(so [many {go#[|od]#} text] here)", "mim", "(so [many {#[|good]#} text] here)") }
-@skip("needs match mode")
 test "helix movement.rs:199 2mim" { helix_case("(so [many {go#[|od]#} text] here)", "2mim", "(so [#[|many {good} text]#] here)") }
-@skip("needs match mode")
 test "helix movement.rs:205 3mim" { helix_case("(so [many {go#[|od]#} text] here)", "3mim", "(#[|so [many {good} text] here]#)") }
-@skip("needs match mode")
 test "helix movement.rs:213 mim" { helix_case("(so (many (go#[od) |]#text) here)", "mim", "(so (#[many (good) text|]#) here)") }
-@skip("needs match mode")
 test "helix movement.rs:219 mim" { helix_case("(so (many#[ (go|]#od) text) here)", "mim", "(so (#[many (good) text|]#) here)") }
-@skip("needs match mode")
 test "helix movement.rs:225 mim" { helix_case("(so#[ (many (go|]#od) text) here)", "mim", "(#[so (many (good) text) here|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:231 mim" { helix_case("(so (many (go#[od) text) |]#here)", "mim", "(#[so (many (good) text) here|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:239 mim" { helix_case("(so (many (good) text) #[he|]#re\nso (many (good) text) #(|he)#re)", "mim", "(#[so (many (good) text) here\nso (many (good) text) here|]#)") }
-@skip("needs match mode")
 test "helix movement.rs:253 mam" { helix_case("#[(|]#something)", "mam", "#[(|]#something)") }
-@skip("needs match mode")
 test "helix movement.rs:256 mam" { helix_case("some (#[t|]#ext) here", "mam", "some #[(text)|]# here") }
-@skip("needs match mode")
 test "helix movement.rs:261 mam" { helix_case("some (text#[)|]# here", "mam", "some #[(text)|]# here") }
-@skip("needs match mode")
 test "helix movement.rs:264 mam" { helix_case("so#[m|]#e (text) here", "mam", "so#[m|]#e (text) here") }
-@skip("needs match mode")
 test "helix movement.rs:267 1mam" { helix_case("(so (many (go#[o|]#d) text) here)", "1mam", "(so (many #[(good)|]# text) here)") }
-@skip("needs match mode")
 test "helix movement.rs:273 2mam" { helix_case("(so (many (go#[o|]#d) text) here)", "2mam", "(so #[(many (good) text)|]# here)") }
-@skip("needs match mode")
 test "helix movement.rs:279 3mam" { helix_case("(so (many (go#[o|]#d) text) here)", "3mam", "#[(so (many (good) text) here)|]#") }
-@skip("needs match mode")
 test "helix movement.rs:287 mam" { helix_case("((so)((many) go#[o|]#d (text))(here))", "mam", "((so)#[((many) good (text))|]#(here))") }
-@skip("needs match mode")
 test "helix movement.rs:293 2mam" { helix_case("((so)((many) go#[o|]#d (text))(here))", "2mam", "#[((so)((many) good (text))(here))|]#") }
-@skip("needs match mode")
 test "helix movement.rs:301 mam" { helix_case("(so [many {go#[o|]#d} text] here)", "mam", "(so [many #[{good}|]# text] here)") }
-@skip("needs match mode")
 test "helix movement.rs:307 2mam" { helix_case("(so [many {go#[o|]#d} text] here)", "2mam", "(so #[[many {good} text]|]# here)") }
-@skip("needs match mode")
 test "helix movement.rs:313 3mam" { helix_case("(so [many {go#[o|]#d} text] here)", "3mam", "#[(so [many {good} text] here)|]#") }
-@skip("needs match mode")
 test "helix movement.rs:321 mam" { helix_case("(so [many {go#[|od]#} text] here)", "mam", "(so [many #[|{good}]# text] here)") }
-@skip("needs match mode")
 test "helix movement.rs:327 2mam" { helix_case("(so [many {go#[|od]#} text] here)", "2mam", "(so #[|[many {good} text]]# here)") }
-@skip("needs match mode")
 test "helix movement.rs:333 3mam" { helix_case("(so [many {go#[|od]#} text] here)", "3mam", "#[|(so [many {good} text] here)]#") }
-@skip("needs match mode")
 test "helix movement.rs:341 mam" { helix_case("(so (many (go#[od) |]#text) here)", "mam", "(so #[(many (good) text)|]# here)") }
-@skip("needs match mode")
 test "helix movement.rs:347 mam" { helix_case("(so (many#[ (go|]#od) text) here)", "mam", "(so #[(many (good) text)|]# here)") }
-@skip("needs match mode")
 test "helix movement.rs:353 mam" { helix_case("(so#[ (many (go|]#od) text) here)", "mam", "#[(so (many (good) text) here)|]#") }
-@skip("needs match mode")
 test "helix movement.rs:359 mam" { helix_case("(so (many (go#[od) text) |]#here)", "mam", "#[(so (many (good) text) here)|]#") }
-@skip("needs match mode")
 test "helix movement.rs:367 mam" { helix_case("(so (many (good) text) #[he|]#re\nso (many (good) text) #(|he)#re)", "mam", "#[(so (many (good) text) here\nso (many (good) text) here)|]#") }
 test "helix movement.rs:439 abar<esc>" { helix_case("#[foo|]#", "abar<esc>", "#[foobar|]#\n") }
 test "helix movement.rs:442 abar<esc>" { helix_case("#[|foo]#", "abar<esc>", "#[foobar|]#\n") }
@@ -158,17 +111,11 @@ test "helix movement.rs:632 f<ret>2t<ret>ghT<ret>F<ret>" { helix_case("#[|o]#ne\
 test "helix movement.rs:654 ft<A-.>" { helix_case("#[o|]#ne two\none two", "ft<A-.>", "one #[two\none t|]#wo") }
 test "helix movement.rs:669 f<ret><A-.>" { helix_case("#[o|]#ne two\none two\n", "f<ret><A-.>", "one two#[\none two\n|]#") }
 test "helix movement.rs:686 ftf<ret><A-.>" { helix_case("#[o|]#ne two\none two\n", "ftf<ret><A-.>", "one two#[\none two\n|]#") }
-@skip("needs match mode")
 test "helix movement.rs:708 mrm{" { helix_case("(#[|a]#)\n", "mrm{", "{#[|a]#}\n") }
-@skip("needs match mode")
 test "helix movement.rs:719 mrm{" { helix_case("(#[a|]#)\n", "mrm{", "{#[a|]#}\n") }
-@skip("needs match mode")
 test "helix movement.rs:730 mrm)" { helix_case("{{\n\n#(}|)#\n#[}|]#\n", "mrm)", "((\n\n#()|)#\n#[)|]#\n") }
-@skip("needs match mode")
 test "helix movement.rs:752 mdm" { helix_case("(#[|a]#)\n", "mdm", "#[|a]#\n") }
-@skip("needs match mode")
 test "helix movement.rs:763 mdm" { helix_case("(#[a|]#)\n", "mdm", "#[a|]#\n") }
-@skip("needs match mode")
 test "helix movement.rs:774 mdm" { helix_case("{{\n\n#(}|)#\n#[}|]#\n", "mdm", "\n\n#(\n|)##[\n|]#") }
 test "helix commands.rs:15 gej*h" { helix_case("#[o|]#ne\ntwo\nthree", "gej*h", "one\ntwo\nthree#[\n|]#") }
 test "helix commands.rs:35 CC" { helix_case("#[lo|]#rem\nipsum\ndolor\n", "CC", "#(lo|)#rem\n#(ip|)#sum\n#[do|]#lor\n") }
@@ -230,9 +177,7 @@ test "helix commands.rs:872 :lang rust<ret><C-c>" { helix_case("/// #[a|]#bc\n",
 test "helix commands.rs:884 :lang rust<ret><C-c>" { helix_case("//! #[a|]#bc\n", ":lang rust<ret><C-c>", "#[a|]#bc\n") }
 @skip("needs per-language settings")
 test "helix commands.rs:897 :lang rust<ret><C-c>" { helix_case("#[l|]#et x = 5;\n", ":lang rust<ret><C-c>", "// #[l|]#et x = 5;\n") }
-@skip("needs match mode")
 test "helix commands.rs:938 mdm" { helix_case("(#[|  ]#)", "mdm", "#[|  ]#") }
-@skip("needs match mode")
 test "helix commands.rs:939 md(" { helix_case("(#[|  ]#)", "md(", "#[|  ]#") }
 test "helix commands.rs:992 s\\n<ret>r," { helix_case("#[a\nb\nc\nd\ne|]#\nf\n", "s\\n<ret>r,", "a#[,|]#b#(,|)#c#(,|)#d#(,|)#e\nf\n") }
 @skip("needs macros")
