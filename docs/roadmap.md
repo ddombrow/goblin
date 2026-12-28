@@ -34,11 +34,11 @@ Small, and best done before there are more plugins.
 
 ## 2. Search and regex selection (core)
 
-The biggest gap. Uses Blood's `regex` package, which is already a dependency.
+Uses Blood's `regex` package, which is already a dependency.
 
-- [ ] `/` `?` `n` `N`, showing matches while typing; `*` and `A-*`
-- [ ] `s` `S` to select and split by regex; `K` `A-K` to keep and drop selections
-- [ ] A benchmark of selecting every match in a large file, in `tools/bench.py`
+- [x] `/` `?` `n` `N`, showing matches while typing; `*` and `A-*`
+- [x] `s` `S` to select and split by regex; `K` `A-K` to keep and drop selections
+- [x] A benchmark of selecting every match in a large file, in `tools/bench.py`
 
 ## 3. The rest of the editing keys (core)
 

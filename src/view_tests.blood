@@ -129,6 +129,8 @@ test "drawing the prompt" {
     e.keys(":w")
     let g = shown(mut e, 20, 3, [])
     assert row_of(g, 2) == ":w" && (g.cursor_col, g.cursor_row) == (2, 2)
+    e.keys("<esc>%sone")
+    assert row_of(shown(mut e, 20, 3, []), 2) == "select:one"
 }
 
 test "drawing where there's no room" {

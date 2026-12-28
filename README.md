@@ -5,8 +5,8 @@ A modal terminal editor with [Helix](https://helix-editor.com)'s keys, written i
 
 ![goblin with a Roc file open and a few lines selected](docs/screenshot.svg)
 
-It's young. It edits files well and is careful with them, but there is no search yet, and it has only been used on
-Linux (x86-64). On macOS its tests pass, but nobody has tried it yet.
+It's young. It edits files well and is careful with them, but it only opens one at a time, and it has only been
+used on Linux (x86-64). On macOS its tests pass, but nobody has tried it yet.
 
 ## Getting started
 
@@ -26,9 +26,9 @@ and `:q` to quit.
 
 ## What works
 
-Selections, motions, editing, registers, undo and insert mode follow Helix, and are checked against Helix's own
-integration tests. `src/keymap.blood` lists every key. Not there yet: search and regex selection, match mode (`m`),
-macros, several files at once, pickers, LSP, per-language settings, the mouse. The plan is in
+Selections, motions, editing, search, registers, undo and insert mode follow Helix, and are checked against Helix's own
+integration tests. `src/keymap.blood` lists every key. Not there yet: match mode (`m`), macros,
+several files at once, pickers, LSP, per-language settings, the mouse. The plan is in
 [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:recover`, and any plugin's. `!` forces.

@@ -1,0 +1,170 @@
+namespace goblin
+
+/// The text of each selection after `keys`, with the main one in brackets.
+priv fn found(text: str, keys: str) -> str {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.keys(keys)
+    picks(e)
+}
+
+priv fn picks(e: Editor) -> str {
+    let out = ""
+    for i in 0..e.selection.ranges.len() {
+        let r = e.selection.ranges[i]
+        let one = e.store.string(e.root, r.from(), r.to())
+        if i > 0 { out.push(" ") }
+        out.push(if i == e.selection.primary { "[${r.from()}:$one]" } else { "${r.from()}:$one" })
+    }
+    out
+}
+
+test "searching forwards and backwards" {
+    let text = "foo bar\nfoo baz\nfoo\n"
+    assert found(text, "/foo<ret>") == "[8:foo]"
+    assert found(text, "/foo<ret>n") == "[16:foo]"
+    assert found(text, "/foo<ret>nn") == "[0:foo]"
+    assert found(text, "/foo<ret>2n") == "[0:foo]"
+    assert found(text, "/foo<ret>N") == "[0:foo]"
+    assert found(text, "/foo<ret>NN") == "[16:foo]"
+    assert found(text, "?ba.<ret>") == "[12:baz]"
+    // As in Helix, `n` is forwards even then.
+    assert found(text, "?ba.<ret>n") == "[4:bar]"
+    // From the end of what is selected, not from inside it.
+    assert found("aaaa", "/aa<ret>") == "[1:aa]" && found("aaaa", "/aa<ret>n") == "[0:aa]"
+    // With several selections, only the main one moves.
+    assert found("a b a b a", "%sa<ret>/b<ret>") == "[2:b] 4:a 8:a"
+}
+
+test "searching while extending adds selections" {
+    assert found("x foo foo foo", "v/foo<ret>n") == "0:x 2:foo [6:foo]"
+    // Coming round to one that's there already changes nothing.
+    assert found("x foo foo", "v/foo<ret>nn") == "0:x [2:foo] 6:foo"
+}
+
+test "case matters when there's a capital" {
+    assert found("x foo Foo", "/foo<ret>n") == "[6:Foo]"
+    assert found("x foo Foo", "/Foo<ret>") == "[6:Foo]"
+    assert found("x \u{e9} \u{c9}", "/\u{e9}<ret>n") == "[5:\u{c9}]"
+}
+
+test "searching with anchors" {
+    let text = "ab\nab b\nb\n"
+    assert found(text, "%s^b<ret>") == "[8:b]"
+    assert found(text, "%sb$$<ret>") == "[1:b] 6:b 8:b"
+    assert found(text, "%s\\bb\\b<ret>") == "[6:b] 8:b"
+    // The end of a selection isn't the end of a line, or its start the start of one.
+    assert found("foobar", "vll<esc>sfoo$$<ret>") == "[0:foo]"
+    let e = Editor.new(std.bytes.of_str("foobar\n"))
+    e.select([Range.new(1, 3)], 0)
+    e.keys("s^o<ret>")
+    assert picks(e) == "[1:oo]" && e.status == "nothing selected"
+    e.keys("soo\\b<ret>")
+    assert picks(e) == "[1:oo]" && e.status == "nothing selected"
+}
+
+test "selecting and splitting" {
+    assert found("one, two,three", "%s\\w+<ret>") == "[0:one] 5:two 9:three"
+    assert found("one, two,three", "%S, *<ret>") == "[0:one] 5:two 9:three"
+    assert found("one, two,three", "%S[a-z]+<ret>") == "[0:o] 3:,  8:,"
+    // Each selection by itself.
+    assert found("ab ab\nab ab\n", "x%<A-s>sab<ret>") == "[0:ab] 3:ab 6:ab 9:ab"
+    // Matches that are cut short by the selection, or are empty.
+    let e = Editor.new(std.bytes.of_str("aaaa bbbb"))
+    e.select([Range.new(1, 3), Range.new(6, 8)], 0)
+    e.keys("s\\w+<ret>")
+    assert picks(e) == "[1:aa] 6:bb"
+    assert found("ab\ncd\n", "%s^<ret>") == "[0:a] 3:c"
+    assert found("abc", "%sx*<ret>") == "[0:a] 1:b 2:c"
+}
+
+test "keeping and dropping selections" {
+    assert found("one\ntwo\nthree\n", "%<A-s>Kt<ret>") == "[4:two] 8:three"
+    assert found("one\ntwo\nthree\n", "%<A-s><A-K>t<ret>") == "[0:one]"
+    let e = Editor.new(std.bytes.of_str("one\ntwo\n"))
+    e.keys("%<A-s>Kx<ret>")
+    assert e.selection.ranges.len() == 2 && e.status == "no selections remaining" && e.is_error
+}
+
+test "a pattern shows what it would do while it's typed" {
+    let e = Editor.new(std.bytes.of_str("x foo far\n"))
+    e.keys("/f")
+    assert picks(e) == "[2:f]"
+    e.keys("a")
+    assert picks(e) == "[6:fa]"
+    // Half typed, it's nothing yet.
+    e.keys("(")
+    assert picks(e) == "[0:x]" && e.status == ""
+    e.keys("<backspace><backspace>")
+    assert picks(e) == "[2:f]"
+    e.keys("<esc>")
+    assert picks(e) == "[0:x]" && e.prompt is .None
+    // And that wasn't a search.
+    e.keys("n")
+    assert e.is_error && picks(e) == "[0:x]"
+    e.keys("%s")
+    e.paste_text("fo")
+    assert picks(e) == "[2:fo]"
+    e.keys("<C-u><backspace>")
+    assert e.prompt is .None && picks(e) == "[0:x foo far\n]"
+}
+
+test "searching scrolls to what it finds, and back" {
+    let e = Editor.new(std.bytes.of_str("${"x\n".repeat(100)}foo\n${"x\n".repeat(100)}"))
+    e.keys("/foo")
+    assert e.top == 88
+    e.keys("<esc>")
+    assert e.top == 0
+}
+
+test "patterns are kept in registers" {
+    let text = "x foo bar foo bar\n"
+    // An empty one is the last one, which selecting sets as well.
+    assert found(text, "/foo<ret>/<ret>") == "[10:foo]"
+    assert found(text, "%sfoo<ret>,n") == "[10:foo]"
+    // Another register, which `n` then uses until there is another search.
+    assert found(text, "/bar<ret>gg\"a/foo<ret>n") == "[10:foo]"
+    assert found(text, "/bar<ret>gg\"a/foo<ret>\"/n") == "[6:bar]"
+    // What was yanked is something to search for too.
+    assert found("foo x foo", "\"aye\"ay\"an") == "[6:foo]"
+}
+
+test "searching for what is selected" {
+    let e = Editor.new(std.bytes.of_str("foo foobar foo a.b axb a.b"))
+    e.keys("e*")
+    assert e.pattern_in("/") == .Some("\\bfoo\\b")
+    e.keys("n")
+    assert picks(e) == "[11:foo]"
+    e.keys("gge<A-*>n")
+    assert picks(e) == "[4:foo]"
+    e.select([Range.new(15, 18)], 0)
+    e.keys("*n")
+    assert e.pattern_in("/") == .Some("\\ba\\.b\\b") && picks(e) == "[23:a.b]"
+    // Several are alternatives, each once.
+    assert found("a b a c b", "%s[ab]<ret>*%s<ret>") == "[0:a] 2:b 4:a 8:b"
+    // Everything that means something in a pattern.
+    let odd = "\\.+*?()|[]{}^$$#&-~/<>"
+    let e = Editor.new(std.bytes.of_str("$odd x $odd"))
+    e.select([Range.new(0, odd.len())], 0)
+    e.keys("<A-*>n")
+    assert e.selection.main().from() == odd.len() + 3 && !e.is_error
+}
+
+test "bad patterns and bytes that aren't text" {
+    let e = Editor.new(std.bytes.of_str("a(b\n"))
+    e.keys("/a(<ret>")
+    assert e.is_error && e.status.starts_with("bad pattern: ") && picks(e) == "[0:a]"
+    let e = Editor.new(['x', 0xFF, 'a', 0xC3, '\n', 'a'])
+    e.keys("%sa<ret>")
+    assert e.selection.ranges == [Range.new(2, 3), Range.new(5, 6)]
+    let e = Editor.new([])
+    e.keys("/a<ret>n%s.*<ret>S<ret>*n")
+    assert e.text().len() == 0
+}
+
+test "undo after a search goes back to where the change was" {
+    let e = Editor.new(std.bytes.of_str("x foo foo\n"))
+    e.keys("%sfoo<ret>cbar<esc>")
+    assert lossy(e.text()) == "x bar bar\n"
+    e.keys("u")
+    assert picks(e) == "[2:foo] 6:foo"
+}

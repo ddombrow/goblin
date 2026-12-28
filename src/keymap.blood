@@ -23,6 +23,7 @@ pub enum Cmd {
     Undo, Redo, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, CommandLine,
     ToggleComments,
+    Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
     DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
 }
 
@@ -59,6 +60,16 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "G" => .GotoLine
         "g" | "z" | "[" | "]" | "space" => .Prefix
         ":" => .CommandLine
+        "/" => .Search
+        "?" => .SearchBack
+        "n" => .SearchNext
+        "N" => .SearchPrev
+        "*" => .SearchSelectionWords
+        "A-*" => .SearchSelection
+        "s" => .SelectMatches
+        "S" => .SplitMatches
+        "K" => .KeepMatches
+        "A-K" => .RemoveMatches
         "i" => .Insert
         "I" => .InsertLineStart
         "a" => .Append
