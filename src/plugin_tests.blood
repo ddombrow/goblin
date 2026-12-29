@@ -258,6 +258,21 @@ test "a plugin that can't be read doesn't hide the others" {
     }
 }
 
+test "your plugins come before goblin's, and hide those with the same file name" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
+        let dir = "plugins/build/test-dirs"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir -p $dir/yours $dir/ours; ln -s /nothing $dir/yours/c.plugin; ln -s ../../tidy.plugin $dir/yours/b.plugin; ln -s ../../comment.plugin $dir/ours/a.plugin; ln -s ../../comment.plugin $dir/ours/b.plugin; ln -s ../../comment.plugin $dir/ours/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        let all = Plugins { dirs: ["$dir/none", "$dir/yours", "$dir/ours"], helper: built_goblin() }
+        all.refresh()
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
+        let paths: Vec<str> = []
+        for p in all.loaded { paths.push(p.path.clone()) }
+        // A dead link hides nothing.
+        assert paths == ["$dir/yours/b.plugin", "$dir/ours/a.plugin", "$dir/ours/c.plugin"]
+    }
+}
+
 test "two plugins with the same command" {
     let all = Plugins.new("p", "")
     let sort = PluginCommand { name: "sort", gets: .Selections }

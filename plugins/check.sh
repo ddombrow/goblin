@@ -9,7 +9,8 @@
 set -eu
 name='[a-z][A-Za-z0-9_]*'
 package="$name *: *\"[^\"\\\\]*\""
-platform="$name *: *platform *\"platform/(main|highlighter|language)\\.roc\""
+release='https://github\.com/ddombrow/goblin/releases/download/v[0-9]+(\.[0-9]+)+/[A-Za-z0-9]+\.tar\.zst'
+platform="$name *: *platform *\"(platform/(main|highlighter|language)\\.roc|$release)\""
 header="^ *app *\\[[^]\"]*\\] *\\{ *($package *, *)*$platform *(, *$package *)*,? *\\}"
 cr=$(printf '\r')
 bad=0
@@ -21,6 +22,7 @@ for f in "$@"; do
         echo '    app [commands] { pf: platform "platform/main.roc" }' >&2
         echo '    app [extensions, highlight] { pf: platform "platform/highlighter.roc" }' >&2
         echo '    app [extensions, highlight, parts] { pf: platform "platform/language.roc" }' >&2
+        echo "or with a platform from one of goblin's releases, whose notes have these lines." >&2
         bad=1
     fi
 done

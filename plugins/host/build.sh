@@ -11,7 +11,7 @@ trap 'rm -rf "$new"' EXIT
 chmod 755 "$new"
 target=
 if [ "$(uname -s)" = Linux ]; then
-    [ -e ../../.tools/musl/fpic ] || ../../tools/get-musl.sh
+    ../../tools/get-musl.sh
     export BLOOD_MUSL_SYSROOT="$(cd ../../.tools/musl && pwd)"
     target="--target $(uname -m)-unknown-linux-musl"
     for f in rcrt1.o crti.o crtn.o libc.a; do cp "$BLOOD_MUSL_SYSROOT/lib/$f" "$new/"; done
