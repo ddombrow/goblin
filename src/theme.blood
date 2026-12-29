@@ -1,0 +1,125 @@
+/// What everything is drawn in.
+namespace goblin
+
+/// The names that `:theme` takes, the default first.
+pub const THEMES: [str; 2] = ["forest", "terminal"]
+
+pub struct Theme {
+    pub text: terminal.Style
+    /// Line numbers and comments, and what is past the end.
+    pub quiet: terminal.Color
+    pub keyword: terminal.Color
+    pub string: terminal.Color
+    pub constant: terminal.Color
+    pub function: terminal.Color
+    pub kind: terminal.Color
+    pub attribute: terminal.Color
+    pub special: terminal.Color
+    /// Behind what is selected.
+    pub selected: terminal.Color
+    /// A cursor besides the main one, which the terminal draws.
+    pub cursor: terminal.Style
+    pub bar: terminal.Style
+    pub error: terminal.Style
+    /// The name of the mode.
+    pub normal: terminal.Style
+    pub insert: terminal.Style
+    pub select: terminal.Style
+}
+
+/// Mint, lichen and amber on a green that's nearly black. All text has a contrast of 4.5 or more, except comments that
+/// are selected, which are drawn as plain text.
+pub fn forest() -> Theme {
+    let back = terminal.hex_color(0x0F1613)
+    let bar = terminal.hex_color(0x1B2822)
+    let mint = terminal.hex_color(0x78CFA0)
+    let amber = terminal.hex_color(0xE8A267)
+    let mist = terminal.hex_color(0x8FC3D3)
+    Theme {
+        text: terminal.style_fg_bg(terminal.hex_color(0xD2DCD4), back)
+        quiet: terminal.hex_color(0x6F8578)
+        keyword: mint
+        string: terminal.hex_color(0xB9D18A)
+        constant: amber
+        function: mist
+        kind: terminal.hex_color(0x5DBCAE)
+        attribute: terminal.hex_color(0xDCCB9B)
+        special: terminal.hex_color(0xE88B8B)
+        selected: terminal.hex_color(0x1F4134)
+        cursor: terminal.style_fg_bg(back, mint)
+        bar: terminal.style_fg_bg(terminal.hex_color(0xB4C4B9), bar)
+        error: terminal.style_full(terminal.hex_color(0xF0927F), bar, terminal.ATTR_BOLD)
+        normal: terminal.style_full(back, mint, terminal.ATTR_BOLD)
+        insert: terminal.style_full(back, amber, terminal.ATTR_BOLD)
+        select: terminal.style_full(back, mist, terminal.ATTR_BOLD)
+    }
+}
+
+/// `terminal`: its own 16 colours, whatever they are.
+pub fn sixteen() -> Theme {
+    let bar = terminal.style_full(.Default, .Default, terminal.ATTR_REVERSE)
+    Theme {
+        text: terminal.style_fg(.Default)
+        quiet: terminal.ansi(8)
+        keyword: terminal.ansi(5)
+        string: terminal.ansi(2)
+        constant: terminal.ansi(6)
+        function: terminal.ansi(4)
+        kind: terminal.ansi(3)
+        attribute: terminal.ansi(13)
+        special: terminal.ansi(1)
+        selected: terminal.ansi(8)
+        cursor: bar
+        bar
+        error: terminal.style_full(terminal.ansi(1), .Default, terminal.attr_with(terminal.ATTR_REVERSE, terminal.ATTR_BOLD))
+        normal: bar
+        insert: bar
+        select: bar
+    }
+}
+
+/// The theme `name`, if a terminal that can show so many colours can show it.
+pub fn theme_for(name: str, depth: terminal.ColorDepth) -> Theme {
+    if name != "terminal" && (depth == .Truecolor || depth == .C256) { forest() } else { sixteen() }
+}
+
+/// Changes to the theme `name`, or says which there are.
+pub fn Editor.pick_theme(mut e: Editor, name: str) {
+    let known = false
+    for t in THEMES { if t == name { known = true } }
+    if known { e.theme = name.clone(); e.say("theme: $name") }
+        else if name == "" { e.say("the theme is ${e.theme}; there are ${THEMES[0]} and ${THEMES[1]}") }
+        else { e.complain("no theme '$name'; there are ${THEMES[0]} and ${THEMES[1]}") }
+}
+
+/// The theme that was picked last, which is all there is in the file at `path`.
+pub fn read_theme(path: str) -> str needs { std.sys.Fs } {
+    let name = try { lossy(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => "" }
+    for t in THEMES { if t == name.trim() { return t.clone() } }
+    THEMES[0].clone()
+}
+
+/// Keeps it for next time.
+pub fn Editor.keep_theme(mut e: Editor, path: str) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+        std.sys.Fs.write(path, std.bytes.of_str("${e.theme}\n"))?
+    } catch { std.sys.IoError { kind, .. } => e.complain("theme: ${e.theme}, but it couldn't be kept in $path: ${why(kind)}") }
+}
+
+pub fn Theme.ink(t: Theme, tone: Tone) -> terminal.Color {
+    match tone {
+        .Plain => t.text.fg
+        .Comment => t.quiet
+        .Keyword => t.keyword
+        .Text => t.string
+        .Constant => t.constant
+        .Function => t.function
+        .Type => t.kind
+        .Attribute => t.attribute
+        .Special => t.special
+    }
+}
+
+/// Quiet text.
+pub fn Theme.hush(t: Theme) -> terminal.Style { terminal.style_fg_bg(t.quiet, t.text.bg) }

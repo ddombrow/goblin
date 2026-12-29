@@ -3,9 +3,6 @@ namespace goblin
 
 priv const MARGIN: u64 = 5
 
-priv fn plain() -> terminal.Style { terminal.style_fg(.Default) }
-priv fn quiet() -> terminal.Style { terminal.style_fg(terminal.ansi(8)) }
-
 /// Makes room for a screen of `rows`, and scrolls just enough to have the cursor on screen with some lines around it.
 pub fn Editor.fit(mut e: Editor, rows: u64) {
     e.height = std.num.max(rows, 2) - 1
@@ -29,25 +26,12 @@ pub fn Editor.gutter(e: Editor) -> u64 { std.num.max("${e.store.lines(e.root)}".
 /// Which bytes of the text are on screen.
 pub fn Editor.visible(e: Editor) -> (u64, u64) { (e.store.line_start(e.root, e.top), e.store.line_start(e.root, e.top + e.height)) }
 
-priv fn ink(t: Tone) -> terminal.Color {
-    match t {
-        .Plain => .Default
-        .Comment => terminal.ansi(8)
-        .Keyword => terminal.ansi(5)
-        .Text => terminal.ansi(2)
-        .Constant => terminal.ansi(6)
-        .Function => terminal.ansi(4)
-        .Type => terminal.ansi(3)
-        .Attribute => terminal.ansi(13)
-        .Special => terminal.ansi(1)
-    }
-}
-
 /// Draws what `fit` put on screen. `tones` is for the bytes that `visible` gives.
-pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
+pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
     let cols = g.cols
     let rows = g.rows
     terminal.clear(mut g)
+    terminal.clear_rect(mut g, terminal.rect(0, 0, cols, rows), theme.text)
     if rows < 2 || cols < 4 { return }
     let gutter = std.num.min(e.gutter(), cols - 1)
     let width = cols - gutter
@@ -63,11 +47,11 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
     for row in 0..e.height {
         let line = e.top + row
         if line >= lines || (line + 1 == lines && lines > 1 && e.store.line_start(e.root, line) == len && line != main_line) {
-            terminal.put_str(mut g, 1, row, "~", quiet())
+            terminal.put_str(mut g, 1, row, "~", theme.hush())
             continue
         }
         let number = "${line + 1}"
-        terminal.put_str(mut g, if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, row, number, if line == main_line { plain() } else { quiet() })
+        terminal.put_str(mut g, if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, row, number, if line == main_line { theme.text } else { theme.hush() })
         let start = e.store.line_start(e.root, line)
         let end = e.store.line_end(e.root, line)
         let text = e.store.slice(e.root, start, end)
@@ -77,8 +61,8 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
             let at = start + i
             let last = i >= text.len()
             while next_range < e.selection.ranges.len() && e.selection.ranges[next_range].to() <= at && !(e.selection.ranges[next_range].is_empty() && e.selection.ranges[next_range].head == at) { next_range += 1 }
-            let style = plain()
-            if at - seen_from < tones.len() { style.fg = ink(tones[at - seen_from]) }
+            let style = theme.text
+            if at - seen_from < tones.len() { style.fg = theme.ink(tones[at - seen_from]) }
             let picked = false
             if next_range < e.selection.ranges.len() {
                 let r = e.selection.ranges[next_range]
@@ -86,10 +70,10 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
                     picked = true
                     if r.cursor(e.store, e.root) == at {
                         // The terminal draws the main cursor itself.
-                        if next_range != e.selection.primary { style.attr = terminal.attr_with(style.attr, terminal.ATTR_REVERSE) }
+                        if next_range != e.selection.primary { style = theme.cursor }
                     } else {
-                        style.bg = terminal.ansi(8)
-                        if style.fg == terminal.ansi(8) { style.fg = .Default }
+                        style.bg = theme.selected
+                        if style.fg == theme.quiet { style.fg = theme.text.fg }
                     }
                 }
             }
@@ -114,21 +98,21 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>) {
     }
     let bottom = rows - 1
     if e.prompt is .Some(typed) {
-        let x = terminal.put_str_clipped(mut g, 0, bottom, cols, "${e.asking.label()}$typed", plain())
+        let x = terminal.put_str_clipped(mut g, 0, bottom, cols, "${e.asking.label()}$typed", theme.text)
         terminal.set_cursor(mut g, std.num.min(x, cols - 1), bottom, true)
         return
     }
-    status_line(mut g, e, bottom, cols, cursor_col)
+    status_line(mut g, e, bottom, cols, cursor_col, theme)
     terminal.set_cursor(mut g, std.num.min(gutter + cursor_col - left, cols - 1), main_line - e.top, true)
 }
 
 /// A one-cell picture of a control character.
 priv fn control(b: u8) -> str { let s = ""; s.push_char(std.text.Char(if b == 0x7F { 0x2421 } else { 0x2400 + b.to_u32() })); s }
 
-priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64) {
-    let bar = terminal.style_full(.Default, .Default, terminal.ATTR_REVERSE)
+priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64, theme: Theme) {
+    let bar = theme.bar
     for x in 0..cols { terminal.put_str(mut g, x, row, " ", bar) }
-    let mode = match e.mode { .Normal => "NOR", .Insert => "INS", .Select => "SEL" }
+    let (mode, look) = match e.mode { .Normal => ("NOR", theme.normal), .Insert => ("INS", theme.insert), .Select => ("SEL", theme.select) }
     let name = if e.path == "" { "[scratch]" } else { e.path.clone() }
     let count = e.selection.ranges.len()
     let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${e.prefix}"
@@ -141,9 +125,10 @@ priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u
         i = next
     }
     let right_at = if cols > wide { cols - wide } else { 0 }
-    let x = terminal.put_str_clipped(mut g, 0, row, cols, " $mode  $name${if e.is_modified() { " [+]" } else { "" }}  ", bar)
+    let named = terminal.put_str_clipped(mut g, 0, row, cols, " $mode ", look)
+    let x = terminal.put_str_clipped(mut g, named, row, cols - named, " $name${if e.is_modified() { " [+]" } else { "" }}  ", bar)
     if e.status != "" && x < right_at {
-        let style = if e.is_error { terminal.style_full(terminal.ansi(1), .Default, terminal.attr_with(terminal.ATTR_REVERSE, terminal.ATTR_BOLD)) } else { bar }
+        let style = if e.is_error { theme.error } else { bar }
         terminal.put_str_clipped(mut g, x, row, right_at - x, e.status, style)
     }
     if x <= right_at { let _ = terminal.put_str(mut g, right_at, row, right, bar) }

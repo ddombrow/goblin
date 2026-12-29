@@ -30,7 +30,7 @@ Selections, motions, jumps, editing, search, match mode, macros, registers, undo
 checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: several files at once,
 pickers, LSP, per-language settings, the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
-Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:recover`, and any plugin's. `!` forces.
+Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
 Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing.
 
@@ -56,6 +56,11 @@ Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.
 `plugins/build.sh` refuses one on any other. Being built from source isn't enough by itself: another platform could
 offer anything. A plugin that somebody else has built is an ordinary program that can do whatever you can, until goblin
 confines them (with Landlock and Seatbelt, say).
+
+## Themes
+
+`:theme forest` is the dark green one, and `:theme terminal` uses your terminal's own 16 colours, which is also what you
+get if it has no more than those. goblin remembers which in `~/.config/goblin/theme`.
 
 ## Syntax colours
 

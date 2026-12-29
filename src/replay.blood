@@ -128,6 +128,7 @@ pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
     to.registers = std.mem.take(mut e.registers)
     to.last_search = e.last_search.clone()
     to.last_find = e.last_find
+    to.theme = e.theme.clone()
     to.last_insert = Insertion { cmd: e.last_insert.cmd, typed: std.mem.replace(mut e.last_insert.typed, []) }
     to.recording = std.mem.replace(mut e.recording, [])
     to.playing = std.mem.replace(mut e.playing, [])

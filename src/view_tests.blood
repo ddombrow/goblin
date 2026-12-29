@@ -10,7 +10,7 @@ priv fn drawn(text: str, ranges: Vec<Range>, cols: u64, rows: u64) -> terminal.G
 priv fn shown(mut e: Editor, cols: u64, rows: u64, tones: Vec<Tone>) -> terminal.Grid {
     let g = terminal.new_grid(cols, rows)
     e.fit(rows)
-    draw(mut g, e, tones)
+    draw(mut g, e, tones, sixteen())
     g
 }
 
@@ -155,4 +155,47 @@ test "drawing where there's no room" {
         e.keys(":write")
         assert terminal.verify_invariants(shown(mut e, cols, rows, []))
     } }
+}
+
+test "drawing in goblin's own colours" {
+    let e = Editor.new(std.bytes.of_str("if x # c\nif\n"))
+    let tones: Vec<Tone> = [.Keyword, .Keyword, .Plain, .Plain, .Plain, .Comment, .Comment, .Comment, .Plain, .Keyword, .Keyword, .Plain]
+    e.select([Range.new(0, 1), Range.new(5, 8), Range.new(9, 10)], 0)
+    let theme = forest()
+    let g = terminal.new_grid(30, 6)
+    e.fit(6)
+    draw(mut g, e, tones, theme)
+    // Nothing is left in the terminal's own colours.
+    for row in 0..6u64 { for col in 0..30u64 { assert style_at(g, col, row).bg != terminal.Color.Default && style_at(g, col, row).fg != terminal.Color.Default } }
+    assert style_at(g, 6, 0).fg == theme.keyword && style_at(g, 6, 0).bg == theme.text.bg
+    // A selected comment is easier to read as plain text, and other cursors can be told from selections.
+    assert style_at(g, 10, 0).fg == theme.text.fg && style_at(g, 10, 0).bg == theme.selected
+    assert style_at(g, 12, 0) == theme.cursor && style_at(g, 5, 1) == theme.cursor
+    assert style_at(g, 1, 5) == theme.normal && style_at(g, 9, 5) == theme.bar
+    e.keys("i")
+    draw(mut g, e, tones, theme)
+    assert style_at(g, 1, 5) == theme.insert && style_at(g, 5, 5) == theme.bar
+    assert theme_for("forest", .C16).text.bg == terminal.Color.Default && theme_for("forest", .C256).text.bg == theme.text.bg
+    assert theme_for("terminal", .Truecolor).text.bg == terminal.Color.Default
+}
+
+test "picking a theme, which is there next time" {
+    provide { std.sys.MemFs } {
+        assert read_theme("/c/goblin/theme") == "forest"
+        let e = Editor.new([])
+        e.command("theme terminal")
+        assert e.theme == "terminal" && e.status == "theme: terminal"
+        e.keep_theme("/c/goblin/theme")
+        assert read_theme("/c/goblin/theme") == "terminal"
+        e.command("theme purple")
+        assert e.theme == "terminal" && e.is_error && e.status == "no theme 'purple'; there are forest and terminal"
+        e.command("theme")
+        assert e.status == "the theme is terminal; there are forest and terminal"
+        let other = Editor.new([])
+        e.hand_over(mut other)
+        assert other.theme == "terminal"
+        // Whatever else may be in there.
+        std.sys.Fs.write("/c/goblin/theme", std.bytes.of_str("purple"))?
+        assert read_theme("/c/goblin/theme") == "forest"
+    }
 }

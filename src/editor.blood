@@ -64,6 +64,8 @@ pub struct Editor {
     /// The indent on this line was put there by us and nothing has been typed since.
     priv auto_indent: bool = false
     priv live: u64 = 0
+    /// The name of the theme.
+    pub theme: str = "forest"
     /// Goes up when text versions are renumbered, which makes numbers kept elsewhere stale.
     pub age: u64 = 0
 }
@@ -1066,6 +1068,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "q!" | "quit!" => e.requests.push(.Quit)
         "o" | "open" | "e" | "edit" => if arg == "" { e.complain("open what?") } else { e.requests.push(.Open { path: move arg, force: false }) }
         "o!" | "open!" | "e!" | "edit!" => e.requests.push(.Open { path: move path, force: true })
+        "theme" => e.pick_theme(arg)
         "recover" => e.requests.push(.Recover { discard: false })
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {
