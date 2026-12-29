@@ -96,6 +96,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
         if e.path != named { named = e.path.clone(); syntax = syntax_for(mut e, grammars) }
         if e.theme != theme { theme = e.theme.clone(); e.keep_theme(theme_file) }
         e.fit(screen.grid.rows)
+        e.fit_columns(screen.grid.cols)
         let tones: Vec<Tone> = []
         if syntax.len() > 0 {
             let (from, to) = e.visible()

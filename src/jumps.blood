@@ -116,10 +116,18 @@ priv fn Editor.placed(e: Editor, place: Jump, to: u64) -> Selection {
     let anchors: Vec<(u64, bool)> = []
     let heads: Vec<(u64, bool)> = []
     for r in place.selection.ranges { anchors.push((r.anchor, r.anchor <= r.head)); heads.push((r.head, r.head <= r.anchor)) }
+    // Back to the last step that both come after, and from there on. Older steps have lower numbers.
+    let way: Vec<u64> = []
+    let after: Vec<u64> = []
+    let up = place.step
+    let down = to
+    while up != down {
+        if up > down { up = e.history[up].parent; way.push(up) } else { after.push(down); down = e.history[down].parent }
+    }
+    for i in 0..after.len() { way.push(after[after.len() - 1 - i]) }
     let at = place.step
-    while at != to {
-        let next = if at < to { at + 1 } else { at - 1 }
-        let spans = if at < to { e.history[next].spans.clone() } else { inverse(e.history[at].spans) }
+    for next in way {
+        let spans = if next > at { e.history[next].spans.clone() } else { inverse(e.history[at].spans) }
         follow(e.store, e.history[at].root, e.history[next].root, spans, mut anchors)
         follow(e.store, e.history[at].root, e.history[next].root, spans, mut heads)
         for i in 0..anchors.len() { anchors[i].1 = anchors[i].0 <= heads[i].0; heads[i].1 = heads[i].0 <= anchors[i].0 }
@@ -128,13 +136,6 @@ priv fn Editor.placed(e: Editor, place: Jump, to: u64) -> Selection {
     let ranges: Vec<Range> = []
     for i in 0..anchors.len() { ranges.push(Range.new(anchors[i].0, heads[i].0).widen(e.store, e.history[to].root)) }
     Selection.new(ranges, place.selection.primary)
-}
-
-/// Brings places from the steps after `to` to it, as those steps are about to be forgotten.
-pub fn Editor.keep_jumps(mut e: Editor, to: u64) {
-    for i in 0..e.jumps.places.len() {
-        if e.jumps.places[i].step > to { e.jumps.places[i] = Jump { selection: e.placed(e.jumps.places[i], to), step: to } }
-    }
 }
 
 priv fn Editor.is_at(e: Editor, place: u64) -> bool { is_same(e.placed(e.jumps.places[place], e.at), e.selection) }

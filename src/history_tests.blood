@@ -1,0 +1,88 @@
+/// Undoing in the order things were made, and moving the view.
+namespace goblin
+
+priv fn tried(text: str, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.fit(21)
+    for k in parse_keys(keys) { e.key(k); e.fit(21) }
+    e
+}
+
+priv fn many_lines() -> str { let s = ""; for i in 1..101 { s = "$s$i line\n" }; s }
+
+test "undone changes are still there" {
+    // Two ways on from "abc": without the a, then without the c.
+    let make = "dugld"
+    for (keys, wanted) in [("", "ab"), ("<A-u>", "bc"), ("2<A-u>", "abc"), ("9<A-u>", "abc"), ("2<A-u><A-U>", "bc"), ("2<A-u>9<A-U>", "ab"),
+        ("uU", "ab"), ("<A-u>uU", "bc"), ("<A-u>U", "bc"), ("<A-u>uUuU", "bc"), ("<A-u><A-U>uU", "ab")] {
+        let e = tried("abc\n", "$make$keys")
+        assert lossy(e.text()) == "$wanted\n"
+    }
+    let e = tried("abc\n", "$make<A-U>")
+    assert e.status == "Already at newest change"
+    let e = tried("abc\n", "${make}3<A-u>")
+    assert e.status == "Already at oldest change" && !e.is_modified()
+}
+
+test "undoing in order selects what was changed" {
+    let e = tried("one two\n", "wdugec!<esc><A-u>")
+    assert lossy(e.text()) == "two\n" && (e.selection.main().from(), e.selection.main().to()) == (0, 1)
+    let e = tried("one two\n", "wd<A-u>")
+    assert (e.selection.main().from(), e.selection.main().to()) == (0, 4)
+}
+
+test "places are found on another way through the history" {
+    // Remembered at the 5 before two ways part, and on each of them.
+    let text = "1\n2\n3\n4\n5\n6\n"
+    for keys in ["5G<C-s>ggxdu2Gxdgg", "ggxd4G<C-s>uggOnew<esc>gg", "ggxd4G<C-s>uggOnew<esc><A-u>gg", "5G<C-s>xduggxd<A-u><A-u>gg"] {
+        let e = tried(text, keys)
+        let is_found = false
+        for _ in 0..6 {
+            e.keys("<C-o>")
+            if e.store.slice(e.root, e.selection.main().from(), e.selection.main().to()) == std.bytes.of_str("5") { is_found = true }
+        }
+        assert "$keys $is_found" == "$keys true"
+    }
+}
+
+test "scrolling takes the cursor along only at the edge" {
+    // 20 lines fit, and 5 are kept around the cursor.
+    let cases: Vec<(str, u64, u64)> = [("zj", 1, 6), ("10Gzj", 1, 9), ("10G3zj", 3, 9), ("10G5zj", 5, 10), ("40Gzk", 24, 38), ("40Gzt3zj", 37, 42), ("zk", 0, 0),
+        ("50Gzz<C-f>", 59, 64), ("50Gzz<C-b>", 19, 33), ("Zjjj", 3, 8), ("Zjjk<esc>j", 1, 8), ("Zj:j", 2, 7), ("50GZtjjz", 41, 51)]
+    for (keys, top, line) in cases {
+        let e = tried(many_lines(), keys)
+        assert "$keys ${e.top} ${e.main_line()}" == "$keys $top $line"
+    }
+}
+
+test "scrolling only moves the main cursor, and select mode extends" {
+    let e = tried(many_lines(), "10GC<A-C>10zj")
+    assert e.selection.ranges.len() >= 2
+    let e = tried(many_lines(), "10Gv12zj")
+    let r = e.selection.main()
+    assert e.store.line_of(e.root, r.from()) == 9 && e.main_line() == 17 && e.mode == .Select
+}
+
+test "Z stays until Esc" {
+    let e = tried(many_lines(), "Z")
+    assert e.is_sticky
+    e.keys("d")
+    assert !e.is_modified()
+    e.keys("/9<ret>n")
+    assert e.is_sticky && e.main_line() == 18
+    e.keys("<esc>x")
+    assert !e.is_sticky && e.selection.main().to() - e.selection.main().from() > 1
+}
+
+test "like Helix: Esc after Z also leaves select mode" {
+    let e = tried(many_lines(), "vZjj<esc>")
+    assert !e.is_sticky && e.mode == .Normal
+}
+
+test "like Helix: paging in insert mode moves only the main cursor, and may go past the last line ending" {
+    let e = tried(many_lines(), "10GwCi<pagedown>")
+    assert e.mode == .Insert && e.selection.ranges.len() == 2
+    assert e.store.line_of(e.root, e.selection.ranges[0].from()) == 9 && e.main_line() > 10
+    let e = tried(many_lines(), "200zj")
+    assert e.main_line() == 100 && e.top == 95
+}

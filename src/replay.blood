@@ -100,7 +100,7 @@ pub fn Editor.is_playing(e: Editor) -> bool { e.playing.len() > 0 }
 /// Stops playing, and leaves whatever the macro was in the middle of.
 pub fn Editor.stop_playing(mut e: Editor) {
     e.playing = []
-    while e.prompt is .Some(_) || e.wait != .None || e.prefix != "" || e.mode == .Insert { e.take(.Key { key: named_key("esc") }) }
+    while e.prompt is .Some(_) || e.wait != .None || e.prefix != "" || e.is_sticky || e.mode == .Insert { e.take(.Key { key: named_key("esc") }) }
     e.count = 0
     e.register = "\""
     e.complain("stopped the macro")
