@@ -17,7 +17,7 @@ is what the plugin API lacks, not how to add it to the core.
 
 | Core (Blood) | Plugins (Roc) |
 | --- | --- |
-| Search, regex selection, match mode, macros, jumps | Comments (done), increment, sort, reflow, case styles |
+| Search, regex selection, match mode, macros, jumps | Comments, increment, sort, reflow (all done), case styles |
 | Open files, and the picker's list and matching | What's in each picker: files, open files, text in files, symbols |
 | Starting programs, when a plugin is allowed to | Formatters, shell pipes, Git changes, language servers |
 | Tree-sitter, and drawing colours | Colours for other languages (Roc done), themes |
@@ -54,20 +54,25 @@ Uses Blood's `regex` package, which is already a dependency.
 
 ## 4. A plugin API that can do real work
 
-This decides how much can stay out of the core, so it comes before the features that need it. Today a plugin gets some
-text and can replace it, insert text, or show a message.
+This decides how much can stay out of the core, so it comes before the features that need it. Plugins stay native
+programs, as syntax needs the speed, and stay pure functions, with the editor doing everything that has an effect. People
+who only use goblin should need neither Roc nor Blood.
 
-- [ ] **See more:** where the selections are, and the whole text for those that ask
-- [ ] **Do more:** set the selections, open a file, run another command
-- [ ] **Ask for things:** a plugin returns a request (list these files, run this program), and is called again with the
-      answer. Plugins stay pure functions, and the editor does everything that has an effect.
-- [ ] **Permissions:** a plugin declares what it may ask for, and goblin shows that
-- [ ] **Confinement:** Landlock on Linux and Seatbelt on macOS, as malachi does. The editor then being the only way out
-      is what makes permissions mean something.
-- [ ] **Settings:** a file for key bindings, including to plugin commands, and per-language settings. 30 skipped Helix
-      tests wait for the latter.
+- [x] **See more and do more:** where the selections are, the count, and the whole text for commands that ask; changes by
+      place, and setting the selections. With increment (`C-a` `C-x`) and `:reflow`.
+- [ ] **Confinement:** Landlock on Linux and Seatbelt on macOS, as malachi does. goblin confines a plugin before it
+      starts, so that it doesn't matter who built it. It's also what makes permissions mean something.
+- [ ] **No compilers needed:** releases with our plugins built in, and building a plugin with only Roc
+- [ ] **Settings:** a file for key bindings, including to plugin commands and by language, and per-language settings. 30
+      skipped Helix tests wait for the latter. `:plugin-build` for the plugin you're editing.
+- [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
+      start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
+      pipes (`|` `!` `$`) and formatters (`=`).
+- [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
+      plugins has to stay the same from one goblin to the next.
 
-Then the first plugins to use it: increment (`C-a` `C-x`), shell pipes (`|` `!` `$`), reflow, and formatters (`=`).
+Opening files comes with the pickers in step 5. Running another command is left out, as nothing needs it yet and a plugin
+could use it to do what only another plugin may.
 
 ## 5. Several files, and pickers
 

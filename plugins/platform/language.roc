@@ -21,7 +21,7 @@ platform ""
 import Syntax
 
 extensions_for_host : {} -> List(Str)
-extensions_for_host = |{}| extensions.map(|name| "syntax ${name}").concat(extensions.map(|name| "parts ${name}"))
+extensions_for_host = |{}| extensions.map(|name| ["syntax", "1", name]).join().concat(extensions.map(|name| ["parts", "1", name]).join())
 
 # The first string is what the editor wants: colours for the lines after it, or the parts of the text after it.
 run_for_host : List(Str) -> List(Str)

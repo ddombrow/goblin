@@ -9,16 +9,16 @@ test "lists of strings cross over intact" {
 }
 
 test "actions" {
-    let list: Vec<str> = ["replace", "2", "a", "b", "status", "1", "done"]
-    assert decode_actions(list)? == [.Replace { texts: ["a", "b"] }, .Status { text: "done" }]
-    let bad: Vec<Vec<str>> = [["replace", "9", "a"], ["insert", "0"], ["status", "2", "a", "b"], ["status", "1", "a", "insert"], ["what", "1", "a"]]
+    let list: Vec<str> = ["replace", "2", "a", "b", "status", "1", "done", "change", "6", "0", "1", "x", "3", "3", "", "select", "3", "1", "2", "back", "replace", "0"]
+    assert decode_actions(list)? == [.Replace { texts: ["a", "b"] }, .Status { text: "done" }, .Change { edits: [(0, 1, "x"), (3, 3, "")] }, .Select { list: [(1, 2, true)] }, .Replace { texts: [] }]
+    let bad: Vec<Vec<str>> = [["replace", "9", "a"], ["insert", "0"], ["status", "2", "a", "b"], ["status", "1", "a", "insert"], ["what", "1", "a"], ["change", "2", "0", "1"], ["change", "3", "0", "-1", "a"], ["select", "3", "a", "1", ""], ["status", "18446744073709551615", "a"]]
     for b in bad { assert (try { let _ = decode_actions(b)?; false } catch { PluginFault { .. } => true }) }
 }
 
 test "a plugin's replacements are one undo step" {
     let e = Editor.new(std.bytes.of_str("one two\n"))
     e.select([Range.new(0, 3), Range.new(4, 7)], 0)
-    e.perform([.Replace { texts: ["1", "twenty"] }, .Status { text: "ok" }], e.selected_spans(), false)
+    e.perform([.Replace { texts: ["1", "twenty"] }, .Status { text: "ok" }], e.selected_spans(), .Selections)
     assert lossy(e.text()) == "1 twenty\n"
     assert e.selection.ranges[1] == Range.new(2, 8)
     e.keys("u")
@@ -31,7 +31,7 @@ test "a command on lines gets whole lines and leaves the cursors on their text" 
     e.select([Range.new(3, 4), Range.new(10, 14)], 0)
     let spans = e.touched_spans()
     assert spans == [(0, 5), (7, 12), (13, 14)]
-    e.perform([.Replace { texts: ["  // one", "  // two", "// x"] }], spans, true)
+    e.perform([.Replace { texts: ["  // one", "  // two", "// x"] }], spans, .Lines)
     assert lossy(e.text()) == "  // one\r\n  // two\n// x"
     assert e.selection.ranges[0] == Range.new(6, 7)
     assert lossy(e.text())[e.selection.ranges[1].from()..e.selection.ranges[1].to()] == "wo\n// x"
@@ -47,14 +47,22 @@ test "smallest edit" {
     assert smallest_edit(0, "\u{e9}", "\u{129}") == .Some(Edit { from: 0, to: 2, text: std.bytes.of_str("\u{129}") })
 }
 
-test "commands" {
-    let list: Vec<str> = [HELLO, "lines comment", "selections sort", "syntax roc", "parts roc"]
+/// What's wrong with what a plugin says about itself.
+priv fn why_not(list: Vec<str>) -> str {
     let syntaxes: Vec<str> = []
     let trees: Vec<str> = []
-    assert decode_commands(list, mut syntaxes, mut trees)? == [PluginCommand { name: "comment", on_lines: true }, PluginCommand { name: "sort", on_lines: false }]
+    try { let _ = decode_commands(list, mut syntaxes, mut trees)?; "" } catch { PluginFault { why } => why }
+}
+
+test "commands" {
+    let list: Vec<str> = ["goblin 6", "command", "3", "comment", "lines", "Comments", "command", "3", "sort", "selections", "", "syntax", "1", "roc", "parts", "1", "roc"]
+    let syntaxes: Vec<str> = []
+    let trees: Vec<str> = []
+    assert decode_commands(list, mut syntaxes, mut trees)? == [PluginCommand { name: "comment", gets: .Lines, doc: "Comments" }, PluginCommand { name: "sort", gets: .Selections }]
     assert syntaxes == ["roc"] && trees == ["roc"]
-    let bad: Vec<Vec<str>> = [[], ["goblin 2"], [HELLO, "what"]]
-    for b in bad { assert (try { let _ = decode_commands(b, mut syntaxes, mut trees)?; false } catch { PluginFault { .. } => true }) }
+    for old in ["", "goblin 5", "goblin", "goblin x", "what"] { assert why_not([old.clone()]).contains("older") }
+    assert why_not([]).contains("older") && why_not(["goblin ${NEWEST + 1}"]).contains("newer")
+    assert why_not(["goblin 6", "what", "1", "a"]).contains("broken") && why_not(["goblin 6", "command", "3", "a", "words", ""]).contains("broken") && why_not(["goblin 6", "syntax", "2", "a"]).contains("broken")
 }
 
 /// Stands in for a plugin.
@@ -98,12 +106,117 @@ test "a part from a plugin" {
     for bad in ["text 0 2", "text 2 3", "text 2 4"] { assert (try { let _ = decode_part(bad, "a\u{e9}b")?; false } catch { PluginFault { .. } => true }) }
 }
 
-test "a plugin can't replace text it has changed" {
-    let e = Editor.new(std.bytes.of_str("one two\n"))
-    e.select([Range.new(0, 3)], 0)
-    for first in [Action.Insert { text: "zz" }, .Replace { texts: ["zz"] }] {
-        e.perform([first.clone(), .Replace { texts: ["1"] }], e.selected_spans(), false)
-        assert lossy(e.text()) == "one two\n" && e.is_error
+/// What's left of `text` with `from..to` selected once a plugin has asked for `actions`, or why it wasn't done.
+priv fn performed(text: str, from: u64, to: u64, actions: Vec<Action>) -> str {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.select([Range.new(from, to)], 0)
+    e.perform(actions, e.selected_spans(), .Selections)
+    if e.is_error { assert lossy(e.text()) == text && e.selection.ranges[0] == Range.new(from, to); return e.status.clone() }
+    let r = e.selection.ranges[0]
+    let now = lossy(e.text())
+    let out = "${now[0..r.from()]}[${now[r.from()..r.to()]}]${now[r.to()..now.len()]}"
+    // It's all undone at once.
+    if now != text { e.keys("u"); assert lossy(e.text()) == text }
+    out
+}
+
+test "changes from a plugin" {
+    // In any order, and what's selected stays that.
+    assert performed("one two three", 4, 7, [.Change { edits: [(8, 13, "3"), (0, 3, "first")] }]) == "first [two] 3"
+    // One that takes in the selection only counts where it differs.
+    assert performed("one two three", 4, 7, [.Change { edits: [(0, 13, "one, two three")] }]) == "one, [two] three"
+    assert performed("one two", 0, 1, [.Change { edits: [] }]) == "[o]ne two"
+    assert performed("one two", 0, 1, [.Change { edits: [(7, 7, "!"), (3, 4, "")] }, .Select { list: [(3, 6, false)] }]) == "one[two]!"
+    assert performed("h\u{e9}", 0, 1, [.Change { edits: [(1, 3, "\u{e8}")] }]) == "[h]\u{e8}"
+    assert performed("one two", 0, 3, [.Replace { texts: ["1"] }, .Insert { text: "+" }]) == "+[1] two"
+}
+
+test "a plugin that asks for what can't be done changes nothing" {
+    let twice = "the plugin's answer is no good: it changed the text twice"
+    for first in [Action.Insert { text: "zz" }, .Replace { texts: ["zz"] }, .Change { edits: [(0, 1, "zz")] }] {
+        assert performed("one two", 0, 3, [first.clone(), .Replace { texts: ["1"] }]) == twice
+        assert performed("one two", 0, 3, [first.clone(), .Change { edits: [] }]) == twice
+    }
+    for bad in [(0u64, 9u64), (3, 2), (2, 4), (0, 2), (9, 9), (std.u64.MAX, std.u64.MAX)] {
+        assert performed("h\u{e9}llo", 0, 1, [.Change { edits: [(bad.0, bad.1, "x")] }]).contains("wanted to change")
+        // The change before it is taken back.
+        assert performed("h\u{e9}llo", 0, 1, [.Change { edits: [(3, 3, "")] }, .Select { list: [(bad.0, bad.1, false)] }]).contains("wanted to select")
+    }
+    let same: Vec<Vec<(u64, u64, str)>> = [[(0, 2, "x"), (1, 3, "y")], [(1, 1, "x"), (1, 1, "y")], [(1, 1, "x"), (1, 2, "y")]]
+    for edits in same { assert performed("one two", 0, 1, [.Change { edits: edits.clone() }]).contains("same place twice") }
+    assert performed("one two", 0, 1, [.Select { list: [] }]).contains("selected nothing")
+    assert performed("one two", 0, 1, [.Insert { text: "x" }, .Replace { texts: [] }]).contains("twice") && performed("one two", 0, 1, [.Replace { texts: ["a", "b"] }]).contains("2 texts for 1")
+}
+
+test "a plugin can't change text after selecting" {
+    // One place where there were two, and as many as there were.
+    let lists: Vec<Vec<(u64, u64, bool)>> = [[(0, 1, false)], [(0, 1, false), (1, 2, false)]]
+    for list in lists {
+        for change in [Action.Replace { texts: ["a", "b"] }, .Change { edits: [(0, 1, "x")] }] {
+            let e = Editor.new(std.bytes.of_str("one two\n"))
+            e.select([Range.new(0, 3), Range.new(4, 7)], 1)
+            e.perform([.Select { list: list.clone() }, change.clone()], e.selected_spans(), .Selections)
+            assert lossy(e.text()) == "one two\n" && e.status.contains("after selecting") && e.selection.ranges == [Range.new(0, 3), Range.new(4, 7)] && e.selection.primary == 1
+        }
+    }
+}
+
+test "a plugin that gets the whole file" {
+    let e = Editor.new(std.bytes.of_str("one two\nthree\n"))
+    e.select([Range.new(4, 7), Range.new(8, 9)], 0)
+    e.perform([.Replace { texts: ["one! two\nthree\n"] }], [(0, 14)], .Everything)
+    assert lossy(e.text()) == "one! two\nthree\n" && e.selection.ranges == [Range.new(5, 8), Range.new(9, 10)]
+    e.keys("u")
+    assert lossy(e.text()) == "one two\nthree\n"
+    // There's one text, however many selections there are.
+    e.perform([.Replace { texts: ["a", "b"] }], [(0, 14)], .Everything)
+    assert lossy(e.text()) == "one two\nthree\n" && e.status.contains("2 texts for 1")
+}
+
+/// What `keys` leave of `text`, with what's selected in brackets, with the plugins we have.
+priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = name.clone()
+    let d = Disk {}
+    let plugins = Plugins.new("plugins/build")
+    let clipboard = Clipboard {}
+    let grammar = Grammar { dir: "runtime/grammars" }
+    for k in parse_keys(keys) {
+        e.key(k.clone())
+        let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+    }
+    if e.is_error { return e.status.clone() }
+    let now = lossy(e.text())
+    let out = ""
+    let at = 0u64
+    for r in e.selection.ranges {
+        out = "$out${now[at..r.from()]}[${now[r.from()..r.to()]}]"
+        at = r.to()
+    }
+    "$out${now[at..now.len()]}"
+}
+
+test "increment and reflow" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // Needs `plugins/build.sh` to have been run.
+        if !std.sys.Fs.exists("plugins/build/increment.plugin")? || !std.sys.Fs.exists("plugins/build/reflow.plugin")? { return }
+        let cases: Vec<(str, str, str, str)> = [
+            ("a.c", "x = 199;\n", "f9;<C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret><C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>10<C-x>", "x = [189];\n"),
+            ("a.c", "x = 199;\n", "/1<ret><C-a><C-a>u", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>v<C-a>l", "x = 200[;]\n"), ("a.c", "x = 9;\n", "/9<ret>:increment 5<ret>", "x = [14];\n"),
+            ("a.c", "0\n0\n0\n", "%s0<ret>\"#<C-a>", "[1]\n[2]\n[3]\n"), ("a.c", "9 9 x\n", "%s[9x]<ret><C-a>", "[10] [10] [x]\n"), ("a.c", "0x0f\n", "l<C-a>", "[0x10]\n"),
+            ("a.c", "2024-02-28\n", "vglv:increment<ret>", "[2024-02-29]\n"), ("a.c", "1\n", "Q<C-a>Q2q", "[4]\n"), ("a.c", "a\n", "<C-a>", "[a]\n"),
+            // This one is Helix's, with a cursor on `a` and one on `g`.
+            ("", "a b c d e\nf g h\n", "%s[ag]<ret>:reflow 5<ret>", "[a] b c\nd e f\n[g] h\n"),
+            ("a.c", "  // one two\r\n  // three\r\nint x;\r\n", "%:reflow 12<ret>gg", "[ ] // one two\r\n  // three\r\nint x;\r\n"), ("a.c", "  // one two three\r\n", ":reflow 12<ret>", "[ ] // one two\r\n  // three\r\n"),
+            ("a.c", "a  \nb\n c\t\n", ":trim<ret>", "[a]\nb\n c\n"),
+        ]
+        let wrong = ""
+        for (name, text, keys, wanted) in cases {
+            let got = with_plugins(name, text, keys)
+            if got != wanted { wrong = "$wrong$keys: $got, not $wanted\n" }
+        }
+        assert wrong == ""
     }
 }
 
@@ -111,8 +224,10 @@ test "a plugin isn't given bytes that aren't text" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let e = Editor.new([0xFF, 'a', '\n'])
         let all = Plugins.new("plugins/build")
-        e.run_plugin(mut all, "comment", "")
+        e.run_plugin(mut all, "comment", "", 1, "\"")
         assert e.text() == [0xFF, 'a', '\n'] && e.is_error
+        e.run_plugin(mut all, "bogus", "", 1, "\"")
+        assert e.status.starts_with("no such command: bogus")
     }
 }
 
@@ -130,8 +245,8 @@ test "a plugin that can't be read doesn't hide the others" {
 
 test "two plugins with the same command" {
     let all = Plugins.new("p")
-    let sort = PluginCommand { name: "sort", on_lines: false }
-    let shout = PluginCommand { name: "shout", on_lines: false }
+    let sort = PluginCommand { name: "sort", gets: .Selections }
+    let shout = PluginCommand { name: "shout", gets: .Selections }
     all.loaded = [
         Plugin { path: "p/a.plugin", modified: 0, commands: [shout.clone()] },
         Plugin { path: "p/b.plugin", modified: 0, commands: [sort.clone(), shout.clone()] },
@@ -149,11 +264,11 @@ test "running a command that two plugins have says so" {
         let all = Plugins.new(dir)
         let e = Editor.new(std.bytes.of_str("b\na\n"))
         e.select([Range.new(0, 4)], 0)
-        e.run_plugin(mut all, "sort", "")
+        e.run_plugin(mut all, "sort", "", 1, "\"")
         let sorted = e.status.clone()
         // As every key does.
         e.keys("<esc>")
-        e.run_plugin(mut all, "shout", "")
+        e.run_plugin(mut all, "shout", "", 1, "\"")
         let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
         assert lossy(e.text()) == "A\nB\n"
         assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"

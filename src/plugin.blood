@@ -3,8 +3,12 @@
 /// own answer, and a rebuilt one is used straight away. `plugins/host` is their side of this.
 namespace goblin
 
-/// What `plugins/host` says first. It changes with what crosses over.
-priv const HELLO: str = "goblin 5"
+/// What `plugins/host` says first is this and a number, which goes up when what crosses over changes.
+priv const HELLO: str = "goblin "
+/// The newest one, and the oldest that still works. Being told more doesn't trouble a plugin, as it passes over what it
+/// doesn't know, so only other changes need the oldest to go up.
+priv const NEWEST: u64 = 6
+priv const OLDEST: u64 = 6
 /// How long a plugin gets before it is stopped.
 priv const PLUGIN_TIMEOUT_NS: u64 = 2000000000
 /// The same for colours, which are wanted at every change.
@@ -16,9 +20,12 @@ priv const MAX_REASON: u64 = 65536
 /// The exit code that means stderr says why.
 priv const EXPLAINED: u8 = 3
 
-/// `on_lines` commands get every line the selections touch, others get the selections.
+/// The text a command gets: each selection, every line they touch, or the whole file.
+@derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything }
+
+/// `doc` says what it does.
 @derive(Eq, Show)
-pub struct PluginCommand { pub name: str, pub on_lines: bool }
+pub struct PluginCommand { pub name: str, pub gets: Gets, pub doc: str = "" }
 
 pub struct Plugin {
     pub path: str
@@ -47,7 +54,13 @@ pub struct Plugins {
 pub struct PluginFault { pub why: str }
 
 @derive(Eq, Show)
-pub enum Action { Replace { texts: Vec<str> }, Insert { text: str }, Status { text: str } }
+pub enum Action {
+    Replace { texts: Vec<str> }, Insert { text: str }, Status { text: str },
+    /// From where up to where, and the new text.
+    Change { edits: Vec<(u64, u64, str)> },
+    /// From where up to where, and whether it's backwards.
+    Select { list: Vec<(u64, u64, bool)> },
+}
 
 pub fn Plugins.new(dir: str) -> Plugins { Plugins { dir: dir.clone() } }
 
@@ -119,36 +132,65 @@ pub fn pack(list: Vec<str>) -> Vec<u8> {
     out
 }
 
-/// Reads the flat list `encode` in `plugins/platform/main.roc` makes.
+/// Takes the next named thing off a list of them, each a name, how many values it has, and those.
+priv fn next_of(list: Vec<str>, mut at: u64) -> (str, Vec<str>) fails { PluginFault } {
+    if at + 1 >= list.len() { fail PluginFault { why: "it returned a broken list" } }
+    let name = list[at].clone()
+    let n = std.num.parse_u64(list[at + 1]) ?? std.u64.MAX
+    if n > list.len() - at - 2 { fail PluginFault { why: "it returned a broken list" } }
+    let values: Vec<str> = []
+    for k in 0..n { values.push(list[at + 2 + k].clone()) }
+    at += 2 + n
+    (move name, move values)
+}
+
+priv fn place(text: str) -> u64 fails { PluginFault } { std.num.parse_u64(text) ?? fail PluginFault { why: "it returned a broken place" } }
+
+/// Reads what `run_for_host` in `plugins/platform/main.roc` makes of its actions.
 pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
     let out: Vec<Action> = []
-    let i = 0u64
-    while i < list.len() {
-        if i + 1 == list.len() { fail PluginFault { why: "it returned a broken action" } }
-        let n = std.num.parse_u64(list[i + 1]) ?? std.u64.MAX
-        if n > list.len() - i - 2 || (list[i] != "replace" && n != 1) { fail PluginFault { why: "it returned a broken action" } }
-        match list[i] {
-            "replace" => { let texts: Vec<str> = []; for k in 0..n { texts.push(list[i + 2 + k].clone()) }; out.push(.Replace { texts }) }
-            "insert" => out.push(.Insert { text: list[i + 2].clone() })
-            "status" => out.push(.Status { text: list[i + 2].clone() })
+    let at = 0u64
+    while at < list.len() {
+        let (name, v) = next_of(list, mut at)?
+        let is_one = v.len() == 1
+        match name {
+            "replace" => out.push(.Replace { texts: move v })
+            "insert" if is_one => out.push(.Insert { text: v[0].clone() })
+            "status" if is_one => out.push(.Status { text: v[0].clone() })
+            "change" if v.len() % 3 == 0 => {
+                let edits: Vec<(u64, u64, str)> = []
+                for i in 0..v.len() / 3 { edits.push((place(v[i * 3])?, place(v[i * 3 + 1])?, v[i * 3 + 2].clone())) }
+                out.push(.Change { edits: move edits })
+            }
+            "select" if v.len() % 3 == 0 => {
+                let ranges: Vec<(u64, u64, bool)> = []
+                for i in 0..v.len() / 3 { ranges.push((place(v[i * 3])?, place(v[i * 3 + 1])?, v[i * 3 + 2] == "back")) }
+                out.push(.Select { list: move ranges })
+            }
             _ => fail PluginFault { why: "it returned an unknown action" }
         }
-        i += 2 + n
     }
     out
 }
 
 /// Reads what a plugin says about itself.
 pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
-    if list.len() == 0 || list[0] != HELLO { fail PluginFault { why: "it was built for another version of goblin" } }
+    let version = if list.len() > 0 && list[0].starts_with(HELLO) { std.num.parse_u64(list[0][HELLO.len()..list[0].len()]) ?? 0 } else { 0 }
+    if version < OLDEST { fail PluginFault { why: "it was built for an older goblin, so build it again" } }
+    if version > NEWEST { fail PluginFault { why: "it was built for a newer goblin" } }
     let out: Vec<PluginCommand> = []
-    for i in 1..list.len() {
-        let c = list[i]
-        if c.starts_with("lines ") { out.push(PluginCommand { name: c[6..c.len()].clone(), on_lines: true }) }
-            else if c.starts_with("selections ") { out.push(PluginCommand { name: c[11..c.len()].clone(), on_lines: false }) }
-            else if c.starts_with("syntax ") { syntaxes.push(c[7..c.len()].clone()) }
-            else if c.starts_with("parts ") { trees.push(c[6..c.len()].clone()) }
-            else { fail PluginFault { why: "it returned a broken command" } }
+    let at = 1u64
+    while at < list.len() {
+        let (name, v) = next_of(list, mut at)?
+        match name {
+            "command" if v.len() == 3 => {
+                let gets: Gets = match v[1] { "selections" => .Selections, "lines" => .Lines, "everything" => .Everything, _ => fail PluginFault { why: "it returned a broken command" } }
+                out.push(PluginCommand { name: v[0].clone(), gets, doc: v[2].clone() })
+            }
+            "syntax" if v.len() == 1 => syntaxes.push(v[0].clone())
+            "parts" if v.len() == 1 => trees.push(v[0].clone())
+            _ => fail PluginFault { why: "it returned a broken command" }
+        }
     }
     out
 }
@@ -193,45 +235,64 @@ pub fn Plugins.shared(all: Plugins, name: str) -> str {
     "$name is from ${having[0]}, but also in $others"
 }
 
-/// Runs `command` in the plugin that has it, the first if several do. `None` if no plugin does.
-pub fn Plugins.run(all: Plugins, command: str, arg: str, path: str, texts: Vec<str>) -> Option<Vec<Action>>
+/// Runs `command` in the plugin that has it, the first if several do. `input` is what to tell it. `None` if no plugin does.
+pub fn Plugins.run(all: Plugins, command: str, input: Vec<str>) -> Option<Vec<Action>>
     needs { std.sys.Process } fails { PluginFault }
 {
     for i in 0..all.loaded.len() {
         let has = false
         for c in all.loaded[i].commands { if c.name == command { has = true } }
         if !has { continue }
-        let input: Vec<str> = [command.clone(), arg.clone(), path.clone()]
-        for s in texts { input.push(s.clone()) }
         return .Some(decode_actions(unpack(ask_plugin(all.loaded[i].path, "run", pack(input), PLUGIN_TIMEOUT_NS)?)?)?)
     }
     .None
 }
 
-/// Runs a plugin command on the editor. What it does is one undo step.
-pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) needs { std.sys.Process, std.sys.Fs } {
-    all.refresh()
-    let on_lines = if all.find(name) is .Some(c) { c.on_lines } else { false }
-    let spans = if on_lines { e.touched_spans() } else { e.selected_spans() }
-    let texts: Vec<str> = []
+/// What to tell a command, as named things like those `next_of` reads. `spans` is where the texts it gets are. `None` if
+/// there are bytes in there that aren't UTF-8.
+priv fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: str, spans: Vec<(u64, u64)>) -> Option<Vec<str>> {
+    let input: Vec<str> = []
+    for (what, value) in [("command", name.clone()), ("arg", arg.clone()), ("path", e.path.clone()), ("count", "$count"), ("register", register.clone()),
+        ("eol", if e.crlf { "\r\n" } else { "\n" }), ("tab", "${e.tab}"), ("indent", e.indent.clone())] {
+        input.push("$what")
+        input.push("1")
+        input.push(value.clone())
+    }
+    input.push("selections")
+    input.push("${e.selection.ranges.len() * 3}")
+    for r in e.selection.ranges {
+        input.push("${r.from()}")
+        input.push("${r.to()}")
+        input.push(if r.head < r.anchor { "back" } else { "" })
+    }
+    input.push("texts")
+    input.push("${spans.len() * 3}")
     for (from, to) in spans {
         let raw = e.store.slice(e.root, from, to)
         let text = lossy(raw)
         // A plugin only takes text, so bytes that aren't would come back as something else.
-        if std.bytes.of_str(text) != raw { e.complain("can't: there are bytes that aren't UTF-8 in there"); return }
-        texts.push(move text)
+        if std.bytes.of_str(text) != raw { return .None }
+        input.push("$from")
+        input.push("${e.store.line_of(e.root, from)}")
+        input.push(move text)
     }
-    try {
-        match all.run(name, arg, e.path, texts)? {
-            .Some(actions) => e.perform(actions, spans, on_lines)
-            .None => {
-                let broken = ""
-                for p in all.loaded { if p.problem != "" { broken = " (${p.path}: ${p.problem})" } }
-                if all.loaded.len() == 0 { broken = " (there are no plugins in ${all.dir})" }
-                e.complain("no such command: $name$broken")
-            }
-        }
-    } catch { PluginFault { why } => e.complain("$name failed: $why") }
+    .Some(move input)
+}
+
+/// Runs a plugin command on the editor. What it does is one undo step.
+pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
+    all.refresh()
+    let .Some(command) = all.find(name) else {
+        let broken = ""
+        for p in all.loaded { if p.problem != "" { broken = " (${p.path}: ${p.problem})" } }
+        if all.loaded.len() == 0 { broken = " (there are no plugins in ${all.dir})" }
+        e.complain("no such command: $name$broken")
+        return
+    }
+    let gets = command.gets
+    let spans: Vec<(u64, u64)> = match gets { .Selections => e.selected_spans(), .Lines => e.touched_spans(), .Everything => [(0, e.store.len(e.root))] }
+    let .Some(input) = e.input_for(name, arg, count, register, spans) else { e.complain("can't: there are bytes that aren't UTF-8 in there"); return }
+    try { if all.run(name, input)? is .Some(actions) { e.perform(actions, spans, gets) } } catch { PluginFault { why } => e.complain("$name failed: $why") }
     // The one that ran may not be the one that was meant.
     let shared = all.shared(name)
     if shared != "" { if e.status == "" { e.say(move shared) } else { e.status = "${e.status} ($shared)" } }
@@ -393,28 +454,82 @@ pub fn smallest_edit(at: u64, old: str, new: str) -> Option<Edit> {
     .Some(Edit { from: at + head, to: at + a.len() - tail, text: b[head..b.len() - tail].to_vec() })
 }
 
-/// Does what a plugin asked. `spans` is where the texts it was given are.
-pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, on_lines: bool) {
-    // The texts are for what `spans` had in it, so nothing may have changed by then.
-    let changed = false
-    for a in actions {
-        match a {
-            .Status { .. } => {}
-            .Insert { .. } => changed = true
-            .Replace { texts } => {
-                if changed { e.complain("the plugin replaced the text after changing it"); return }
-                if texts.len() != spans.len() { e.complain("the plugin returned ${texts.len()} texts for ${spans.len()} ${if on_lines { "lines" } else { "selections" }}"); return }
-                changed = true
-            }
+/// Whether a character can start at `at`, or the text ends there.
+priv fn Editor.is_between(e: Editor, at: u64) -> bool {
+    let len = e.store.len(e.root)
+    at == len || (at < len && e.store.byte(e.root, at) & 0xC0 != 0x80)
+}
+
+/// The edits a plugin wants, in order and as small as they can be. Fails if they can't be done.
+priv fn Editor.edits_of(e: Editor, wanted: Vec<(u64, u64, str)>) -> Vec<Edit> fails { PluginFault } {
+    let sorted: Vec<Edit> = []
+    for (from, to, text) in wanted {
+        if from > to || !e.is_between(from) || !e.is_between(to) { fail PluginFault { why: "it wanted to change what's from byte $from up to $to" } }
+        sorted.push(Edit { from, to, text: std.bytes.of_str(text) })
+    }
+    sorted.sort_by { a, b => a.from.cmp(b.from).then(a.to.cmp(b.to)) }
+    let out: Vec<Edit> = []
+    for i in 0..sorted.len() {
+        let edit = sorted[i].clone()
+        if i > 0 && (edit.from < sorted[i - 1].to || edit.from == sorted[i - 1].from) { fail PluginFault { why: "it wanted to change the same place twice" } }
+        let old = e.store.slice(e.root, edit.from, edit.to)
+        let text = lossy(old)
+        if std.bytes.of_str(text) != old { out.push(move edit) } else if smallest_edit(edit.from, text, lossy(edit.text)) is .Some(small) { out.push(move small) }
+    }
+    out
+}
+
+/// Does what a plugin asked, or none of it. `spans` is where the texts it was given are.
+pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) {
+    e.commit()
+    let before = (e.root, e.selection.clone())
+    try { e.try_actions(actions, spans, gets)? } catch {
+        PluginFault { why } => {
+            e.root = before.0
+            e.selection = before.1.clone()
+            e.pending = .None
+            e.changed = []
+            e.complain("the plugin's answer is no good: $why")
+            return
         }
     }
+    // As after other changes.
+    if e.root != before.0 && e.mode == .Select { e.mode = .Normal }
+    e.commit()
+}
+
+priv fn Editor.try_actions(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) fails { PluginFault } {
+    // Its places and texts are for what there was, so nothing may have changed by then, nor what's selected.
+    let is_changed = false
+    let is_selected = false
     for a in actions {
         match a {
             .Status { text } => e.say(text.clone())
-            .Insert { text } => e.insert_text(text)
+            .Insert { text } => { e.insert_text(text); is_changed = true }
+            .Change { edits } => {
+                if is_changed { fail PluginFault { why: "it changed the text twice" } }
+                if is_selected { fail PluginFault { why: "it changed the text after selecting" } }
+                is_changed = true
+                let small = e.edits_of(edits)?
+                if small.len() > 0 { e.apply(small, .None) }
+            }
+            .Select { list } => {
+                if list.len() == 0 { fail PluginFault { why: "it selected nothing" } }
+                let ranges: Vec<Range> = []
+                for (from, to, back) in list {
+                    if from > to || !e.is_between(from) || !e.is_between(to) { fail PluginFault { why: "it wanted to select what's from byte $from up to $to" } }
+                    ranges.push(if back { Range.new(to, from) } else { Range.new(from, to) })
+                }
+                is_selected = true
+                e.select(ranges, std.num.min(e.selection.primary, ranges.len() - 1))
+            }
             .Replace { texts } => {
+                if is_changed { fail PluginFault { why: "it changed the text twice" } }
+                if is_selected { fail PluginFault { why: "it changed the text after selecting" } }
+                is_changed = true
+                if texts.len() != spans.len() { fail PluginFault { why: "it returned ${texts.len()} texts for ${spans.len()}" } }
                 let edits: Vec<Edit> = []
-                if on_lines {
+                if gets != .Selections {
                     // The selections stay on the text they were on.
                     for i in 0..texts.len() {
                         let (from, to) = spans[i]
@@ -438,5 +553,4 @@ pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)
             }
         }
     }
-    e.commit()
 }

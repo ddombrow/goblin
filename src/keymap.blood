@@ -22,7 +22,7 @@ pub enum Cmd {
     ContentsNext, ContentsPrev, Trim, Align, Indent, Unindent, Join, JoinSpace,
     Undo, Redo, Earlier, Later, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewMiddle, ViewTop, ViewBottom, ScrollUp, ScrollDown, StickyView, CommandLine,
-    ToggleComments, ClipboardYank, ClipboardYankMain, ClipboardPasteAfter, ClipboardPasteBefore, ClipboardReplace,
+    ToggleComments, Increment, Decrement, ClipboardYank, ClipboardYankMain, ClipboardPasteAfter, ClipboardPasteBefore, ClipboardReplace,
     /// Enter on an empty search, once its register is known.
     AnswerAgain,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
@@ -134,6 +134,8 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "C-b" | "pageup" => .PageUp
         "C-f" | "pagedown" => .PageDown
         "C-c" => .ToggleComments
+        "C-a" => .Increment
+        "C-x" => .Decrement
         "C-u" => .HalfUp
         "C-d" => .HalfDown
         "C-s" => .SaveJump
