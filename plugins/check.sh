@@ -18,7 +18,7 @@ for f in "$@"; do
     # By itself, something else might take it for the end of a line, and so of a comment.
     if sed "s/$cr\$//" "$f" | LC_ALL=C grep -q "$cr" || ! sed '/^[[:space:]]*#/d' "$f" | tr '\n\t' '  ' | LC_ALL=C grep -Eq "$header"; then
         echo "$f isn't on one of goblin's platforms, so it wasn't built. It has to start like this:" >&2
-        echo '    app [commands, run] { pf: platform "platform/main.roc" }' >&2
+        echo '    app [commands] { pf: platform "platform/main.roc" }' >&2
         echo '    app [extensions, highlight] { pf: platform "platform/highlighter.roc" }' >&2
         echo '    app [extensions, highlight, parts] { pf: platform "platform/language.roc" }' >&2
         bad=1

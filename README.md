@@ -44,10 +44,28 @@ Inside rex it does both, as the screen may be on another machine.
 
 ## Plugins
 
-A plugin is a Roc app that lists its `commands` and has a `run` function from some text to a list of actions. An
-`OnSelections` command gets the text of each selection (see `plugins/tidy.roc`), an `OnLines` command every line the
-selections touch (see `plugins/comment.roc`, which is `Ctrl-c` and `Space c`). `roc test plugins/comment.roc` runs a
-plugin's own tests.
+A plugin is a Roc app with a list of `commands`:
+
+```roc
+commands = [{ name: "shout", doc: "Put the selections in capitals", gets: Selections, run: shout }]
+
+shout = |c| [Replace(c.texts.map(|t| t.text.with_ascii_uppercased()))]
+```
+
+`gets` is the text it needs: `Selections`, `Lines` for every line they touch, or `Everything`. `run` turns that, and what
+else it's told (the count, the path, where the selections are), into a list of things to do, such as changing the text or
+selecting some of it. `plugins/platform/Editor.roc` has all of it. If a plugin asks for something that can't be done,
+none of it is. `roc test plugins/tidy.roc` runs a plugin's own tests.
+
+These come with goblin:
+
+| Plugin | What it does |
+| --- | --- |
+| `comment.roc` | `Ctrl-c` and `Space c` turn line comments on and off |
+| `increment.roc` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
+| `reflow.roc` | `:reflow 100` breaks lines again to fit 100 columns |
+| `tidy.roc` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
+| `roc-syntax.roc` | Colours and syntax for Roc files |
 
 `plugins/build.sh` compiles the Roc to native code and links it with a small host written in Blood (`plugins/host`) into
 a program, which goblin starts afresh for each command. One that crashes, takes over two seconds or wants over 512 MB

@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 } }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -447,7 +447,9 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .SearchPrev => if !e.awaits_clipboard(cmd) { e.search_again(true) }
         .SearchSelection => e.search_selection(false)
         .SearchSelectionWords => e.search_selection(true)
-        .ToggleComments => e.requests.push(.Plugin { name: "comment", arg: "" })
+        .ToggleComments => e.ask_plugin_for("comment")
+        .Increment => e.ask_plugin_for("increment")
+        .Decrement => e.ask_plugin_for("decrement")
         .DeleteBack => e.delete_back()
         .DeleteForward => e.delete_in_insert(true) { s, t, r => (r.cursor(s, t), s.skip_graphemes(t, r.cursor(s, t), n)) }
         .DeleteWordBack => e.delete_in_insert(false) { s, t, r =>
@@ -1144,6 +1146,9 @@ priv fn Editor.prompt_key(mut e: Editor, k: Key) {
     }
 }
 
+/// Has the plugin command `name` run once the key is done.
+priv fn Editor.ask_plugin_for(mut e: Editor, name: str) { e.requests.push(.Plugin { name: name.clone(), arg: "", count: e.n(), register: e.register.clone() }) }
+
 /// Runs what was typed after `:`.
 pub fn Editor.command(mut e: Editor, line: str) {
     let text = line.trim()
@@ -1166,7 +1171,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {
             let number = std.num.parse_u64(name) ?? 0
-            if number > 0 { let _ = e.save_jump(); e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg }) }
+            if number > 0 { let _ = e.save_jump(); e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg, count: 1, register: "\"" }) }
         }
     }
 }

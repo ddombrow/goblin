@@ -162,7 +162,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
             .Save { path, force } => if !save_file(mut e, mut d, path, force) { return true }
             .Quit => return false
             .Recover { discard } => recover(mut e, mut d, discard)
-            .Plugin { name, arg } => e.run_plugin(mut plugins, name, arg)
+            .Plugin { name, arg, count, register } => e.run_plugin(mut plugins, name, arg, count, register)
             .Copy { register } => e.send_clipboard(mut clipboard, register)
             .Paste { register, cmd, count } => e.with_clipboard(clipboard, register, cmd, count)
             .Learn { then, count } => {
