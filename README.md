@@ -77,11 +77,14 @@ If two plugins have the same command, the first by file name gets it, and goblin
 Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
 `plugins/build` beside the program.
 
-**Only run plugins you have built with `plugins/build.sh`.** Roc can only do what its platform offers. Those in
-`plugins/platform` offer nothing but text in and actions out, so a plugin on them can't touch files or the network, and
-`plugins/build.sh` refuses one on any other. Being built from source isn't enough by itself: another platform could
-offer anything. A plugin that somebody else has built is an ordinary program that can do whatever you can, until goblin
-confines them (with Landlock and Seatbelt, say).
+**A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter
+who built it. It can't open your files, use the network, start programs, or see your environment variables. On Linux
+it can still see whether a file is there, its size and its times, but not what's in it. There seccomp and Landlock do
+this, which takes Linux 5.13 or later, and on macOS `sandbox-exec`. Where that doesn't work, plugins don't run, and goblin
+says why. `src/confine.blood` has the rules.
+
+A plugin can still change the file you use it on, as that's what most are for, so look at what one did before you save.
+`plugins/build.sh` also refuses plugins that aren't on one of the platforms in `plugins/platform`.
 
 ## Themes
 

@@ -1,0 +1,251 @@
+/// Keeps plugins to what they're for: reading what goblin sends them, and writing an answer. It doesn't matter who built
+/// one, as all of this is done before it starts, and nothing can undo it after that.
+///
+/// goblin runs itself as `goblin --confine PLUGIN WHAT`, which gives up its rights and then becomes the plugin.
+///
+/// On Linux there are two layers. The kernel refuses every system call but the few that a program needs to start, use
+/// memory, and read and write what is already open (seccomp). That leaves out sockets, other processes, and changing any
+/// file. And files can only be opened if they're the plugin itself or the system's libraries (Landlock, from Linux 5.13).
+///
+/// What's left is that a plugin can see whether a file is there, its size and its times. Landlock doesn't cover that, and
+/// the system's loader needs the call for it, so it stays until plugins need no libraries.
+///
+/// On macOS it becomes `sandbox-exec`, which does the same by a profile and then becomes the plugin. That's called
+/// deprecated, but nothing has replaced it.
+///
+/// A plugin also gets no environment variables, as those may have keys and passwords in them. Where it can't be confined
+/// it isn't run.
+namespace goblin
+
+pub const CONFINE: str = "--confine"
+/// More memory than this and it's told there is none.
+priv const MAX_MEMORY: u64 = 536870912
+/// Seconds of work. goblin stops waiting long before, and this is for one that outlives it.
+priv const MAX_SECONDS: u64 = 10
+
+/// `PLUGIN` is the plugin's own path. Libraries are mostly in a cache the system keeps, but not under every macOS.
+priv const PROFILE: str = "(version 1)
+(deny default)
+(allow process-exec (literal (param \"PLUGIN\")))
+(allow file-read* file-map-executable (literal (param \"PLUGIN\")) (subpath \"/usr/lib\") (subpath \"/System/Library\") (subpath \"/System/Volumes/Preboot/Cryptexes\"))
+(allow file-read-metadata file-read-data (literal \"/\"))
+(allow file-read* (literal \"/dev/null\") (literal \"/dev/random\") (literal \"/dev/urandom\"))
+(allow sysctl-read)
+"
+
+/// All of these are on macOS too, though not all are used there. Addresses are `u64`s, for structures that have
+/// them inside.
+extern service Kernel {
+    fn call(nr: i64, ...a: u64, b: u64, c: u64, d: u64) -> i64 = "syscall"
+    fn call_five(nr: i64, ...a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 = "syscall"
+    fn call_with(nr: i64, ...@ptr a: [u8], b: u64, c: u64) -> i64 = "syscall"
+    fn add_rule(nr: i64, ...ruleset: u64, kind: u64, @ptr rule: [u8], flags: u64) -> i64 = "syscall"
+    fn limits(which: i32, @ptr mut both: [u64]) -> i32 = "getrlimit"
+    fn limit(which: i32, @ptr both: [u64]) -> i32 = "setrlimit"
+    fn close(fd: i32) -> i32 = "close"
+    fn uname(@ptr mut out: [u8]) -> i32 = "uname"
+    fn get_memory(n: u64) -> u64 = "malloc"
+    fn copy_in(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy"
+    fn become(path: u64, @ptr args: [u64], @ptr env: [u64]) -> i32 = "execve"
+}
+
+// These have the same number on both processors.
+priv const LANDLOCK_CREATE: i64 = 444
+priv const LANDLOCK_ADD: i64 = 445
+priv const LANDLOCK_RESTRICT: i64 = 446
+priv const CLOSE_RANGE: i64 = 436
+priv const PR_SET_NO_NEW_PRIVS: u64 = 38
+
+/// The numbers of system calls on one processor, and what the kernel calls it.
+priv struct Calls {
+    machine: u32
+    seccomp: i64
+    prctl: i64
+    openat: u32
+    prlimit: u32
+    fcntl: u32
+    /// Fine whatever they're given: read, write, close, fstat or newfstatat, mmap, mprotect, munmap, mremap, madvise, brk,
+    /// lseek, pread64, readv, writev, rt_sigaction, rt_sigprocmask, rt_sigreturn, sigaltstack, execve, arch_prctl, set_tid_address, set_robust_list, rseq, futex, getrandom, clock_gettime,
+    /// getpid, gettid, exit and exit_group.
+    ///
+    /// `execve` is for the start. What a plugin then becomes is still confined.
+    free: Vec<u32>
+}
+
+priv fn calls_of(machine: str) -> Option<Calls> {
+    match machine {
+        "x86_64" => .Some(Calls { machine: 0xC000003E, seccomp: 317, prctl: 157, openat: 257, prlimit: 302, fcntl: 72,
+            free: [0, 1, 3, 5, 262, 9, 10, 11, 25, 28, 12, 8, 17, 19, 20, 13, 14, 15, 131, 59, 158, 218, 273, 334, 202, 318, 228, 39, 186, 60, 231] })
+        "aarch64" => .Some(Calls { machine: 0xC00000B7, seccomp: 277, prctl: 167, openat: 56, prlimit: 261, fcntl: 25,
+            free: [63, 64, 57, 80, 79, 222, 226, 215, 216, 233, 214, 62, 67, 65, 66, 134, 135, 139, 132, 221, 96, 99, 293, 98, 278, 113, 172, 178, 93, 94] })
+        _ => .None
+    }
+}
+
+priv fn put(mut out: Vec<u8>, n: u64, bytes: u64) { for i in 0..bytes { out.push(((n >> (i * 8)) & 0xFF).to_u8()) } }
+
+/// One instruction of a filter. `yes` and `no` are how many to pass over next.
+priv fn step(mut out: Vec<u8>, code: u64, yes: u64, no: u64, k: u32) { put(mut out, code, 2); put(mut out, yes, 1); put(mut out, no, 1); put(mut out, k.to_u64(), 4) }
+
+priv const LOAD: u64 = 0x20
+priv const EQUAL: u64 = 0x15
+priv const AT_LEAST: u64 = 0x35
+priv const ANY_BIT: u64 = 0x45
+priv const RETURN: u64 = 0x06
+priv const ALLOW: u32 = 0x7FFF0000
+priv const KILL: u32 = 0x80000000
+/// As if the kernel didn't have it (ENOSYS), which the C library can deal with where it's only trying something newer.
+priv const REFUSE: u32 = 0x00050026
+
+/// The filter the kernel runs at each system call. It sees the number at 0, the processor at 4, and the arguments from 16,
+/// each 8 bytes with the lower half first.
+priv fn filter_for(calls: Calls) -> Vec<u8> {
+    let f: Vec<u8> = []
+    // Another processor's calls, as 32-bit ones are, have other numbers. So have those from 0x40000000 (x32).
+    step(mut f, LOAD, 0, 0, 4)
+    step(mut f, EQUAL, 1, 0, calls.machine)
+    step(mut f, RETURN, 0, 0, KILL)
+    step(mut f, LOAD, 0, 0, 0)
+    step(mut f, AT_LEAST, 0, 1, 0x40000000)
+    step(mut f, RETURN, 0, 0, KILL)
+    for nr in calls.free {
+        step(mut f, EQUAL, 0, 1, nr)
+        step(mut f, RETURN, 0, 0, ALLOW)
+    }
+    // Opening, but only to read: no writing, creating, emptying, adding to or unnamed files, and no O_PATH, which Landlock
+    // lets through.
+    step(mut f, EQUAL, 0, 4, calls.openat)
+    step(mut f, LOAD, 0, 0, 32)
+    step(mut f, ANY_BIT, 0, 1, 0x600643)
+    step(mut f, RETURN, 0, 0, REFUSE)
+    step(mut f, RETURN, 0, 0, ALLOW)
+    // Its own limits, which only go down, and not another process's.
+    step(mut f, EQUAL, 0, 4, calls.prlimit)
+    step(mut f, LOAD, 0, 0, 16)
+    step(mut f, EQUAL, 1, 0, 0)
+    step(mut f, RETURN, 0, 0, REFUSE)
+    step(mut f, RETURN, 0, 0, ALLOW)
+    // Looking at what's open (F_GETFD, F_SETFD and F_GETFL). Others can have signals sent to another process.
+    step(mut f, EQUAL, 0, 4, calls.fcntl)
+    step(mut f, LOAD, 0, 0, 24)
+    step(mut f, AT_LEAST, 0, 2, 1)
+    step(mut f, AT_LEAST, 1, 0, 4)
+    step(mut f, RETURN, 0, 0, ALLOW)
+    step(mut f, RETURN, 0, 0, REFUSE)
+    f
+}
+
+priv const EXECUTE: u64 = 1
+priv const READ_FILE: u64 = 4
+
+/// Everything to do with files that this kernel's Landlock can refuse, by its version.
+priv fn file_rights(version: i64) -> u64 {
+    let bits = if version >= 9 { 17u64 } else if version >= 5 { 16 } else if version >= 3 { 15 } else if version == 2 { 14 } else { 13 }
+    (1u64 << bits) - 1
+}
+
+/// Memory with `bytes` in it, or 0. It's never given back, as what needs it is the last thing this process does.
+priv fn placed(bytes: [u8]) -> u64 needs { Kernel } {
+    let at = Kernel.get_memory(bytes.len())
+    if at != 0 { let _ = Kernel.copy_in(at, bytes, bytes.len()) }
+    at
+}
+
+/// The same for text, with the zero C wants after it.
+priv fn placed_text(text: str) -> u64 needs { Kernel } {
+    let bytes = std.bytes.of_str(text)
+    bytes.push(0)
+    placed(bytes)
+}
+
+/// Closes everything goblin has open but for the plugin's input and answer, or returns false. This is for macOS, as Linux has
+/// a call for it. The limit on how many may be open isn't a good end to count to, as it can be huge.
+priv fn closed_the_rest() -> bool needs { std.sys.Fs, Kernel } {
+    let open = std.sys.Fs.list("/dev/fd") catch { std.sys.IoError { .. } => return false }
+    for f in open {
+        let fd = std.num.parse_u64(f.name) ?? 0
+        // The one for this list is closed by now, so this doesn't look at what comes back.
+        if fd > 2 && fd < 0x7FFFFFFF { let _ = Kernel.close(fd.to_i32()) }
+    }
+    true
+}
+
+/// Limits what this process may use, or returns false. Limits that are lower already stay as they are.
+priv fn limited() -> bool needs { Kernel } {
+    // Memory is all of its addresses on Linux, as the limit for data leaves out shared memory and the stack. macOS only has
+    // the one for data, and doesn't mind much about that. Then seconds of work, core files, and the size of files.
+    let memory = if std.os.linux() { 9i32 } else { 2 }
+    for (which, most) in [(memory, MAX_MEMORY), (0, MAX_SECONDS), (4, 0), (1, 0)] {
+        let both: Vec<u64> = [0, 0]
+        if Kernel.limits(which, mut both) < 0 { return false }
+        let less: Vec<u64> = [std.num.min(both[0], most), std.num.min(both[1], most)]
+        if Kernel.limit(which, less) < 0 { return false }
+    }
+    true
+}
+
+/// Becomes the program `args` starts with, without any environment variables. Only returns if it can't, with why.
+priv fn become(args: Vec<str>) -> str needs { Kernel } {
+    let list: Vec<u64> = []
+    for a in args {
+        let at = placed_text(a)
+        if at == 0 { return "it can't be confined here: no memory" }
+        list.push(at)
+    }
+    let path = list[0]
+    list.push(0)
+    let nothing: Vec<u64> = [0]
+    let _ = Kernel.become(path, list, nothing)
+    "it couldn't be started"
+}
+
+/// Gives up everything but what a plugin needs and becomes the one at `path`. Only returns if it can't, with why.
+pub fn become_plugin(path: str, what: str) -> str needs { std.sys.Fs, std.os.Libc, Kernel } {
+    if !std.os.linux() {
+        if !closed_the_rest() { return "it can't be confined here: no /dev/fd" }
+        if !limited() { return "it can't be confined here: no limits" }
+        return become(["/usr/bin/sandbox-exec", "-D", "PLUGIN=$path", "-p", PROFILE.clone(), path.clone(), what.clone()])
+    }
+    let names: Vec<u8> = Vec.filled<u8>(390, 0)
+    if Kernel.uname(mut names) < 0 { return "it can't be confined here: no uname" }
+    // The fifth of six names of 65 bytes each.
+    let end = 260u64
+    while end < 325 && names[end] != 0 { end += 1 }
+    let machine = lossy(names.view_of()[260..end])
+    let .Some(calls) = calls_of(machine) else { return "it can't be confined on $machine" }
+
+    // Nothing goblin has open is for a plugin, but for its input and answer.
+    if Kernel.call(CLOSE_RANGE, 3, 0xFFFFFFFF, 0, 0) < 0 { return "it can't be confined here: that takes Linux 5.13" }
+    if Kernel.call_five(calls.prctl, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 { return "it can't be confined here: no no_new_privs" }
+
+    let version = Kernel.call(LANDLOCK_CREATE, 0, 0, 1, 0)
+    if version < 1 { return "it can't be confined here: Linux has no Landlock, or it's off" }
+    let attr: Vec<u8> = []
+    put(mut attr, file_rights(version), 8)
+    let ruleset = Kernel.call_with(LANDLOCK_CREATE, attr, 8, 0)
+    if ruleset < 0 { return "it can't be confined here: no Landlock rules" }
+    // Those that aren't there are left out. The last one is NixOS's.
+    for place in [path.clone(), "/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache", "/nix/store"] {
+        // O_PATH and O_CLOEXEC.
+        let fd = std.os.Libc.open(place, 0x280000, 0) catch { std.os.Errno { .. } => { if place == path { return "it couldn't be opened" }; continue } }
+        let rule: Vec<u8> = []
+        put(mut rule, if place == "/etc/ld.so.cache" { READ_FILE } else { READ_FILE | EXECUTE }, 8)
+        put(mut rule, fd.to_u64(), 4)
+        if Kernel.add_rule(LANDLOCK_ADD, ruleset.to_u64(), 1, rule, 0) < 0 { return "it can't be confined here: no Landlock rule for $place" }
+    }
+    if Kernel.call(LANDLOCK_RESTRICT, ruleset.to_u64(), 0, 0, 0) < 0 { return "it can't be confined here: Landlock refused" }
+
+    // How many instructions there are, and where.
+    let filter = filter_for(calls)
+    let at = placed(filter)
+    let program: Vec<u8> = []
+    put(mut program, filter.len() / 8, 8)
+    put(mut program, at, 8)
+    let program_at = placed(program)
+    if at == 0 || program_at == 0 { return "it can't be confined here: no memory" }
+    if !limited() { return "it can't be confined here: no limits" }
+    // SECCOMP_SET_MODE_FILTER, for every thread there is.
+    if Kernel.call(calls.seccomp, 1, 1, program_at, 0) != 0 { return "it can't be confined here: no seccomp" }
+
+    become([path.clone(), what.clone()])
+}

@@ -65,19 +65,34 @@ test "commands" {
     assert why_not(["goblin 6", "what", "1", "a"]).contains("broken") && why_not(["goblin 6", "command", "3", "a", "words", ""]).contains("broken") && why_not(["goblin 6", "syntax", "2", "a"]).contains("broken")
 }
 
+/// The goblin that `build.sh` has built, to confine plugins with. These tests aren't goblin.
+pub fn built_goblin() -> str needs { std.sys.Fs } { std.sys.Fs.resolve("goblin") catch { std.sys.IoError { .. } => "" } }
+
+test "a plugin is confined, or not started" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        if !std.sys.Fs.exists("goblin")? { return }
+        // A program that's fine by itself, but reads a file and isn't in a place plugins may start others from.
+        assert try { ask(["/bin/cat", "/etc/passwd"], [], PLUGIN_TIMEOUT_NS, true)?.len() > 0 } catch { PluginFault { .. } => false }
+        assert try { let _ = ask_plugin(built_goblin(), "/bin/cat", "/etc/passwd", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { .. } => true }
+        assert try { let _ = ask_plugin(built_goblin(), "/nothing/here", "run", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { why } => why.starts_with("it couldn't be ") }
+        // Without what confines it, nothing runs.
+        assert try { let _ = ask_plugin("/nothing/goblin", "/bin/echo", "hi", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { .. } => true }
+    }
+}
+
 /// Stands in for a plugin.
 priv fn script(text: str) -> str needs { std.sys.Process } {
-    try { lossy(ask_plugin("/bin/sh", text, [], PLUGIN_TIMEOUT_NS)?) } catch { PluginFault { why } => "fault: $why" }
+    try { lossy(ask(["/bin/sh", text.clone()], [], PLUGIN_TIMEOUT_NS, true)?) } catch { PluginFault { why } => "fault: $why" }
 }
 
 test "starting a plugin that isn't one" {
     provide { std.sys.SystemProcess } {
         // `sh nothing-here` stops with a code of its own.
         assert script("nothing-here").starts_with("fault: it stopped with code")
-        assert (try { let _ = ask_plugin("/nothing/here", "run", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
+        assert (try { let _ = ask(["/nothing/here"], [], PLUGIN_TIMEOUT_NS, true)?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
         // One that never reads what it is given.
         let much: Vec<u8> = Vec.filled<u8>(1000000, 'x')
-        assert (try { ask_plugin("/bin/echo", "hi", much, PLUGIN_TIMEOUT_NS)?.len() == 3 } catch { PluginFault { .. } => false })
+        assert (try { ask(["/bin/echo", "hi"], much, PLUGIN_TIMEOUT_NS, true)?.len() == 3 } catch { PluginFault { .. } => false })
     }
 }
 
@@ -85,7 +100,7 @@ test "colours from a plugin" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         // Needs `plugins/build.sh` to have been run.
         if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
-        let all = Plugins.new("plugins/build")
+        let all = Plugins.new("plugins/build", built_goblin())
         let e = Editor.new([])
         e.path = "a.roc"
         assert letters(e.plugin_tones(mut all, std.bytes.of_str("if x\n\"\u{e9}\" # c\n"))) == "kk...ssss.###.."
@@ -178,7 +193,7 @@ priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs,
     let e = Editor.new(std.bytes.of_str(text))
     e.path = name.clone()
     let d = Disk {}
-    let plugins = Plugins.new("plugins/build")
+    let plugins = Plugins.new("plugins/build", built_goblin())
     let clipboard = Clipboard {}
     let grammar = Grammar { dir: "runtime/grammars" }
     for k in parse_keys(keys) {
@@ -223,7 +238,7 @@ test "increment and reflow" {
 test "a plugin isn't given bytes that aren't text" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let e = Editor.new([0xFF, 'a', '\n'])
-        let all = Plugins.new("plugins/build")
+        let all = Plugins.new("plugins/build", built_goblin())
         e.run_plugin(mut all, "comment", "", 1, "\"")
         assert e.text() == [0xFF, 'a', '\n'] && e.is_error
         e.run_plugin(mut all, "bogus", "", 1, "\"")
@@ -235,16 +250,16 @@ test "a plugin that can't be read doesn't hide the others" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
         let dir = "plugins/build/test-dir"
-        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS)?
-        let all = Plugins.new(dir)
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        let all = Plugins.new(dir, built_goblin())
         all.refresh()
-        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         assert all.loaded.len() == 2 && all.loaded[0].path.ends_with("b.plugin")
     }
 }
 
 test "two plugins with the same command" {
-    let all = Plugins.new("p")
+    let all = Plugins.new("p", "")
     let sort = PluginCommand { name: "sort", gets: .Selections }
     let shout = PluginCommand { name: "shout", gets: .Selections }
     all.loaded = [
@@ -260,8 +275,8 @@ test "running a command that two plugins have says so" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
         let dir = "plugins/build/test-shared"
-        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS)?
-        let all = Plugins.new(dir)
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        let all = Plugins.new(dir, built_goblin())
         let e = Editor.new(std.bytes.of_str("b\na\n"))
         e.select([Range.new(0, 4)], 0)
         e.run_plugin(mut all, "sort", "", 1, "\"")
@@ -269,7 +284,7 @@ test "running a command that two plugins have says so" {
         // As every key does.
         e.keys("<esc>")
         e.run_plugin(mut all, "shout", "", 1, "\"")
-        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         assert lossy(e.text()) == "A\nB\n"
         assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"
         assert e.status == "shout is from a.plugin, but also in b.plugin" && !e.is_error

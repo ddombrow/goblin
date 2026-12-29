@@ -20,6 +20,7 @@ case "${1:-}" in
     test)
         ./blood test
         plugins/check_tests.sh
+        plugins/check_confined.sh
         if command -v roc >/dev/null; then for f in plugins/*.roc; do roc test "$f"; done; fi ;;
     install)
         config=${XDG_CONFIG_HOME:-$HOME/.config}/goblin
