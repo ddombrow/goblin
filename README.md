@@ -80,10 +80,15 @@ and Python's, need that scanner written in Blood first. The package stops at the
 `src/syntax.blood` parses in pieces, starting again after each one, and after a change only the pieces it could have
 affected.
 
-Plugins can colour other languages: `plugins/roc-syntax.roc` does it for Roc. Such a plugin lists file `extensions` and
-has a `highlight` function from one line to spans of it, on the platform `plugins/platform/highlighter.roc`. It only
-sees the lines on screen, one at a time, so it can't follow strings or comments that go on over several lines. One that
-fails or takes over half a second is switched off until it's rebuilt.
+Plugins can colour other languages. Such a plugin lists file `extensions` and has a `highlight` function from one line
+to spans of it, on the platform `plugins/platform/highlighter.roc`. It only sees the lines on screen, one at a time, so
+it can't follow strings or comments that go on over several lines. One that fails or takes over half a second is
+switched off until it's rebuilt.
+
+On the platform `plugins/platform/language.roc` a plugin also has a function `parts`, which makes the keys that select
+by syntax (`A-o` and the like) work. It gets the whole file and returns the parts it consists of, in any order: from
+which byte up to which, and whether it's `named` or just a bracket or a comma. goblin works out which is in which. It's
+only asked when one of those keys is pressed, and then has two seconds. `plugins/roc-syntax.roc` does both for Roc.
 
 `tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
 repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.

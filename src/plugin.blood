@@ -4,7 +4,7 @@
 namespace goblin
 
 /// What `plugins/host` says first. It changes with what crosses over.
-priv const HELLO: str = "goblin 3"
+priv const HELLO: str = "goblin 4"
 /// How long a plugin gets before it is stopped.
 priv const PLUGIN_TIMEOUT_NS: u64 = 2000000000
 /// The same for colours, which are wanted at every change.
@@ -26,6 +26,8 @@ pub struct Plugin {
     pub commands: Vec<PluginCommand>
     /// The file endings it has colours for.
     pub syntaxes: Vec<str> = []
+    /// The ones it can also say what they consist of for.
+    pub trees: Vec<str> = []
     /// Why it couldn't be used, if it couldn't.
     pub problem: str = ""
 }
@@ -36,6 +38,9 @@ pub struct Plugins {
     /// The last colours asked for, and what they were for.
     priv tones: Vec<Tone> = []
     priv tones_of: str = ""
+    /// The same for what a file consists of. The numbers are of its text.
+    given: Given = Given {}
+    priv given_of: Option<(str, i64, u32, u64)> = .None
 }
 
 pub struct PluginFault { pub why: str }
@@ -133,7 +138,7 @@ pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
 }
 
 /// Reads what a plugin says about itself.
-pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
+pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
     if list.len() == 0 || list[0] != HELLO { fail PluginFault { why: "it was built for another version of goblin" } }
     let out: Vec<PluginCommand> = []
     for i in 1..list.len() {
@@ -141,6 +146,7 @@ pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>) -> Vec<PluginComm
         if c.starts_with("lines ") { out.push(PluginCommand { name: c[6..c.len()].clone(), on_lines: true }) }
             else if c.starts_with("selections ") { out.push(PluginCommand { name: c[11..c.len()].clone(), on_lines: false }) }
             else if c.starts_with("syntax ") { syntaxes.push(c[7..c.len()].clone()) }
+            else if c.starts_with("parts ") { trees.push(c[6..c.len()].clone()) }
             else { fail PluginFault { why: "it returned a broken command" } }
     }
     out
@@ -166,7 +172,7 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
 
 priv fn inspect(path: str, modified: i64) -> Plugin needs { std.sys.Process } {
     let p = Plugin { path: path.clone(), modified, commands: [] }
-    try { p.commands = decode_commands(unpack(ask_plugin(path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes)? } catch { PluginFault { why } => p.problem = why }
+    try { p.commands = decode_commands(unpack(ask_plugin(path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes, mut p.trees)? } catch { PluginFault { why } => p.problem = why }
     p
 }
 
@@ -256,10 +262,12 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
         let wanted = "${all.loaded[i].path} ${all.loaded[i].modified} $text"
         if all.tones_of == wanted { return all.tones.clone() }
         let lines: Vec<str> = []
-        for l in text.split("\n") { lines.push("$l") }
+        // Then the lines, after what's wanted of them.
+        let input: Vec<str> = ["colours"]
+        for l in text.split("\n") { lines.push("$l"); input.push("$l") }
         let out: Vec<Tone> = []
         try {
-            let answers = unpack(ask_plugin(all.loaded[i].path, "run", pack(lines), TONES_TIMEOUT_NS)?)?
+            let answers = unpack(ask_plugin(all.loaded[i].path, "run", pack(input), TONES_TIMEOUT_NS)?)?
             if answers.len() != lines.len() { fail PluginFault { why: "it returned ${answers.len()} lines for ${lines.len()}" } }
             for k in 0..lines.len() {
                 let given = std.bytes.of_str(answers[k])
@@ -288,6 +296,50 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
         return out
     }
     []
+}
+
+/// Reads what a plugin says is in a line of its answer: whether it's named, and from where up to where it is
+/// in `text`. It has to be whole characters.
+priv fn decode_part(line: str, text: str) -> (u64, u64, bool) fails { PluginFault } {
+    let space = line.rfind(" ") ?? 0
+    if space > 2 && (line.starts_with("0 ") || line.starts_with("1 ")) {
+        let from = std.num.parse_u64(line[2..space]) ?? text.len()
+        let to = std.num.parse_u64(line[space + 1..line.len()]) ?? 0
+        if from < to && to <= text.len() && text.byte(from) & 0xC0 != 0x80 && (to == text.len() || text.byte(to) & 0xC0 != 0x80) { return (from, to, line.starts_with("1")) }
+    }
+    fail PluginFault { why: "it returned a broken part" }
+}
+
+/// Makes `given` what the open file consists of, unless it already is. False if there's no plugin for files like it.
+pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
+    let dot = e.path.rfind(".") ?? return false
+    let ending = e.path[dot + 1..e.path.len()].clone()
+    all.refresh()
+    for p in all.loaded {
+        if !p.trees.contains(ending) { continue }
+        let wanted = (p.path.clone(), p.modified, e.root, e.age)
+        if all.given_of == .Some(wanted.clone()) { return true }
+        let raw = e.text()
+        let text = lossy(raw)
+        let found: Vec<(u64, u64, bool)> = []
+        for line in unpack(ask_plugin(p.path, "run", pack(["parts", text.clone()]), PLUGIN_TIMEOUT_NS)?)? { found.push(decode_part(line, text)?) }
+        if text.len() != raw.len() {
+            // Where each byte of the text is in the file, as one that isn't UTF-8 became three.
+            let own: Vec<u64> = []
+            let k = 0u64
+            while k < raw.len() {
+                let c = decode(raw[k..raw.len()])
+                for b in 0..if c.code == 0xFFFD { 3 } else { c.len } { own.push(k + std.num.min(b, c.len)) }
+                k += c.len
+            }
+            own.push(k)
+            for i in 0..found.len() { found[i] = (own[found[i].0], own[found[i].1], found[i].2) }
+        }
+        all.given = Given.new(raw.len(), found)
+        all.given_of = .Some(move wanted)
+        return true
+    }
+    false
 }
 
 pub fn Editor.selected_spans(e: Editor) -> Vec<(u64, u64)> {
