@@ -89,11 +89,13 @@ test "colours from a plugin" {
 }
 
 test "a part from a plugin" {
-    assert decode_part("1 2 10", "0123456789")? == (2, 10, true) && decode_part("0 0 1", "0123456789")? == (0, 1, false)
-    for bad in ["", "1", "1 2", "1 2 11", "1 3 3", "1 4 3", "1 a 3", "1 2 b", "12 3", "x 0 1", "2 0 1", "\u{e9} 0 1", "\u{65e5} 0 1"] { assert (try { let _ = decode_part(bad, "0123456789")?; false } catch { PluginFault { .. } => true }) }
+    assert decode_part("named 2 10", "0123456789")? == (2, 10, "named") && decode_part("+f 0 1", "0123456789")? == (0, 1, "+f")
+    for bad in ["", "mark", "mark 2", "mark 2 11", "mark 3 3", "mark 4 3", "mark a 3", "mark 2 b", "12 3", "x 0 1", "+x 0 1", "f 0 1", "+ 0 1", " 0 1", "\u{e9} 0 1"] {
+        assert (try { let _ = decode_part(bad, "0123456789")?; false } catch { PluginFault { .. } => true })
+    }
     // Not half a character.
-    assert decode_part("1 1 3", "a\u{e9}b")? == (1, 3, true)
-    for bad in ["1 0 2", "1 2 3", "1 2 4"] { assert (try { let _ = decode_part(bad, "a\u{e9}b")?; false } catch { PluginFault { .. } => true }) }
+    assert decode_part("text 1 3", "a\u{e9}b")? == (1, 3, "text")
+    for bad in ["text 0 2", "text 2 3", "text 2 4"] { assert (try { let _ = decode_part(bad, "a\u{e9}b")?; false } catch { PluginFault { .. } => true }) }
 }
 
 test "a plugin can't replace text it has changed" {

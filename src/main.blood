@@ -165,6 +165,11 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
             .Plugin { name, arg } => e.run_plugin(mut plugins, name, arg)
             .Copy { register } => e.send_clipboard(mut clipboard, register)
             .Paste { register, cmd, count } => e.with_clipboard(clipboard, register, cmd, count)
+            .Learn { then, count } => {
+                grammar.load(mut e)
+                let known = if grammar.found.len() > 0 { grammar.found[0].known(e) } else { e.known_to_plugin(mut plugins) }
+                e.learn(move known, then.clone(), count)
+            }
             .Syntax { cmd } => {
                 grammar.load(mut e)
                 if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.select_with_plugin(mut plugins, cmd) }

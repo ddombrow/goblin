@@ -1,0 +1,210 @@
+/// What a file has in it that isn't about one place in its tree: its functions, arguments and so on, for selecting them and
+/// going to them, and where its strings and comments are, as brackets in those aren't code. After `textobject_treesitter`
+/// and `goto_treesitter_object` in Helix.
+///
+/// For comments right after each other, `ma` takes all of them, where Helix leaves out those after the one the cursor is on.
+///
+/// It's from a grammar's query or a plugin, so commands that need it leave a request, and go on once it's there.
+namespace goblin
+
+/// A command that needs to know what the file has in it.
+@derive(Eq, Show)
+pub enum Then { MatchBracket, Object { what: str, whole: bool }, SurroundDelete { what: str }, SurroundFrom { what: str }, Go { kind: u8, back: bool } }
+
+/// A function or something like it. `kind` is the key for it, and `whole` is false for just the inside.
+@derive(Copy, Eq, Show)
+pub struct Thing { pub from: u64, pub to: u64, pub kind: u8, pub whole: bool }
+
+/// A string or a comment, or with `is_code` something in a string that's code again. `up` is the one it's in, if any.
+@derive(Copy, Eq, Show)
+pub struct Region { pub from: u64, pub to: u64, pub is_code: bool, pub up: Option<u64> = .None }
+
+pub struct Known {
+    /// The text and the name of the file it was for.
+    of: Option<(u32, u64, str)> = .None
+    pub has_tree: bool = false
+    /// By where they start, and then the longest first.
+    pub things: Vec<Thing> = []
+    pub regions: Vec<Region> = []
+}
+
+pub fn Known.new(things: Vec<Thing>, regions: Vec<Region>) -> Known {
+    let k = Known { has_tree: true, things: things.clone(), regions: regions.clone() }
+    k.things.sort_by { a, b => a.from.cmp(b.from).then(b.to.cmp(a.to)) }
+    k.regions.sort_by { a, b => a.from.cmp(b.from).then(b.to.cmp(a.to)) }
+    let around: Option<u64> = .None
+    for i in 0..k.regions.len() {
+        while around is .Some(a) { if k.regions[a].to > k.regions[i].from { break }; around = k.regions[a].up }
+        k.regions[i].up = around
+        around = .Some(i)
+    }
+    k
+}
+
+/// What a capture in a query is for. `None` for one goblin has no key for.
+priv fn thing_kind(capture: str) -> Option<(u8, bool)> {
+    let dot = capture.find(".") ?? return .None
+    let whole: bool = match capture[dot + 1..capture.len()] { "around" => true, "inside" => false, _ => return .None }
+    let kind: u8 = match capture[0..dot] {
+        "function" => 'f'
+        "class" => 't'
+        "parameter" => 'a'
+        "comment" => 'c'
+        "test" => 'T'
+        "entry" => 'e'
+        _ => return .None
+    }
+    .Some((kind, whole))
+}
+
+priv fn kind_name(kind: u8) -> str { match kind { 'f' => "function", 't' => "type", 'a' => "argument", 'c' => "comment", 'T' => "test", _ => "entry" } }
+
+pub fn is_kind(what: str) -> bool { match what { "f" | "t" | "a" | "c" | "T" | "e" => true, _ => false } }
+
+/// What the grammar's query finds in the open file.
+pub fn Syntax.known(mut x: Syntax, e: Editor) -> Known {
+    x.update(e)
+    if x.pieces.len() == 0 { return Known {} }
+    let things: Vec<Thing> = []
+    let regions: Vec<Region> = []
+    let names: Vec<str> = []
+    for i in 0..tree_sitter.query_capture_count(x.objects) { names.push(lossy(tree_sitter.query_capture_name(x.objects, tree_sitter.CaptureId.from_u32(i)))) }
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
+    let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
+    for i in 0..x.pieces.len() {
+        let p = x.pieces[i]
+        let src = x.text.view_of()[p.from..x.text.len()]
+        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        while tree_sitter.query_cursor_next_match(mut x.cursor, x.objects, p.tree, x.lang) is .Some(m) {
+            let captures = tree_sitter.query_cursor_captures(x.cursor, m)
+            if !tree_sitter.query_eval_text_predicates(x.objects, m.pattern, captures, src, mut x.object_patterns) { continue }
+            // One that's there several times, such as for an argument and its comma, is for all of it.
+            let found: Vec<(u64, u64, u64)> = []
+            for c in captures {
+                let from = p.from + c.node.start_byte.to_u64()
+                let to = p.from + c.node.end_byte.to_u64()
+                let is_new = true
+                for k in 0..found.len() { if found[k].0 == c.capture.index() { found[k] = (found[k].0, std.num.min(found[k].1, from), std.num.max(found[k].2, to)); is_new = false } }
+                if is_new { found.push((c.capture.index(), from, to)) }
+            }
+            for (capture, from, to) in found {
+                // What the parser was given to start with isn't in the file, and what's after the piece is read again.
+                if from < p.shown || to > p.to || from >= to { continue }
+                let name = names[capture]
+                if name == "text" || name == "code" { regions.push(Region { from, to, is_code: name == "code" }) }
+                    else if thing_kind(name) is .Some((kind, whole)) { things.push(Thing { from, to, kind, whole }) }
+            }
+        }
+    }
+    Known.new(things, regions)
+}
+
+/// Does `then`, now if it's known what the file has in it, or else once it is.
+pub fn Editor.look(mut e: Editor, move then: Then) {
+    // Without a name there's nothing to go by.
+    if e.path == "" { e.known = Known {} } else if e.known.of != .Some((e.root, e.age, e.path.clone())) { e.requests.push(.Learn { then: move then, count: e.count }); return }
+    match then {
+        .MatchBracket => e.match_bracket()
+        .Object { what, whole } => e.select_object(what, whole)
+        .SurroundDelete { what } => e.surround_delete(what)
+        .SurroundFrom { what } => if e.surround_choose(what) { e.wait = .SurroundTo }
+        .Go { kind, back } => e.go_to_thing(kind, back)
+    }
+}
+
+/// Takes in what the file has in it, and does what that was needed for.
+pub fn Editor.learn(mut e: Editor, move known: Known, move then: Then, count: u64) {
+    e.known = move known
+    e.known.of = .Some((e.root, e.age, e.path.clone()))
+    e.count = count
+    e.look(move then)
+    e.count = 0
+    if e.mode != .Insert { e.commit() }
+}
+
+priv fn Editor.has_things(mut e: Editor) -> bool {
+    if !e.known.has_tree && !e.is_error { e.say(if e.store.len(e.root) > SYNTAX_MAX { "the file is too big for that" } else { "there's no grammar for this file" }) }
+    e.known.has_tree
+}
+
+/// Selects the smallest thing of a kind around each cursor, or only the inside of it.
+pub fn Editor.select_thing(mut e: Editor, kind: u8, whole: bool) {
+    if !e.has_things() { return }
+    let all: Vec<Thing> = []
+    for t in e.known.things { if t.kind == kind && t.whole == whole { all.push(t) } }
+    let out: Vec<Range> = []
+    // The ones that have started and not ended yet. The cursors are in order.
+    let open: Vec<Thing> = []
+    let next = 0u64
+    let any = false
+    for r in e.selection.ranges {
+        let at = r.cursor(e.store, e.root)
+        while next < all.len() && all[next].from <= at { open.push(all[next]); next += 1 }
+        let left: Vec<Thing> = []
+        let best: Option<Thing> = .None
+        for t in open {
+            if t.to <= at { continue }
+            left.push(t)
+            if best is .Some(b) { if t.to - t.from < b.to - b.from { best = .Some(t) } } else { best = .Some(t) }
+        }
+        open = move left
+        out.push(if best is .Some(t) { any = true; Range.new(t.from, t.to) } else { r })
+    }
+    if !any { e.say("no ${kind_name(kind)} here"); return }
+    e.select(out, e.selection.primary)
+}
+
+/// Goes to the next thing of a kind, or the one before, and selects it.
+pub fn Editor.go_to_thing(mut e: Editor, kind: u8, back: bool) {
+    if !e.has_things() { return }
+    let all: Vec<(u64, u64)> = []
+    for t in e.known.things { if t.kind == kind && t.whole { all.push((t.from, t.to)) } }
+    // Going back it's by where they end.
+    if back { all.sort_by { a, b => a.1.cmp(b.1).then(b.0.cmp(a.0)) } }
+    let out: Vec<Range> = []
+    let any = false
+    for r in e.selection.ranges {
+        // Each time as if the key was pressed again. In Helix a count goes into what it just went to when going back.
+        let now = r
+        for _ in 0..std.num.max(e.count, 1) {
+            let at = now.cursor(e.store, e.root)
+            let low = 0u64
+            let high = all.len()
+            while low < high {
+                let mid = (low + high) / 2
+                // One that ends right where the cursor is counts as before it, unlike in Helix.
+                if if back { all[mid].1 > at } else { all[mid].0 > at } { high = mid } else { low = mid + 1 }
+            }
+            if back { if low == 0 { break }; low -= 1 } else if low == all.len() { break }
+            now = if back { Range.new(all[low].1, all[low].0) } else { Range.new(all[low].0, all[low].1) }
+        }
+        if is_same_range(now, r) { out.push(r); continue }
+        any = true
+        // Extending keeps the character it started from, which Helix drops when that turns it around.
+        out.push(if e.mode == .Select { r.put_cursor(e.store, e.root, if now.to() <= r.anchor { now.from() } else { e.store.prev_grapheme(e.root, now.to()) }, true) } else { now })
+    }
+    if !any { e.say("no ${if back { "previous" } else { "next" }} ${kind_name(kind)}"); return }
+    let _ = e.save_jump()
+    e.select(out, e.selection.primary)
+}
+
+priv fn is_same_range(a: Range, b: Range) -> bool { a.anchor == b.anchor && a.head == b.head }
+
+/// The string, comment or code in a string that `at` is in, but not in another in it.
+pub fn Known.region_at(k: Known, at: u64) -> Option<u64> {
+    let low = 0u64
+    let high = k.regions.len()
+    while low < high { let mid = (low + high) / 2; if k.regions[mid].from <= at { low = mid + 1 } else { high = mid } }
+    let i: Option<u64> = if low > 0 { .Some(low - 1) } else { .None }
+    while i is .Some(x) { if k.regions[x].to > at { break }; i = k.regions[x].up }
+    i
+}
+
+/// The text with blanks for strings and comments.
+pub fn Known.only_code(k: Known, text: [u8]) -> Vec<u8> {
+    let out = text.to_vec()
+    for r in k.regions { for i in r.from..r.to { out[i] = if r.is_code { text[i] } else { ' ' } } }
+    out
+}
+
+pub fn Editor.is_code(e: Editor) -> bool { language_of(e.path) != "" || e.known.has_tree }

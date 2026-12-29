@@ -1,6 +1,6 @@
 /// What Roc needs from its host, and lists of strings in and out.
 ///
-///     PLUGIN commands         writes "goblin 4" and then the plugin's commands
+///     PLUGIN commands         writes "goblin 5" and then the plugin's commands
 ///     PLUGIN run              reads a command and its texts, writes the actions
 ///
 /// A list is each string's length (4 bytes, little-endian) followed by its bytes. goblin starts a
@@ -8,7 +8,7 @@
 namespace plugin_host
 
 /// goblin checks this. Change it here and in `src/plugin.blood` when what crosses over changes.
-priv const HELLO: str = "goblin 4"
+priv const HELLO: str = "goblin 5"
 /// More memory than this and Roc is told there is none.
 priv const MAX_MEMORY: u64 = 536870912
 priv const RLIMIT_DATA: i32 = 2

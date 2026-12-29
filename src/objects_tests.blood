@@ -1,0 +1,87 @@
+namespace goblin
+
+priv const C_CODE: str = "// a (\n// b\nint f(int a, char *b) {\n  return g(a, \"x) (y\", ')');\n}\n\nstruct s { int x; };\nint v[] = {1, 2};\n"
+
+/// What `keys` select in the file `name` where that isn't what's wanted, for each of `cases`.
+priv fn wrong(name: str, text: str, cases: Vec<(str, str)>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let out = ""
+    for (keys, wanted) in cases {
+        let got = selected_in(name, text, keys)
+        if got != wanted { out = "$out$keys: $got, not $wanted\n" }
+    }
+    out
+}
+
+test "functions and the like as objects" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert wrong("a.c", C_CODE, [("/return<ret>mif", "[{\n  return g(a, \"x) (y\", ')');\n}]"), ("/char<ret>maa", "[char *b]"), ("/int a<ret>maa", "[int a,]"), ("/int a<ret>mia", "[int a]"),
+            ("mac", "[// a (\n// b]"), ("mic", "[// a (]"), ("/int x<ret>mat", "[struct s { int x; }]"), ("/2<ret>mae", "[2]"),
+            // For each cursor, and nothing for one that isn't in any.
+            ("%s[12]<ret>mae", "[1][2]"), ("%sreturn|v\\[<ret>maf", "[int f(int a, char *b) {\n  return g(a, \"x) (y\", ')');\n}][v[]"),
+            ("]f", "[int f(int a, char *b) {\n  return g(a, \"x) (y\", ')');\n}]"), ("ge[f", "<int f(int a, char *b) {\n  return g(a, \"x) (y\", ')');\n}]"), ("]a", "[int a,]"), ("3]a", "[a,]"), ("ge2[a", "<\"x) (y\",]"),
+            ("ge]f", "[i]"), ("/char<ret>v]a", "[char *b) {\n  return g(a,]"), ("/char<ret>;v[a", "<int a, char]")]) == ""
+        // Going there can be undone.
+        assert wrong("a.c", C_CODE, [("ge[a<C-o>", "[i]")]) == ""
+        let e = Editor.new(std.bytes.of_str("a"))
+        type_keys(mut e, "mif")
+        assert e.status == "there's no grammar for this file"
+    }
+}
+
+test "a run of comments, from any line of it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let lines = "// a\n// b\n// c"
+        for name in ["a.c", "a.go", "a.js", "a.json", "a.blood"] {
+            let after = match name { "a.go" => "package a", "a.json" => "[1]", "a.blood" => "fn f() {}", _ => "f();" }
+            assert wrong(name, "$lines\n$after\n", [("mac", "[$lines]"), ("/b<ret>mac", "[$lines]"), ("/c<ret>mac", "[$lines]"), ("/b<ret>mic", "[// b]"), ("/a<ret>]c", "[a]"), ("ge[c", "<$lines]")]) == ""
+        }
+        let long = "// x y\n".repeat(3000)
+        assert wrong("a.c", "${long}int a;\n", [("9Gmac", "[${long[0..long.len() - 1]}]"), ("2999Gmac", "[${long[0..long.len() - 1]}]")]) == ""
+    }
+}
+
+test "going back to something right before the cursor" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert wrong("a.c", "f(a,b);\n", [("/b<ret>[a", "<a,]")]) == ""
+        assert wrong("a.js", "function a(){}function b(){}x\n", [("/function b<ret><A-;>;[f", "<function a(){}]"), ("/x<ret>2[f", "<function a(){}]")]) == ""
+    }
+}
+
+test "in every language" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert wrong("a.go", "package a\n\nfunc TestA(t int) {\n\tb(1, 2)\n}\n", [("/1<ret>maT", "[func TestA(t int) {\n\tb(1, 2)\n}]"), ("/1<ret>maa", "[1,]")]) == ""
+        assert wrong("a.js", "let f = (a) => b\nclass C { m() {} }\n", [("/b<ret>maf", "[(a) => b]"), ("/m<ret>mit", "[{ m() {} }]")]) == ""
+        assert wrong("a.json", "{\"a\": [1, 2]}", [("/1<ret>mae", "[1]"), ("/\\[<ret>mae", "[\"a\": [1, 2]]")]) == ""
+        let blood = "/// a\nfn f(a: u8, b: u8) -> u8 { g(a, |x| x) }\nstruct S { a: u8, b: u8 }\ntest \"t\" { f(1) }\n"
+        assert wrong("a.blood", blood, [("/g<ret>maf", "[fn f(a: u8, b: u8) -> u8 { g(a, |x| x) }]"), ("/g<ret>mif", "[{ g(a, |x| x) }]"), ("/\\| x<ret>maf", "[|x| x]"), ("/b: u<ret>maa", "[b: u8]"), ("/a:<ret>maa", "[a: u8,]"), ("/g<ret>/a<ret>maa", "[a,]"),
+            ("mac", "[/// a]"), ("/S<ret>mat", "[struct S { a: u8, b: u8 }]"), ("/S<ret>/b<ret>mit", "[{ a: u8, b: u8 }]"), ("/1<ret>maT", "[test \"t\" { f(1) }]"), ("/1<ret>miT", "[{ f(1) }]"), ("]T", "[test \"t\" { f(1) }]")]) == ""
+    }
+}
+
+test "brackets in strings and comments" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert wrong("a.c", C_CODE, [("/g\\(<ret>lmm", "[)]"), ("/a, \"<ret>;mi(", "[a, \"x) (y\", ')']"), ("/a, \"<ret><A-;>;mam", "[(a, \"x) (y\", ')')]"),
+            // From in one, those in it, then its quotes and then the code around it.
+            ("/x\\)<ret>;mi\"", "[x) (y]"), ("/x\\)<ret>;mim", "[x) (y]"), ("/x\\)<ret>;2mam", "[(a, \"x) (y\", ')')]"), ("/x<ret>mi(", "[a, \"x) (y\", ')']"), ("/x\\)<ret>;mm", "[\"]"), ("/\"x<ret><A-;>;mm", "[\"]"),
+            // On an opening bracket or quote, that pair.
+            ("/g\\(<ret>;mim", "[a, \"x) (y\", ')']"), ("/\"x<ret><A-;>;ma\"", "[\"x) (y\"]")]) == ""
+        assert wrong("a.js", "f(\"a \\\" (\", `(\u{24}{g(\")\", 1)} ]`, [2])\n", [("mmgl", "[)]"), ("/1<ret>mi(", "[\")\", 1]"), ("/1<ret>2mi(", "[\"a \\\" (\", `(\u{24}{g(\")\", 1)} ]`, [2]]"), ("/1<ret>2mim", "[g(\")\", 1)]"), ("/a<ret>mi\"", "[a \\\" (]")]) == ""
+        // Pairs in words in a comment.
+        assert wrong("a.c", "// a (b c) d\nint x;\n", [("/b<ret>mi(", "[b c]"), ("/b<ret>mdm", "[b]")]) == ""
+        // It's still like that where there are mistakes, and after a change.
+        assert wrong("a.c", "int f( { g(\")\", 1); }\nint h() { g(\")\", 2); }\n", [("/2<ret>mi(", "[\")\", 2]"), ("/2<ret>i\"(\", <esc>/2<ret>mi(", "<\")\", \"(\", 2]")]) == ""
+        // More cursors than it looks for one by one.
+        let line = "f(\"(\", 1);\n"
+        assert wrong("a.c", "// (\n${line.repeat(20)}", [("%s1<ret>mi(", "[\"(\", 1]".repeat(20))]) == ""
+        assert wrong("a.c", "f(\"(\", 1, ')');\n", [("/1<ret>mr([", "[1]")]) == ""
+    }
+}
+
+test "the same in Roc, with a plugin" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // Needs `plugins/build.sh` to have been run.
+        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
+        assert wrong("a.roc", "# a (\nf : A -> B\nf = |a, b| g(a, \"(\", [1, 2])\n\nexpect f(1)\nT : [A]\n", [("/g<ret>maf", "[f : A -> B\nf = |a, b| g(a, \"(\", [1, 2])]"), ("/g<ret>mif", "[g(a, \"(\", [1, 2])]"), ("/g<ret>/a<ret>maa", "[a,]"),
+            ("/2<ret>mae", "[2]"), ("/2<ret>mi(", "[a, \"(\", [1, 2]]"), ("mac", "[# a (]"), ("]T", "[expect f(1)]"), ("/\\[A<ret>mit", "[[A]]"), ("ge[f", "<f : A -> B\nf = |a, b| g(a, \"(\", [1, 2])]"), ("/g\\(<ret>;mm", "[)]")]) == ""
+    }
+}

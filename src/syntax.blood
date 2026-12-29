@@ -45,6 +45,9 @@ pub struct Syntax {
     /// Finds everything.
     priv every: tree_sitter.Query
     priv patterns: Patterns
+    /// Finds functions, strings and the like.
+    objects: tree_sitter.Query
+    object_patterns: Patterns
     priv tones: Vec<Tone>
     priv parser: tree_sitter.Parser
     priv cursor: tree_sitter.QueryCursor
@@ -106,6 +109,17 @@ pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } f
     let every = tree_sitter.query_new_with_key(lang, "_ @it (ERROR) @it", key())?
     let tones: Vec<Tone> = []
     for i in 0..tree_sitter.query_capture_count(query) { tones.push(tone_of(lossy(tree_sitter.query_capture_name(query, tree_sitter.CaptureId.from_u32(i))))) }
+    let objects = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.objects.scm")?, key())?
+    // Grammars such as C's say which reading to prefer, for one that `f(x);` calls something and isn't a macro for a type.
+    // That's only taken into account in a tree with room for it.
+    let scratch = tree_sitter.tree_new(0, 0, true)
+    let patterns = patterns_in(query)
+    let object_patterns = patterns_in(objects)
+    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, every: move every, patterns: move patterns, objects: move objects, object_patterns: move object_patterns, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: move scratch })
+}
+
+/// The regular expressions in a query.
+priv fn patterns_in(query: tree_sitter.Query) -> Patterns {
     let by_id: Vec<Option<regex.Matcher>> = []
     for _ in 0..tree_sitter.query_string_count(query) { by_id.push(.None) }
     for p in 0..tree_sitter.query_pattern_count(query) {
@@ -124,10 +138,7 @@ pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } f
             }
         }
     }
-    // Grammars such as C's say which reading to prefer, for one that `f(x);` calls something and isn't a macro for a type.
-    // That's only taken into account in a tree with room for it.
-    let scratch = tree_sitter.tree_new(0, 0, true)
-    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, every: move every, patterns: Patterns { by_id: move by_id }, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: move scratch })
+    Patterns { by_id: move by_id }
 }
 
 priv fn compile(pattern: str) -> Option<regex.Matcher> { try { .Some(regex.Matcher.compile(pattern, regex.CompileOptions {})?) } catch { regex.Refused { .. } => .None } }
