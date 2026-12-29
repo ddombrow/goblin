@@ -77,6 +77,11 @@ plugins/build.sh comment.roc                                          # into plu
 roc build plugins/comment.roc --output=plugins/build/comment.plugin   # does the same, without checking the platform
 ```
 
+Or open its source in goblin and type `:plugin-build`. If Roc finds something wrong, the cursor goes there. Otherwise goblin
+builds the plugin while you go on typing, which takes a few seconds, and says when it's done. It goes to
+`~/.config/goblin/plugins`, or for goblin's own to `plugins/build`. This also works for one of yours that uses a platform from
+a release, and needs no more than Roc. One that goblin couldn't use never replaces one that works.
+
 The next command uses the new version. On Linux a plugin has all it needs in it, so it runs on any distribution. For this
 `./build.sh` fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the program
 afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text
@@ -104,6 +109,7 @@ is wrong, goblin says what and uses the rest. goblin never reads settings from a
 
 ```toml
 theme = "forest"
+continue-comments = true                            # Enter, `o` and `O` in a comment start another
 
 [keys.normal]
 C-s = ":w"                                          # what you'd type after `:`, plugins' commands too
@@ -121,6 +127,7 @@ j = { k = "normal_mode" }                           # jk to stop typing
 indent = 4                                          # or "tab"
 tab-width = 8
 files = ["SConstruct"]                              # besides those goblin knows
+comment-tokens = ["#", "#:"]                        # the first is what `Ctrl-c` puts in
 
 [language.python.keys.normal]                       # only in Python
 "=" = ":trim"
@@ -133,7 +140,8 @@ Keys and commands have the same names as in [Helix's config](https://docs.helix-
 copied from there. goblin names the commands it doesn't have. `command_named` in `src/keymap.blood` lists the ones it does.
 
 goblin tells a file's language by its name, or `:lang python` sets it. `indent` is for files that aren't indented yet: in
-others goblin goes by what's there.
+others goblin goes by what's there. `block-comment-tokens = { start = "/*", end = "*/" }` is for languages without
+comments to the end of the line.
 
 ## Themes
 

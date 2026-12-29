@@ -138,6 +138,49 @@ test "which plugins are for a file" {
     assert !e.is_for_plugin(["roc"])
 }
 
+/// What `keys` leave of `text` in a file called `path`.
+priv fn after_in(path: str, text: str, keys: str) -> str { lossy(with_settings("", text, path, keys).text()) }
+
+test "comments go on" {
+    assert after_in("a.c", "\t// a\n", "ob<esc>") == "\t// a\n\t// b\n" && after_in("a.c", "  /// a\n", "Ob<esc>") == "  /// b\n  /// a\n"
+    assert after_in("a.c", "// a b\n", "3li<ret><esc>") == "//\n// a b\n" && after_in("a.c", "// a b\n", "4li<ret><esc>") == "// a\n//  b\n"
+    assert after_in("a.py", "x = 1 # a\n", "ob<esc>") == "x = 1 # a\nb\n" && after_in("a.lua", "--- a\r\n", "ob<esc>") == "--- a\r\n--- b\r\n"
+    assert after_in("a.roc", "# a\n", "2ob<esc>") == "# a\n# b\n# b\n" && after_in("a.py", "# a\n", "A<ret>b<esc>") == "# a\n# b\n"
+    // Before or in the mark it's just a new line, and `c` starts afresh.
+    assert after_in("a.c", "// a\n", "i<ret><esc>") == "\n// a\n" && after_in("a.c", "// a\n", "li<ret><esc>") == "/\n/ a\n" && after_in("a.c", "// a\n", "xcb<esc>") == "b\n"
+    // Not where goblin doesn't know the language, or in the line that says what runs a script.
+    assert after_in("a.txt", "# a\n", "ob<esc>") == "# a\nb\n" && after_in("a.md", "# a\n", "ob<esc>") == "# a\nb\n" && after_in("a.sh", "#!/bin/sh\n", "ob<esc>") == "#!/bin/sh\nb\n"
+    assert after_in("", "", ":lang python<ret>i#<ret>") == "#\n# "
+}
+
+test "joining comments" {
+    assert after_in("a.c", "// a\n  // b\n//\n// c\nd\n// e\n", "%J") == "// a b c d e\n"
+    assert after_in("a.c", "a\n// b\n", "J") == "a // b\n" && after_in("a.c", "/// a\n// b\n// c\n", "%J") == "/// a // b c\n"
+    assert after_in("a.txt", "# a\n# b\n", "J") == "# a # b\n"
+}
+
+test "what a comment is can be set" {
+    let s = "[language.python]\ncomment-token = '#:'\n[language.mine]\nfiles = ['mine']\ncomment-tokens = ['%', '%%']\nblock-comment-tokens = { start = '<', end = '>' }\n"
+    let e = with_settings(s, "%% a\n", "a.mine", "ob<esc>")
+    assert lossy(e.text()) == "%% a\n%% b\n" && e.marks() == Marks { line: ["%", "%%"], open: "<", close: ">" }
+    assert lossy(with_settings(s, "# a\n", "a.py", "ob<esc>").text()) == "# a\nb\n"
+    assert lossy(with_settings("continue-comments = false\n", "# a\n# b\n", "a.py", "ob<esc>jkkJ").text()) == "# a b\n# b\n"
+    assert read_settings("continue-comments = 1\n[language.a]\ncomment-token = ' '\nblock-comment-tokens = { start = '<' }\n[language.b]\ncomment-token = \"a\\rb\"\nblock-comment-tokens = { start = '<', end = '>', middle = '|' }\n").problems == [
+        "continue-comments: it has to be true or false", "language.a.comment-token: it has to be what a comment starts with, such as \"#\", or a list of them",
+        "language.a.block-comment-tokens: it has to be like { start = \"/*\", end = \"*/\" }",
+        "language.b.comment-token: it has to be what a comment starts with, such as \"#\", or a list of them", "language.b.block-comment-tokens: there's no setting 'middle'",
+    ]
+}
+
+test "every language has marks, or none on purpose" {
+    for (name, line, open) in [("c", "//", "/*"), ("rust", "//", "/*"), ("python", "#", ""), ("css", "", "/*"), ("markdown", "", "<!--"), ("vim", "\"", ""), ("scheme", ";", "#|"), ("roc", "#", "")] {
+        let m = marks_of(name)
+        assert (if m.line.len() > 0 { m.line[0].clone() } else { "" }) == line && m.open == open && (m.open == "") == (m.close == "")
+    }
+    assert marks_of("nothing") == Marks {} && marks_of("") == Marks {}
+    for path in ["a.rs", "a.ml", "a.mli", "a.el", "a.asm", "a.jsonc", "a.nix", "Makefile", "a.erl", "a.svelte", "COMMIT_EDITMSG"] { assert marks_of(language_of(path)) != Marks {} }
+}
+
 test "extending or not, whatever the mode" {
     let s = "[keys.normal]\nL = 'extend_char_right'\nW = 'extend_next_char'\n[keys.select]\nl = 'move_char_right'\n"
     assert after_keys(s, "abcdef\n", "LLd") == "def\n"

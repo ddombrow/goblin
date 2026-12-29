@@ -4,6 +4,8 @@ pub const VERSION: str = "0.1.0"
 priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .plugin files in ~/.config/goblin/plugins, and those that came with\ngoblin, or only the ones in $$GOBLIN_PLUGINS if that's set.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
+/// How often to look whether a plugin has been built.
+priv const BUILDING_NS: u64 = 100000000
 /// How long a macro plays before the screen shows how far it is, and Ctrl-c can stop it.
 priv const SLICE_NS: u64 = 50000000
 /// How long an Esc may turn out to be the start of another key. Terminals send a key's bytes
@@ -107,6 +109,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     let open = true
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
+    let building: Option<Build> = .None
     while open {
         grammar.load(mut e)
         e.fit(screen.grid.rows)
@@ -129,7 +132,9 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
         rev += 1
         let frame = screen.present(rev)
         if !host.show(mut screen, frame) { break }
-        let got = host.read(if e.is_playing() { std.perf.now_ns() } else { screen.wait_deadline(idle) }, mut input)
+        let due = if e.is_playing() { std.perf.now_ns() } else { screen.wait_deadline(idle) }
+        if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
+        let got = host.read(due, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
         screen.keys_from_host(host)
@@ -155,12 +160,14 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }
         }
+        e.go_on_building(mut plugins, mut building)
         let rest: Vec<Input> = []
         for i in done..ahead.len() { rest.push(ahead[i].clone()) }
         ahead = move rest
         let now = std.perf.now_ns()
         if got > 0 || e.is_playing() { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
     }
+    stop_building(move building)
     // A lost terminal is not a decision to throw the work away.
     if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d) }
 }
@@ -173,6 +180,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
             .Save { path, force } => if !save_file(mut e, mut d, path, force) { return true }
             .Quit => return false
             .KeepTheme => e.keep_theme()
+            .BuildPlugin => e.build_plugin(mut plugins)
             .ReadSettings => {
                 let path = e.settings.path.clone()
                 e.say("read the settings again")

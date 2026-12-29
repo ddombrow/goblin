@@ -68,6 +68,9 @@ run_for_host = |input| {
 			"indent" => {
 				$c = { ..$c, indent: value }
 			}
+			"comment" => {
+				$c = { ..$c, comment: { line: values.drop_first(2), open: value, close: values.get(1) ?? "" } }
+			}
 			"selections" => {
 				$c = { ..$c, selections: threes(values).map(|(from, to, facing)| { from: number(from), to: number(to), back: facing == "back" }) }
 			}

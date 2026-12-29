@@ -45,6 +45,8 @@ pub struct Plugins {
     /// goblin itself, which is what confines plugins.
     pub helper: str
     pub loaded: Vec<Plugin> = []
+    /// One to build.
+    pub to_build: Option<Job> = .None
     /// The last colours asked for, and what they were for.
     priv tones: Vec<Tone> = []
     priv tones_of: str = ""
@@ -86,10 +88,20 @@ pub fn ask(program: Vec<str>, input: [u8], timeout_ns: u64, wanted: bool) -> Vec
 }
 
 priv fn run_program(mut cmd: std.sys.Command, input: [u8], timeout_ns: u64, wanted: bool) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
+    let (code, out, err) = run_to_end(mut cmd, input, timeout_ns, if wanted { .Capture } else { .Null }, if wanted { .Capture } else { .Null })?
+    if code == 0 { return move out }
+    if code == EXPLAINED { fail PluginFault { why: lossy(err) } }
+    fail PluginFault { why: "it stopped with code $code" }
+}
+
+/// Runs a program and returns its exit code and what it writes to each stream.
+pub fn run_to_end(mut cmd: std.sys.Command, input: [u8], timeout_ns: u64, stdout: std.sys.Stream, stderr: std.sys.Stream) -> (u8, Vec<u8>, Vec<u8>)
+    needs { std.sys.Process } fails { PluginFault }
+{
     let path = cmd.program.clone()
     cmd.timeout_ns = timeout_ns
     // Its own group, so that keys meant for goblin's terminal never reach it.
-    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: if wanted { .Capture } else { .Null }, stderr: if wanted { .Capture } else { .Null }, own_group: true, reset_sigpipe: true }
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: stdout.clone(), stderr: stderr.clone(), own_group: true, reset_sigpipe: true }
     let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -97,8 +109,8 @@ priv fn run_program(mut cmd: std.sys.Command, input: [u8], timeout_ns: u64, want
         // One that stops reading is about to say why, or crash.
         try { child.write_all(input)? } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut { fail std.sys.io(kind, path) } }
         child.close_stdin()
-        if wanted { while child.read_stdout_some(mut out)? > 0 { if out.len() > MAX_ANSWER { fail std.sys.io(.Invalid, path) } } }
-        if wanted { while child.read_stderr_some(mut err)? > 0 { if err.len() > MAX_REASON { fail std.sys.io(.Invalid, path) } } }
+        if stdout == .Capture { while child.read_stdout_some(mut out)? > 0 { if out.len() > MAX_ANSWER { fail std.sys.io(.Invalid, path) } } }
+        if stderr == .Capture { while child.read_stderr_some(mut err)? > 0 { if err.len() > MAX_REASON { fail std.sys.io(.Invalid, path) } } }
         ""
     } catch {
         std.sys.IoError { kind, .. } => if kind == .TimedOut { "it took too long" } else if kind == .Invalid { "it returned too much" } else { why(kind) }
@@ -106,11 +118,7 @@ priv fn run_program(mut cmd: std.sys.Command, input: [u8], timeout_ns: u64, want
     if trouble != "" { std.sys.IoChild.abort(move child); fail PluginFault { why: trouble } }
     let exit = std.sys.IoChild.close_exit(move child) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: if kind == .TimedOut { "it took too long" } else { why(kind) } } }
     match exit {
-        .Code { code } => {
-            if code == 0 { return out.view_of().to_vec() }
-            if code == EXPLAINED { fail PluginFault { why: lossy(err.view_of()) } }
-            fail PluginFault { why: "it stopped with code $code" }
-        }
+        .Code { code } => (code, out.view_of().to_vec(), err.view_of().to_vec())
         .Signal { number } => fail PluginFault { why: "it crashed (signal $number)" }
         .Unknown => fail PluginFault { why: "it crashed" }
     }
@@ -228,7 +236,7 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     all.loaded = move found
 }
 
-priv fn inspect(helper: str, path: str, modified: i64) -> Plugin needs { std.sys.Process, std.sys.Fs } {
+pub fn inspect(helper: str, path: str, modified: i64) -> Plugin needs { std.sys.Process, std.sys.Fs } {
     let p = Plugin { path: path.clone(), modified, commands: [] }
     try { p.commands = decode_commands(unpack(ask_plugin(helper, path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes, mut p.trees)? } catch { PluginFault { why } => p.problem = why }
     p
@@ -273,6 +281,12 @@ priv fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: s
         input.push("1")
         input.push(value.clone())
     }
+    let marks = e.marks()
+    input.push("comment")
+    input.push("${marks.line.len() + 2}")
+    input.push(marks.open.clone())
+    input.push(marks.close.clone())
+    for m in marks.line { input.push(m.clone()) }
     input.push("selections")
     input.push("${e.selection.ranges.len() * 3}")
     for r in e.selection.ranges {

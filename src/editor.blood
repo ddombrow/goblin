@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildPlugin }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -471,8 +471,8 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .Append => e.append()
         .InsertLineStart => e.insert_at_line(true)
         .InsertLineEnd => e.insert_at_line(false)
-        .OpenBelow => e.open(false)
-        .OpenAbove => e.open(true)
+        .OpenBelow => e.open(false, true)
+        .OpenAbove => e.open(true, true)
         .Delete => { e.yank(); e.delete(false) }
         .DeleteNoYank => e.delete(false)
         .Change => { e.yank(); e.delete(true) }
@@ -619,6 +619,16 @@ priv fn Editor.leave(mut e: Editor) {
     }
 }
 
+/// Puts the cursor on the character at a byte of a line, both counted from 0.
+pub fn Editor.go_to(mut e: Editor, line: u64, byte: u64) {
+    e.goto_line(line, false)
+    let on = e.selection.ranges[0].cursor_line(e.store, e.root)
+    let at = e.store.line_start(e.root, on)
+    let wanted = std.num.min(at + byte, e.store.line_end(e.root, on))
+    while e.store.next_grapheme(e.root, at) <= wanted && at < wanted { at = e.store.next_grapheme(e.root, at) }
+    e.select([Range.point(at)], 0)
+}
+
 /// Goes to a line, or the last one that isn't just the end of the file.
 priv fn Editor.goto_line(mut e: Editor, line: u64, extend: bool) {
     let last = e.store.lines(e.root) - 1
@@ -715,8 +725,30 @@ priv fn Editor.insert_at_line(mut e: Editor, start: bool) {
     }
 }
 
-priv fn Editor.open(mut e: Editor, above: bool) {
+/// How the comment on a line starts if a new one next to it should be one too: its indentation, and the mark.
+priv fn Editor.comment_on(e: Editor, marks: Marks, line: u64) -> Option<(str, str)> {
+    if !e.settings.continue_comments || (line == 0 && e.has_at(0, "#!")) { return .None }
+    let at = first_nonblank(e.store, e.root, line) ?? return .None
+    let mark = e.mark_at(marks, at)
+    if mark == "" { return .None }
+    .Some((lossy(e.store.slice(e.root, e.store.line_start(e.root, line), at)), mark))
+}
+
+/// The longest mark of a comment to the end of the line that's at `at`, "" if there's none.
+priv fn Editor.mark_at(e: Editor, marks: Marks, at: u64) -> str {
+    let mark = ""
+    for m in marks.line { if m.len() > mark.len() && e.has_at(at, m) { mark = m.clone() } }
+    mark
+}
+
+priv fn Editor.has_at(e: Editor, at: u64, text: str) -> bool {
+    at + text.len() <= e.len() && e.store.slice(e.root, at, at + text.len()) == std.bytes.of_str(text)
+}
+
+/// Opens a line above or below. It's a comment if this one is and `go_on` says so.
+priv fn Editor.open(mut e: Editor, above: bool, go_on: bool) {
     let n = e.n()
+    let marks = if go_on { e.marks() } else { Marks {} }
     e.mode = .Insert
     let edits: Vec<Edit> = []
     let ranges: Vec<Range> = []
@@ -724,7 +756,7 @@ priv fn Editor.open(mut e: Editor, above: bool) {
     let eol = e.eol().clone()
     for r in e.selection.ranges {
         let line = e.store.line_of(e.root, if above { r.from() } else { e.store.prev_grapheme(e.root, r.to()) })
-        let indent = e.line_indent(line)
+        let indent = if e.comment_on(marks, line) is .Some((blanks, mark)) { "$blanks$mark " } else { e.line_indent(line) }
         let first = above && line == 0
         let at = if first { 0 } else { e.store.line_end(e.root, if above { line - 1 } else { line }) }
         let one = if first { "$indent$eol" } else { "$eol$indent" }
@@ -764,7 +796,7 @@ priv fn Editor.delete(mut e: Editor, change: bool) {
     let edits: Vec<Edit> = []
     for r in e.selection.ranges { edits.push(Edit { from: r.from(), to: r.to(), text: [] }) }
     e.apply(edits, .None)
-    if !change { e.exit_select() } else if linewise { e.open(true) } else { e.mode = .Insert }
+    if !change { e.exit_select() } else if linewise { e.open(true, false) } else { e.mode = .Insert }
 }
 
 priv fn Editor.copy_selection(mut e: Editor, above: bool) {
@@ -981,12 +1013,17 @@ priv fn Editor.join(mut e: Editor, select_space: bool) {
     let len = e.len()
     let last = e.store.line_of(e.root, if len > 0 { len - 1 } else { 0 })
     let done = 0u64
+    let marks = e.marks()
     for r in e.selection.ranges {
         let (a, b) = r.lines(e.store, e.root)
         if a == b { b += 1 }
+        // Joined to a comment of the same kind, a line doesn't need its own mark.
+        let mark = e.mark_at(marks, skip_blanks(e.store, e.root, e.store.line_start(e.root, a)))
         for line in std.num.max(a, done)..std.num.max(std.num.min(b, last), std.num.max(a, done)) {
             let from = e.store.line_end(e.root, line)
             let to = skip_blanks(e.store, e.root, e.store.line_start(e.root, line + 1))
+            let own = e.mark_at(marks, to)
+            if own != "" { if own == mark { to = skip_blanks(e.store, e.root, to + own.len()) } else { mark = own } }
             let blank = to == e.store.line_end(e.root, line + 1)
             if !blank { spaces.push(Range.point(from - removed)); removed += to - from - 1 } else { removed += to - from }
             edits.push(Edit { from, to, text: if blank { [] } else { [' '] } })
@@ -1145,6 +1182,7 @@ priv fn Editor.newline(mut e: Editor) {
     let shift_out = 0u64
     let last_at = 0u64
     let eol = e.eol().clone()
+    let marks = e.marks()
     for r in e.selection.ranges {
         let at = r.cursor(e.store, e.root)
         let line = e.store.line_of(e.root, at)
@@ -1156,7 +1194,10 @@ priv fn Editor.newline(mut e: Editor) {
         if blank { from = start } else {
             while from > std.num.max(start, last_at) && (e.store.byte(e.root, from - 1) == ' ' || e.store.byte(e.root, from - 1) == '\t') { from -= 1 }
         }
-        let text = if blank { eol.clone() } else { "$eol${e.line_indent(line)}" }
+        let text = if blank { eol.clone() }
+            // In the mark itself it isn't a comment yet, though Helix takes it for one.
+            else if e.comment_on(marks, line) is .Some((blanks, mark)) && at >= start + blanks.len() + mark.len() { "$eol$blanks$mark " }
+            else { "$eol${e.line_indent(line)}" }
         let to = if blank { start } else { at }
         last_at = at
         let head = r.head + shift_in + text.len() - shift_out - (to - from)
@@ -1275,6 +1316,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "theme" => e.pick_theme(arg)
         "lang" | "set-language" => e.pick_language(arg)
         "config-open" => e.requests.push(.OpenSettings)
+        "plugin-build" => e.requests.push(.BuildPlugin)
         "config-reload" => e.requests.push(.ReadSettings)
         "recover" => e.requests.push(.Recover { discard: false })
         "recover!" => e.requests.push(.Recover { discard: true })

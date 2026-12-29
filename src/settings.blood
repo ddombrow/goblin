@@ -20,7 +20,7 @@ pub enum Bound { Menu, Steps { steps: Vec<Step> } }
 pub struct Keys { priv bound: Map<str, Bound> = Map.new<str, Bound>() }
 
 /// What the settings say about a language.
-pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, pub keys: Keys = Keys {} }
+pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub keys: Keys = Keys {} }
 
 pub struct Settings {
     /// Where they were read from.
@@ -28,6 +28,8 @@ pub struct Settings {
     pub theme: str = ""
     pub keys: Keys = Keys {}
     pub languages: Vec<Customised> = []
+    /// Whether a new line after a comment is one too.
+    pub continue_comments: bool = true
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -43,6 +45,7 @@ pub fn read_settings(text: str) -> Settings {
                 "theme" => if x.value is .Str { v } {
                     if is_theme(v) { s.theme = v.clone() } else { s.problems.push("theme: there's no '$v', only ${theme_names()}") }
                 } else { s.problems.push("theme: it has to be a name in quotes") }
+                "continue-comments" => if x.value is .Bool { v } { s.continue_comments = v } else { s.problems.push("continue-comments: it has to be true or false") }
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
                     for l in entries { s.languages.push(read_language(l.key, l.value, mut s.problems)) }
@@ -74,12 +77,38 @@ priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> C
                 }
                 if !good { problems.push("$place.files: it has to be a list of endings or file names, such as [\"py\", \"SConstruct\"]") }
             }
+            // Helix has both names.
+            "comment-token" | "comment-tokens" => {
+                out.marks.line = []
+                match x.value {
+                    .Str { v } => if is_mark(v) { out.marks.line.push(v.clone()) }
+                    .Array { items } => for f in items { if f is .Str { v } && is_mark(v) { out.marks.line.push(v.clone()) } else { out.marks.line = []; break } }
+                    _ => {}
+                }
+                if out.marks.line.len() == 0 { problems.push("$place.${x.key}: it has to be what a comment starts with, such as \"#\", or a list of them") }
+            }
+            "block-comment-tokens" => {
+                if x.value is .Table { entries: ends } {
+                    for f in ends {
+                        if f.key != "start" && f.key != "end" { problems.push("$place.block-comment-tokens: there's no setting '${f.key}'") }
+                        if f.value is .Str { v } && is_mark(v) { if f.key == "start" { out.marks.open = v.clone() } else if f.key == "end" { out.marks.close = v.clone() } }
+                    }
+                }
+                if out.marks.open == "" || out.marks.close == "" {
+                    out.marks.open = ""
+                    out.marks.close = ""
+                    problems.push("$place.block-comment-tokens: it has to be like { start = \"/*\", end = \"*/\" }")
+                }
+            }
             "keys" => read_keys("$place.keys", x.value, mut out.keys, mut problems)
             _ => problems.push("$place: there's no setting '${x.key}'")
         }
     }
     out
 }
+
+/// A blank one would make everything a comment.
+priv fn is_mark(text: str) -> bool { text != "" && text.trim() == text && !text.contains("\n") && !text.contains("\r") }
 
 priv fn read_keys(place: str, value: toml.Value, mut keys: Keys, mut problems: Vec<str>) {
     let .Table { entries } = value else { problems.push("$place: it has to be a table, such as [$place.normal]"); return }
@@ -211,6 +240,18 @@ pub fn Editor.fit_language(mut e: Editor) {
     }
     e.tab = known.tab
     e.indent = detect_indent(e.store.slice(e.root, 0, std.num.min(e.store.len(e.root), 200000))) ?? known.indent
+}
+
+/// What comments look like in the open file.
+pub fn Editor.marks(e: Editor) -> Marks {
+    let name = e.language()
+    let out = marks_of(name)
+    for l in e.settings.languages {
+        if l.name != name { continue }
+        if l.marks.line.len() > 0 { out.line = l.marks.line.clone() }
+        if l.marks.open != "" { out.open = l.marks.open.clone(); out.close = l.marks.close.clone() }
+    }
+    out
 }
 
 /// Changes the language to `name`, or says which it is.
