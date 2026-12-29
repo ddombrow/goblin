@@ -10,9 +10,18 @@ priv fn quiet() -> terminal.Style { terminal.style_fg(terminal.ansi(8)) }
 pub fn Editor.fit(mut e: Editor, rows: u64) {
     e.height = std.num.max(rows, 2) - 1
     let line = e.main_line()
-    let margin = std.num.min(MARGIN, if e.height > 0 { (e.height - 1) / 2 } else { 0 })
+    let margin = e.margin()
     if line < e.top + margin { e.top = if line > margin { line - margin } else { 0 } }
     if line + margin + 1 > e.top + e.height { e.top = line + margin + 1 - e.height }
+}
+
+/// How many lines to keep on screen above and below the cursor.
+pub fn Editor.margin(e: Editor) -> u64 { std.num.min(MARGIN, if e.height > 0 { (e.height - 1) / 2 } else { 0 }) }
+
+/// Puts the cursor in the middle of the screen if it isn't on it.
+pub fn Editor.show_cursor(mut e: Editor) {
+    let line = e.main_line()
+    if line < e.top || line >= e.top + e.height { e.run(.ViewCenter) }
 }
 
 pub fn Editor.gutter(e: Editor) -> u64 { std.num.max("${e.store.lines(e.root)}".len(), 3) + 2 }
