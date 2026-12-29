@@ -1,0 +1,238 @@
+/// The settings file, and keys and languages that go by it.
+namespace goblin
+
+/// Presses `keys` with the settings in `toml` and returns the text, with goblin's own plugins if they're needed.
+priv fn with_settings(settings: str, text: str, path: str, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = path.clone()
+    e.use_settings(read_settings(settings))
+    e.keys(keys)
+    e
+}
+
+priv fn after_keys(settings: str, text: str, keys: str) -> str { lossy(with_settings(settings, text, "", keys).text()) }
+
+test "keys of your own" {
+    let s = "[keys.normal]\nq = 'delete_selection'\nC-l = 'extend_line_below'\nF5 = 'select_all'\nA-S-d = ':theme terminal'\n"
+    assert after_keys(s, "one\ntwo\n", "q") == "ne\ntwo\n"
+    assert after_keys(s, "one\ntwo\n", "<C-l>q") == "two\n"
+    assert after_keys(s, "one\ntwo\n", "<F5>q") == ""
+    // Shift is in the letter, as it is when it's typed.
+    assert with_settings(s, "", "", "<A-D>").theme == "terminal"
+    // The others are as they were, and it's only for that mode.
+    assert after_keys(s, "one\ntwo\n", "xd") == "two\n"
+    assert after_keys(s, "one\n", "iq<esc>") == "qone\n"
+    assert after_keys("[keys.normal]\nd = 'no_op'", "one\n", "d") == "one\n"
+}
+
+test "menus of your own, and more in goblin's" {
+    let s = "[keys.normal]\nX = { d = 'delete_selection', Y = { q = 'select_all' } }\n[keys.normal.g]\na = 'goto_line_end'\ng = 'goto_line_end'\n[keys.normal.space]\nminus = 'merge_selections'\n"
+    assert after_keys(s, "one two\n", "Xd") == "ne two\n"
+    assert after_keys(s, "one two\n", "XYqd") == ""
+    // Nothing, and then `d` by itself.
+    assert after_keys(s, "one two\n", "Xqd") == "ne two\n"
+    assert after_keys(s, "one two\n", "gad") == "one tw\n" && after_keys(s, "one two\n", "ggd") == "one tw\n" && after_keys(s, "one two\n", "wglghd") == "ne two\n"
+    // The keys after Z can have more, and it still stays.
+    let e = with_settings("[keys.normal.Z]\nq = 'delete_selection'", "abcd\n", "", "Zqqj")
+    assert lossy(e.text()) == "cd\n" && e.is_sticky
+}
+
+test "several commands for a key are done in order and undone at once" {
+    let s = "[keys.normal]\nq = ['extend_line_below', 'delete_selection', 'goto_line_end', 'delete_selection']\n"
+    assert after_keys(s, "one\ntwo\nthree\n", "q") == "tw\nthree\n"
+    assert after_keys(s, "one\ntwo\nthree\n", "qu") == "one\ntwo\nthree\n"
+    // As the count is for all of them, it goes to the third line and deletes that too.
+    assert after_keys("[keys.normal]\nq = ['move_line_down', 'delete_selection']", "a\nb\nc\nd\n", "2qd") == "a\nb\nd\n"
+    // One that waits for a character gets the next one typed.
+    assert after_keys("[keys.normal]\nq = ['collapse_selection', 'extend_next_char']\n", "one two\n", "qtd") == "wo\n"
+    // An insert is one step with what started it, and `.` does it again.
+    let open = "[keys.normal]\nq = ['goto_line_end', 'append_mode']\n"
+    assert after_keys(open, "one\ntwo\n", "q!<esc>") == "one!\ntwo\n" && after_keys(open, "one\ntwo\n", "q!<esc>u") == "one\ntwo\n"
+    assert after_keys(open, "one\ntwo\n", "q!<esc>jgl.") == "one!\ntwo!\n"
+}
+
+test "undo in the middle of something" {
+    let s = "[keys.insert]\nC-g = 'undo'\nC-y = 'redo'\n[keys.normal]\nq = ['delete_selection', 'undo', 'delete_selection']\n"
+    assert after_keys(s, "abc\n", "ix<C-g>y<esc>") == "yabc\n" && after_keys(s, "abc\n", "dix<C-g>y<esc>uu") == "abc\n"
+    assert after_keys(s, "abc\n", "dix<C-g><C-y>y<esc>") == "xybc\n" && after_keys(s, "abc\n", "q") == "bc\n" && after_keys(s, "abc\n", "qu") == "abc\n"
+}
+
+test "a key that has to be typed comes before the next step" {
+    let s = "[keys.normal]\nq = ['extend_next_char', 'delete_selection']\nX = ['search', 'delete_selection']\nY = ['select_register', 'yank', 'collapse_selection']\nD = ['select_textobject_inner', 'delete_selection', 'goto_line_end']\nR = ['replace', 'move_char_right', 'replace']\n"
+    assert after_keys(s, "one two\n", "qt") == "wo\n" && after_keys(s, "a.b.c.d\n", "2q.") == "c.d\n"
+    assert after_keys(s, "one two\n", "Xtwo<ret>") == "one \n" && after_keys(s, "one two one\n", "Dwd") == " two on\n"
+    assert after_keys(s, "one\n", "Rxy") == "xye\n" && after_keys(s, "one two\n", "qtu") == "one two\n"
+    let e = with_settings(s, "one two\n", "", "wYa")
+    assert lossy(e.registers.get("a")?[0]) == "one "
+    // Without the key, or with a paste in its place, the rest isn't done.
+    for keys in ["q<esc>", "X<esc>", "Xtw<C-c>", "X<backspace>", "D<esc>", "Y<esc>"] {
+        let e = with_settings(s, "one two\n", "", keys)
+        assert lossy(e.text()) == "one two\n" && !e.is_playing() && !e.is_waiting()
+    }
+    let pasted = with_settings(s, "one two\n", "", "q")
+    pasted.paste_text("t")
+    pasted.keys("l")
+    assert lossy(pasted.text()) == "tone two\n"
+    // Nor is what the key was for kept for the next.
+    let extends = "[keys.normal]\nW = 'extend_next_char'\n"
+    assert after_keys(extends, "abcdef\n", "W<esc>llfed") == after_keys("", "abcdef\n", "llfed")
+    // In a macro, and with `.`
+    assert after_keys("${s}P = 'replay_macro'\n", "a.b.c\n", "Qq.QP") == "c\n"
+    assert after_keys("[keys.insert]\nC-r = ['insert_register', 'insert_newline']\n", "ab\n", "\"ayi<C-r>a<esc>.") == "a\na\nab\n"
+}
+
+test "steps after a macro or a repeat wait for it" {
+    let s = "[keys.normal]\nX = ['replay_macro', 'goto_line_end', 'delete_selection']\nY = ['repeat_last_insert', 'goto_line_end', 'delete_selection']\n[keys.insert]\nC-l = ['move_char_right', 'move_char_right']\n"
+    assert after_keys(s, "abcdef\n", "QdQX") == "cde\n"
+    assert after_keys(s, "abcdef\n", "i<C-l>x<esc>ghY") == "abxxcde\n"
+}
+
+test "a key in insert mode that starts another insert" {
+    let s = "[keys.insert]\nC-o = ['normal_mode', 'open_below']\n"
+    assert after_keys(s, "a\n", "i<C-o>b<esc>") == "a\nb\n" && after_keys(s, "a\n", "i<C-o>b<esc>.") == "a\nb\nb\n"
+}
+
+test "a macro can be stopped when Esc is for something else" {
+    let s = "[keys.insert]\nesc = 'no_op'\nj = { k = 'normal_mode' }\n[keys.normal]\nesc = 'no_op'\n"
+    for (macro, left) in [("ixy", "xyone\n"), ("ij", "jone\n"), ("Z", "one\n"), ("g", "one\n"), ("f", "one\n"), ("/o", "one\n"), ("ms", "one\n")] {
+        let e = with_settings(s, "one\n", "", "")
+        e.registers.insert("@", [std.bytes.of_str(macro)])
+        e.key(named_key("q"))
+        for _ in 0..macro.len() { e.play() }
+        e.stop_playing()
+        assert e.mode == .Normal && !e.is_playing() && !e.is_waiting() && !e.is_sticky && lossy(e.text()) == left
+        // All of it can be undone, and `.` ends too.
+        e.keys("u")
+        assert lossy(e.text()) == "one\n"
+        e.keys(".")
+        assert e.mode == .Normal && lossy(e.text()) == left
+    }
+}
+
+test "menus after Z" {
+    let s = "[keys.normal.Z.x]\ny = 'delete_selection'\n"
+    let e = with_settings(s, "abcd\n", "", "ZxyZxy")
+    assert lossy(e.text()) == "cd\n" && e.is_sticky
+    // One that isn't there does nothing, not what it does after Z.
+    e.keys("xj")
+    assert lossy(e.text()) == "cd\n" && e.is_sticky
+}
+
+test "the space key by any name" {
+    for name in ["' '", "space"] { assert after_keys("[keys.normal]\n$name = 'delete_selection'", "ab\n", " ") == "b\n" }
+    for name in ["'C- '", "C-space"] { assert after_keys("[keys.normal]\n$name = 'delete_selection'", "ab\n", "<C-space>") == "b\n" }
+    assert after_keys("[keys.normal.' ']\n' ' = 'delete_selection'", "ab\n", "  ") == "b\n"
+}
+
+test "which plugins are for a file" {
+    let s = "[language.roc]\nfiles = ['myroc', 'Rocfile']\n[language.python]\nfiles = ['zig2']\n[language.mine]\nfiles = ['mine']\n"
+    for (path, ending, wanted) in [
+        ("a.roc", "roc", true), ("a.myroc", "roc", true), ("x/Rocfile", "roc", true), ("a.rs", "roc", false), ("a.b/roc", "roc", false), ("", "roc", false),
+        ("a.zig2", "py", true), ("a.zig2", "zig2", true), ("a.mine", "mine", true), ("a.new", "new", true), ("a.rs", "rs", true),
+    ] { assert with_settings(s, "", path, "").is_for_plugin(["other", ending.clone()]) == wanted }
+    let e = with_settings(s, "", "a.txt", "")
+    e.command("lang rust")
+    assert e.is_for_plugin(["rs"]) && !e.is_for_plugin(["roc"])
+    e.path = "a.roc"
+    e.command("lang text")
+    assert !e.is_for_plugin(["roc"])
+}
+
+test "extending or not, whatever the mode" {
+    let s = "[keys.normal]\nL = 'extend_char_right'\nW = 'extend_next_char'\n[keys.select]\nl = 'move_char_right'\n"
+    assert after_keys(s, "abcdef\n", "LLd") == "def\n"
+    assert with_settings(s, "abcdef\n", "", "LL").mode == .Normal && with_settings(s, "abcdef\n", "", "vl").mode == .Select
+    assert after_keys(s, "abcdef\n", "vlld") == "abdef\n"
+    // Only for the character it was asked with.
+    assert after_keys(s, "abcdef\n", "lWdd") == "aef\n"
+    assert after_keys(s, "abcdefg\n", "Wdfed") == "abcfg\n"
+}
+
+test "keys that press others" {
+    let s = "[keys.normal]\nq = '@xd'\nQ = '@xQ'\nX = '@iq<lt><esc>'\n"
+    assert after_keys(s, "a\nb\nc\nd\n", "2q") == "c\nd\n"
+    assert after_keys(s, "a\n", "X") == "q<a\n"
+    let e = with_settings(s, "a\n", "", "Q")
+    assert e.is_error && !e.is_playing()
+}
+
+test "jk to stop typing" {
+    let s = "[keys.insert]\nj = { k = 'normal_mode', J = { x = 'normal_mode' } }\nC-l = ['move_char_right', 'move_char_right']\n"
+    let e = with_settings(s, "\n", "", "iab jk")
+    assert lossy(e.text()) == "ab \n" && e.mode == .Normal
+    // What only looked like it is typed after all.
+    assert after_keys(s, "\n", "ijam jjk") == "jam j\n" && after_keys(s, "\n", "ij<esc>") == "j\n" && after_keys(s, "\n", "ijJy<esc>") == "jJy\n"
+    assert after_keys(s, "\n", "ij<ret><esc>") == "j\n\n" && after_keys(s, "abc\n", "i<C-l>x<esc>") == "abxc\n"
+    let pasted = with_settings(s, "\n", "", "ij")
+    pasted.paste_text("ump")
+    assert lossy(pasted.text()) == "jump\n"
+    assert after_keys(s, "\n", "ij<A-d>jk") == "j"
+    // Once more with `.`
+    assert after_keys(s, "\n", "iajk.") == "aa\n"
+}
+
+test "by language" {
+    let s = "[keys.normal]\nq = 'select_all'\nX = 'select_all'\n[language.python]\nindent = 2\n[language.python.keys.normal]\nq = 'extend_line_below'\n[language.python.keys.normal.X]\nx = 'extend_line_below'\n[language.mine]\nfiles = ['mine', 'Minefile']\nindent = 'tab'\ntab-width = 3\n"
+    assert lossy(with_settings(s, "a\nb\n", "/x/a.py", "qd").text()) == "b\n" && lossy(with_settings(s, "a\nb\n", "a.rb", "qd").text()) == ""
+    assert lossy(with_settings(s, "a\nb\n", "a.py", "Xxd").text()) == "b\n"
+    let python = with_settings(s, "a\n", "a.py", ">")
+    assert lossy(python.text()) == "  a\n"
+    // What the file does comes first.
+    assert lossy(with_settings(s, "a:\n    b\n", "a.py", ">").text()) == "    a:\n    b\n"
+    assert with_settings(s, "", "Minefile", "").language() == "mine" && with_settings(s, "", "x/y.mine", "").tab == 3
+    python.command("lang")
+    assert python.status == "the language is python"
+    python.command("lang mine")
+    assert python.language() == "mine" && python.tab == 3 && python.status == "language: mine"
+    python.command("lang nothing")
+    assert python.is_error && python.language() == "mine"
+    python.command("lang text")
+    assert python.language() == ""
+}
+
+test "which language a file is in" {
+    for (path, name) in [("a.rs", "rust"), ("/a.b/Makefile", "make"), ("x.h", "c"), ("x.hpp", "cpp"), ("a.jsx", "jsx"), ("rs", ""), ("a.rs/b", ""), ("", ""), ("Dockerfile", "dockerfile"), (".bashrc", "bash"), ("a.blood", "blood"), ("a.roc", "roc")] {
+        assert language_of(path) == name
+    }
+    assert language_named("go") == .Some(Language { name: "go", indent: "\t", tab: 4 }) && language_named("rust") == .Some(Language { name: "rust", indent: "    ", tab: 4 })
+    assert language_named("nothing") == .None && grammar_of("jsx") == "javascript" && grammar_of("rust") == ""
+}
+
+test "what's wrong is said, and the rest is used" {
+    let s = read_settings("theme = 'purple'\ntabs = 3\n[keys.normal]\nx = 'fly'\nHyper-x = 'undo'\ny = 3\nz = ['@x', 'undo']\nw = '@<nokey>'\nW = ':'\nq = 'undo'\n[keys.visual]\n[language]\na = 1\n[language.b]\nindent = 0\ntab-width = 99\nfiles = [1]\nx = 1\n")
+    assert s.problems == [
+        "theme: there's no 'purple', only forest and terminal", "there's no setting 'tabs'", "keys.normal.x: there's no command 'fly' in goblin",
+        "keys.normal.Hyper-x: there's no such key", "keys.normal.y: it has to be a command in quotes, a list of them, or a table of keys",
+        "keys.normal.z: keys to press ('@x') can't be one of several things", "keys.normal.w: '@<nokey>' isn't a list of keys", "keys.normal.W: there's no command after the ':'",
+        "keys: there's no mode 'visual', only normal, select and insert", "language.a: it has to be a table",
+        "language.b.indent: it has to be a number of spaces from 1 to 16, or \"tab\"", "language.b.tab-width: it has to be a number from 1 to 16",
+        "language.b.files: it has to be a list of endings or file names, such as [\"py\", \"SConstruct\"]", "language.b: there's no setting 'x'",
+    ]
+    let e = Editor.new(std.bytes.of_str("a\n"))
+    e.use_settings(s)
+    assert e.is_error && e.status == "config.toml: theme: there's no 'purple', only forest and terminal (and 13 more)" && e.theme == "forest"
+    e.keys("dq")
+    assert lossy(e.text()) == "a\n"
+    assert read_settings("theme = 'terminal'\nkeys = [").problems.len() == 1 && read_settings("").problems.len() == 0
+}
+
+test "the settings file" {
+    provide { std.sys.MemFs } {
+        let path = "/c/goblin/config.toml"
+        let e = Editor.new([])
+        e.use_settings(load_settings(path))
+        assert e.theme == "forest" && !e.is_error
+        e.command("theme terminal")
+        e.keep_theme()
+        assert lossy(std.sys.Fs.read(path)?) == "theme = \"terminal\"\n" && load_settings(path).theme == "terminal"
+        // The rest stays as it is.
+        std.sys.Fs.write(path, std.bytes.of_str("# mine\n[keys.normal]\nq = 'undo' # as I like it\n"))?
+        e.keep_theme()
+        assert load_settings(path).theme == "terminal" && load_settings(path).problems.len() == 0
+        assert lossy(std.sys.Fs.read(path)?).contains("# mine\n") && lossy(std.sys.Fs.read(path)?).contains("q = 'undo' # as I like it\n")
+        // Nothing is written over what isn't understood.
+        std.sys.Fs.write(path, std.bytes.of_str("oops ["))?
+        e.keep_theme()
+        assert e.is_error && lossy(std.sys.Fs.read(path)?) == "oops ["
+    }
+}

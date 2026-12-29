@@ -38,16 +38,17 @@ priv fn grammar_dir() -> str needs { std.sys.Env, std.os.Libc } {
 }
 
 /// The grammar for the open file, if there is one in `dir`.
-pub struct Grammar { dir: str, path: Option<str> = .None, found: Vec<Syntax> = [] }
+pub struct Grammar { dir: str, language: Option<str> = .None, found: Vec<Syntax> = [] }
 
-/// Loads it if another file has been opened, or this one has another name now.
+/// Loads it if the language isn't what it was.
 pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
-    if g.path == .Some(e.path.clone()) { return }
-    g.path = .Some(e.path.clone())
-    g.found = try { match load_syntax(g.dir, e.path)? { .Some(x) => [x], .None => [] } } catch {
+    let language = e.language()
+    if g.language == .Some(language.clone()) { return }
+    g.language = .Some(language.clone())
+    g.found = try { match load_syntax(g.dir, language)? { .Some(x) => [x], .None => [] } } catch {
         std.sys.IoError { kind, .. } => { e.complain("couldn't load the grammar: ${why(kind)}"); [] }
         tree_sitter.BadTable { msg } => { e.complain("bad grammar: $msg"); [] }
-        tree_sitter.BadQuery { .. } => { e.complain("bad highlight query for ${language_of(e.path)}"); [] }
+        tree_sitter.BadQuery { .. } => { e.complain("bad highlight query for $language"); [] }
     }
 }
 
@@ -75,6 +76,11 @@ priv fn start() -> u8
     let (e, d) = if path == "" { (Editor.new([]), Disk {}) } else {
         try { open_file(path)? } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: $path: ${why(kind)}\n")?; return 1 } }
     }
+    let unsaved = d.leftover
+    let said = e.status.clone()
+    e.use_settings(load_settings("${config_dir()}/config.toml"))
+    // That there's unsaved work matters more than what's wrong in the settings.
+    if unsaved { e.say(said) }
     let plugins = Plugins { dirs: plugin_dirs(), helper: own_program() }
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
     if !host.is_tty() {
@@ -101,12 +107,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     let open = true
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
-    let theme_file = "${config_dir()}/theme"
-    e.theme = read_theme(theme_file)
-    let theme = e.theme.clone()
     while open {
         grammar.load(mut e)
-        if e.theme != theme { theme = e.theme.clone(); e.keep_theme(theme_file) }
         e.fit(screen.grid.rows)
         e.fit_columns(screen.grid.cols)
         let tones: Vec<Tone> = []
@@ -144,7 +146,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
         let done = 0u64
         while open {
             if e.is_playing() {
-                if interruption(ahead, done) is .Some(at) { e.stop_playing(); done = at + 1 } else { e.play() }
+                if e.is_in_macro() && interruption(ahead, done) is .Some(at) { e.stop_playing(); done = at + 1 } else { e.play() }
             } else if done < ahead.len() {
                 match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
                 done += 1
@@ -170,6 +172,17 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
         match r {
             .Save { path, force } => if !save_file(mut e, mut d, path, force) { return true }
             .Quit => return false
+            .KeepTheme => e.keep_theme()
+            .ReadSettings => {
+                let path = e.settings.path.clone()
+                e.say("read the settings again")
+                e.use_settings(load_settings(path))
+            }
+            .OpenSettings => {
+                let path = e.settings.path.clone()
+                if !e.is_modified() { try { make_folder(path)? } catch { std.sys.IoError { kind, .. } => { e.complain("couldn't make a folder for $path: ${why(kind)}"); continue } } }
+                open_other(mut e, mut d, path, false)
+            }
             .Recover { discard } => recover(mut e, mut d, discard)
             .Plugin { name, arg, count, register } => e.run_plugin(mut plugins, name, arg, count, register)
             .Copy { register } => e.send_clipboard(mut clipboard, register)
@@ -183,30 +196,33 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
                 grammar.load(mut e)
                 if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.select_with_plugin(mut plugins, cmd) }
             }
-            .Open { path, force } => {
-                if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); continue }
-                if path == "" { e.complain("no file name"); continue }
-                try {
-                    let (new, disk) = open_file(path)?
-                    drop_recovery(e, mut d)
-                    e.hand_over(mut new)
-                    // So that nothing kept for the old text, such as its colours, is taken for the new.
-                    new.age = e.age + 1
-                    e = move new
-                    d = move disk
-                } catch { std.sys.IoError { kind, .. } => e.complain("couldn't open $path: ${why(kind)}") }
-            }
+            .Open { path, force } => open_other(mut e, mut d, path, force)
         }
     }
     true
 }
 
+/// Opens the file at `path` in place of this one.
+priv fn open_other(mut e: Editor, mut d: Disk, path: str, force: bool) needs { std.sys.Fs, std.sys.Process } {
+    if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); return }
+    if path == "" { e.complain("no file name"); return }
+    try {
+        let (new, disk) = open_file(path)?
+        drop_recovery(e, mut d)
+        e.hand_over(mut new)
+        // So that nothing kept for the old text, such as its colours, is taken for the new.
+        new.age = e.age + 1
+        e = move new
+        d = move disk
+    } catch { std.sys.IoError { kind, .. } => e.complain("couldn't open $path: ${why(kind)}") }
+}
+
 /// Puts in text that was pasted into the terminal.
 pub fn Editor.put_text(mut e: Editor, clean: str) {
+    e.let_go()
     if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); e.preview(); return }
     // It isn't an answer to a key that was waiting for one.
-    e.wait = .None
-    e.surround_replace("")
+    if e.wait != .None { e.stop_waiting() }
     e.prefix = ""
     e.count = 0
     e.status = ""

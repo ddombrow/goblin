@@ -227,6 +227,216 @@ priv fn insert_key(key: str) -> Cmd {
     }
 }
 
+/// The command Helix calls `name`, and whether it always extends the selection or never does. Without either it goes by
+/// the mode. `None` if there's none here.
+pub fn command_named(name: str) -> Option<(Cmd, Option<bool>)> {
+    let cmd: Cmd = match name {
+        "no_op" => .Nothing
+        "move_char_left" | "extend_char_left" => .Left
+        "move_char_right" | "extend_char_right" => .Right
+        "move_line_up" | "extend_line_up" | "move_visual_line_up" | "extend_visual_line_up" => .Up
+        "move_line_down" | "extend_line_down" | "move_visual_line_down" | "extend_visual_line_down" => .Down
+        "move_next_word_start" | "extend_next_word_start" => .WordNext
+        "move_next_word_end" | "extend_next_word_end" => .WordEnd
+        "move_prev_word_start" | "extend_prev_word_start" => .WordPrev
+        "move_next_long_word_start" | "extend_next_long_word_start" => .LongNext
+        "move_next_long_word_end" | "extend_next_long_word_end" => .LongEnd
+        "move_prev_long_word_start" | "extend_prev_long_word_start" => .LongPrev
+        "find_next_char" | "extend_next_char" => .Find
+        "find_prev_char" | "extend_prev_char" => .FindBack
+        "find_till_char" | "extend_till_char" => .Till
+        "till_prev_char" | "extend_till_prev_char" => .TillBack
+        "search_next" | "extend_search_next" => .SearchNext
+        "search_prev" | "extend_search_prev" => .SearchPrev
+        "goto_file_start" | "extend_to_file_start" => .FileStart
+        "goto_last_line" | "extend_to_last_line" => .LastLine
+        "goto_column" | "extend_to_column" => .Column
+        "move_parent_node_start" | "extend_parent_node_start" => .NodeStart
+        "move_parent_node_end" | "extend_parent_node_end" => .NodeEnd
+        "goto_line_start" => .LineStart
+        "goto_line_end" => .LineEnd
+        "goto_line_end_newline" => .LineEndNewline
+        "goto_first_nonwhitespace" => .FirstNonblank
+        "goto_line" => .GotoLine
+        "goto_last_modification" => .LastChange
+        "goto_window_top" => .WindowTop
+        "goto_window_center" => .WindowMiddle
+        "goto_window_bottom" => .WindowBottom
+        "goto_next_paragraph" => .NextParagraph
+        "goto_prev_paragraph" => .PrevParagraph
+        "save_selection" => .SaveJump
+        "jump_backward" => .JumpBack
+        "jump_forward" => .JumpForward
+        "repeat_last_motion" => .RepeatFind
+        "replace" => .Replace
+        "replace_with_yanked" => .ReplaceYanked
+        "switch_case" => .SwitchCase
+        "switch_to_lowercase" => .Lower
+        "switch_to_uppercase" => .Upper
+        "select_mode" => .SelectMode
+        "normal_mode" | "exit_select_mode" => .NormalMode
+        "insert_mode" => .Insert
+        "insert_at_line_start" => .InsertLineStart
+        "append_mode" => .Append
+        "insert_at_line_end" => .InsertLineEnd
+        "open_below" => .OpenBelow
+        "open_above" => .OpenAbove
+        "delete_selection" => .Delete
+        "delete_selection_noyank" => .DeleteNoYank
+        "change_selection" => .Change
+        "change_selection_noyank" => .ChangeNoYank
+        "copy_selection_on_next_line" => .CopyBelow
+        "copy_selection_on_prev_line" => .CopyAbove
+        "split_selection_on_newline" => .SplitLines
+        "merge_selections" => .Merge
+        "merge_consecutive_selections" => .MergeAdjacent
+        "collapse_selection" => .Collapse
+        "flip_selections" => .Flip
+        "ensure_selections_forward" => .FaceForward
+        "select_all" => .All
+        "extend_line_below" => .LineBelow
+        "extend_to_line_bounds" => .LineBounds
+        "shrink_to_line_bounds" => .ShrinkToLines
+        "keep_primary_selection" => .KeepPrimary
+        "remove_primary_selection" => .DropPrimary
+        "rotate_selections_forward" => .RotateNext
+        "rotate_selections_backward" => .RotatePrev
+        "rotate_selection_contents_forward" => .ContentsNext
+        "rotate_selection_contents_backward" => .ContentsPrev
+        "trim_selections" => .Trim
+        "align_selections" => .Align
+        "indent" => .Indent
+        "unindent" => .Unindent
+        "join_selections" => .Join
+        "join_selections_space" => .JoinSpace
+        "undo" => .Undo
+        "redo" => .Redo
+        "earlier" => .Earlier
+        "later" => .Later
+        "yank" => .Yank
+        "paste_after" => .PasteAfter
+        "paste_before" => .PasteBefore
+        "select_register" => .Register
+        "add_newline_below" => .NewlineBelow
+        "add_newline_above" => .NewlineAbove
+        "page_up" => .PageUp
+        "page_down" => .PageDown
+        "page_cursor_half_up" => .HalfUp
+        "page_cursor_half_down" => .HalfDown
+        "align_view_center" => .ViewCenter
+        "align_view_middle" => .ViewMiddle
+        "align_view_top" => .ViewTop
+        "align_view_bottom" => .ViewBottom
+        "scroll_up" => .ScrollUp
+        "scroll_down" => .ScrollDown
+        "command_mode" => .CommandLine
+        "toggle_comments" => .ToggleComments
+        "increment" => .Increment
+        "decrement" => .Decrement
+        "yank_to_clipboard" => .ClipboardYank
+        "yank_main_selection_to_clipboard" => .ClipboardYankMain
+        "paste_clipboard_after" => .ClipboardPasteAfter
+        "paste_clipboard_before" => .ClipboardPasteBefore
+        "replace_selections_with_clipboard" => .ClipboardReplace
+        "search" => .Search
+        "rsearch" => .SearchBack
+        "search_selection" => .SearchSelection
+        "search_selection_detect_word_boundaries" => .SearchSelectionWords
+        "select_regex" => .SelectMatches
+        "split_selection" => .SplitMatches
+        "keep_selections" => .KeepMatches
+        "remove_selections" => .RemoveMatches
+        "match_brackets" => .MatchBracket
+        "select_textobject_inner" => .SelectInside
+        "select_textobject_around" => .SelectAround
+        "surround_add" => .SurroundAdd
+        "surround_replace" => .SurroundReplace
+        "surround_delete" => .SurroundDelete
+        "expand_selection" => .Grow
+        "shrink_selection" => .Shrink
+        "select_next_sibling" => .NextSibling
+        "select_prev_sibling" => .PrevSibling
+        "select_all_siblings" => .AllSiblings
+        "select_all_children" => .AllChildren
+        "record_macro" => .Record
+        "replay_macro" => .Play
+        "delete_char_backward" => .DeleteBack
+        "delete_char_forward" => .DeleteForward
+        "delete_word_backward" => .DeleteWordBack
+        "delete_word_forward" => .DeleteWordForward
+        "kill_to_line_start" => .KillStart
+        "kill_to_line_end" => .KillEnd
+        "insert_newline" => .Newline
+        "insert_tab" | "smart_tab" => .Tab
+        "insert_register" => .InsertRegister
+        "goto_next_function" => .GoThing { kind: 'f', back: false }
+        "goto_prev_function" => .GoThing { kind: 'f', back: true }
+        "goto_next_class" => .GoThing { kind: 't', back: false }
+        "goto_prev_class" => .GoThing { kind: 't', back: true }
+        "goto_next_parameter" => .GoThing { kind: 'a', back: false }
+        "goto_prev_parameter" => .GoThing { kind: 'a', back: true }
+        "goto_next_comment" => .GoThing { kind: 'c', back: false }
+        "goto_prev_comment" => .GoThing { kind: 'c', back: true }
+        "goto_next_test" => .GoThing { kind: 'T', back: false }
+        "goto_prev_test" => .GoThing { kind: 'T', back: true }
+        "goto_next_entry" => .GoThing { kind: 'e', back: false }
+        "goto_prev_entry" => .GoThing { kind: 'e', back: true }
+        // Goblin's own, as Helix has no name for `.`.
+        "repeat_last_insert" => .RepeatInsert
+        _ => return .None
+    }
+    let extend: Option<bool> = match name {
+        "extend_char_left"
+            | "extend_char_right"
+            | "extend_line_up"
+            | "extend_visual_line_up"
+            | "extend_line_down"
+            | "extend_visual_line_down"
+            | "extend_next_word_start"
+            | "extend_next_word_end"
+            | "extend_prev_word_start"
+            | "extend_next_long_word_start"
+            | "extend_next_long_word_end"
+            | "extend_prev_long_word_start"
+            | "extend_next_char"
+            | "extend_prev_char"
+            | "extend_till_char"
+            | "extend_till_prev_char"
+            | "extend_search_next"
+            | "extend_search_prev"
+            | "extend_to_file_start"
+            | "extend_to_last_line"
+            | "extend_to_column"
+            | "extend_parent_node_start"
+            | "extend_parent_node_end" => .Some(true)
+        "move_char_left"
+            | "move_char_right"
+            | "move_line_up"
+            | "move_visual_line_up"
+            | "move_line_down"
+            | "move_visual_line_down"
+            | "move_next_word_start"
+            | "move_next_word_end"
+            | "move_prev_word_start"
+            | "move_next_long_word_start"
+            | "move_next_long_word_end"
+            | "move_prev_long_word_start"
+            | "find_next_char"
+            | "find_prev_char"
+            | "find_till_char"
+            | "till_prev_char"
+            | "search_next"
+            | "search_prev"
+            | "goto_file_start"
+            | "goto_last_line"
+            | "goto_column"
+            | "move_parent_node_start"
+            | "move_parent_node_end" => .Some(false)
+        _ => .None
+    }
+    .Some((cmd, extend))
+}
+
 /// Splits Helix's key notation, such as `vll<A-;><esc>`.
 pub fn parse_keys(s: str) -> Vec<Key> {
     let out: Vec<Key> = []
@@ -253,7 +463,7 @@ pub fn named_key(name: str) -> Key {
         "gt" => Key { name: ">", text: ">" }
         "minus" => Key { name: "-", text: "-" }
         "ret" | "esc" | "tab" | "del" | "up" | "down" | "left" | "right" | "home" | "end"
-            | "backspace" | "pageup" | "pagedown" => Key { name: name.clone(), text: "" }
+            | "backspace" | "pageup" | "pagedown" | "ins" => Key { name: name.clone(), text: "" }
         _ => Key { name: name.clone(), text: if name.len() > 2 && name.byte(1) == '-' { "" } else { name.clone() } }
     }
 }

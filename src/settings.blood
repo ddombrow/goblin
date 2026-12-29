@@ -1,0 +1,234 @@
+/// `~/.config/goblin/config.toml`: the theme, keys, and what differs by language. Keys are written as in Helix's config,
+/// so they can be copied from there. Only this file is read, never one in the project, as whoever wrote that would
+/// decide what your keys do.
+namespace goblin
+
+/// One thing a key does.
+pub enum Step {
+    /// A command. Some always extend the selection, or never, whatever the mode. The others go by the mode.
+    Do { cmd: Cmd, extend: Option<bool> },
+    /// Something for the `:` prompt.
+    Type { line: str },
+    /// Other keys, with their usual meaning or yours.
+    Press { typed: Vec<Input> },
+}
+
+/// What a key is for: more keys, or something to do.
+pub enum Bound { Menu, Steps { steps: Vec<Step> } }
+
+/// Keys by their mode and the keys to get there, such as `Normal space w`.
+pub struct Keys { priv bound: Map<str, Bound> = Map.new<str, Bound>() }
+
+/// What the settings say about a language.
+pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, pub keys: Keys = Keys {} }
+
+pub struct Settings {
+    /// Where they were read from.
+    pub path: str = ""
+    pub theme: str = ""
+    pub keys: Keys = Keys {}
+    pub languages: Vec<Customised> = []
+    /// What was wrong. The rest is still used.
+    pub problems: Vec<str> = []
+}
+
+priv fn Keys.find(k: Keys, mode: Mode, path: str) -> Option<Bound> { k.bound.lookup("$mode $path") }
+
+pub fn read_settings(text: str) -> Settings {
+    let s = Settings {}
+    let doc = toml.parse(text) catch { toml.Error { line, col, msg, .. } => { s.problems.push("line $line, column $col: $msg"); return s } }
+    if doc is .Table { entries } {
+        for x in entries {
+            match x.key {
+                "theme" => if x.value is .Str { v } {
+                    if is_theme(v) { s.theme = v.clone() } else { s.problems.push("theme: there's no '$v', only ${theme_names()}") }
+                } else { s.problems.push("theme: it has to be a name in quotes") }
+                "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
+                "language" => if x.value is .Table { entries } {
+                    for l in entries { s.languages.push(read_language(l.key, l.value, mut s.problems)) }
+                } else { s.problems.push("language: it has to be a table, such as [language.python]") }
+                _ => s.problems.push("there's no setting '${x.key}'")
+            }
+        }
+    }
+    s
+}
+
+priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> Customised {
+    let out = Customised { name: name.clone() }
+    let place = "language.$name"
+    let .Table { entries } = value else { problems.push("$place: it has to be a table"); return out }
+    for x in entries {
+        match x.key {
+            "indent" => match x.value {
+                .Int { v } if v > 0 && v <= 16 => out.indent = " ".repeat(v.to_u64())
+                .Str { v } if v == "tab" || v == "\t" => out.indent = "\t"
+                _ => problems.push("$place.indent: it has to be a number of spaces from 1 to 16, or \"tab\"")
+            }
+            "tab-width" => if x.value is .Int { v } && v > 0 && v <= 16 { out.tab = v.to_u64() } else { problems.push("$place.tab-width: it has to be a number from 1 to 16") }
+            "files" => {
+                let good = false
+                if x.value is .Array { items } {
+                    good = true
+                    for f in items { if f is .Str { v } && v != "" { out.files.push(v.clone()); out.files.push("=$v") } else { good = false } }
+                }
+                if !good { problems.push("$place.files: it has to be a list of endings or file names, such as [\"py\", \"SConstruct\"]") }
+            }
+            "keys" => read_keys("$place.keys", x.value, mut out.keys, mut problems)
+            _ => problems.push("$place: there's no setting '${x.key}'")
+        }
+    }
+    out
+}
+
+priv fn read_keys(place: str, value: toml.Value, mut keys: Keys, mut problems: Vec<str>) {
+    let .Table { entries } = value else { problems.push("$place: it has to be a table, such as [$place.normal]"); return }
+    for x in entries {
+        let mode = match x.key {
+            "normal" => Mode.Normal
+            "select" => Mode.Select
+            "insert" => Mode.Insert
+            _ => { problems.push("$place: there's no mode '${x.key}', only normal, select and insert"); continue }
+        }
+        let .Table { entries: inner } = x.value else { problems.push("$place.${x.key}: it has to be a table of keys"); continue }
+        read_menu("$place.${x.key}", "$mode ", inner, mut keys, mut problems)
+    }
+}
+
+/// The keys in one table. `before` is the mode and the keys that lead to them.
+priv fn read_menu(place: str, before: str, entries: Vec<toml.Entry>, mut keys: Keys, mut problems: Vec<str>) {
+    for x in entries {
+        // Helix's name for the menu. Goblin doesn't show those.
+        if x.key == "label" && x.value is .Str { .. } { continue }
+        let here = "$place.${x.key}"
+        let .Some(k) = full_key(if x.key == "-" { "minus" } else { x.key.clone() }) else { problems.push("$here: there's no such key"); continue }
+        let path = "$before${k.name}"
+        match x.value {
+            .Table { entries: inner } => {
+                keys.bound.insert(path.clone(), .Menu)
+                read_menu(here, "$path ", inner, mut keys, mut problems)
+            }
+            .Str { v } => match read_step(v) {
+                .Ok(step) => keys.bound.insert(path, .Steps { steps: [step] })
+                .Err(why) => problems.push("$here: $why")
+            }
+            .Array { items } => {
+                let steps: Vec<Step> = []
+                let trouble = ""
+                for i in items {
+                    if i is .Str { v } {
+                        match read_step(v) {
+                            .Ok(step) => { if step is .Press { .. } { trouble = "keys to press ('$v') can't be one of several things" }; steps.push(step) }
+                            .Err(why) => trouble = why.clone()
+                        }
+                    } else { trouble = "a list has to be of commands, in quotes" }
+                }
+                if trouble == "" { keys.bound.insert(path, .Steps { steps: move steps }) } else { problems.push("$here: $trouble") }
+            }
+            _ => problems.push("$here: it has to be a command in quotes, a list of them, or a table of keys")
+        }
+    }
+}
+
+/// `:` and something for the prompt, `@` and keys to press, or one of Helix's names for a command.
+priv fn read_step(text: str) -> Result<Step, str> {
+    if text.starts_with(":") {
+        let line = text[1..text.len()].trim()
+        return if line == "" { .Err("there's no command after the ':'") } else { .Ok(.Type { line: "$line" }) }
+    }
+    if text.starts_with("@") {
+        return if read_macro(text[1..text.len()].clone()) is .Some(typed) && typed.len() > 0 { .Ok(.Press { typed: move typed }) } else { .Err("'$text' isn't a list of keys") }
+    }
+    if command_named(text) is .Some((cmd, extend)) { .Ok(.Do { cmd, extend }) } else { .Err("there's no command '$text' in goblin") }
+}
+
+/// Reads the settings in the file at `path`. Not having one is fine.
+pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
+    let s = Settings {}
+    try { if std.sys.Fs.exists(path)? { s = read_settings(lossy(std.sys.Fs.read(path)?)) } } catch { std.sys.IoError { kind, .. } => s.problems.push(why(kind)) }
+    s.path = path.clone()
+    s
+}
+
+/// Starts using `s`, and says what was wrong with it.
+pub fn Editor.use_settings(mut e: Editor, move s: Settings) {
+    e.settings = move s
+    e.theme = if e.settings.theme == "" { "forest" } else { e.settings.theme.clone() }
+    e.fit_language()
+    let n = e.settings.problems.len()
+    if n > 0 { e.complain("config.toml: ${e.settings.problems[0]}${if n > 1 { " (and ${n - 1} more)" } else { "" }}") }
+}
+
+/// Puts the theme in the settings file for next time, and leaves the rest of it as it is.
+pub fn Editor.keep_theme(mut e: Editor) needs { std.sys.Fs } {
+    let path = e.settings.path.clone()
+    if path == "" { return }
+    try {
+        let text = if std.sys.Fs.exists(path)? { std.sys.Fs.read(path)? } else { [] }
+        let new = toml.set_string_with(text.to_str()?, "theme", e.theme, .V1_1)?
+        make_folder(path)?
+        // A link stays one.
+        std.sys.Fs.write(if std.sys.Fs.exists(path)? { std.sys.Fs.resolve(path)? } else { path.clone() }, std.bytes.of_str(new))?
+        e.settings.theme = e.theme.clone()
+    } catch {
+        std.sys.IoError { kind, .. } => e.complain("theme: ${e.theme}, but it couldn't be kept in $path: ${why(kind)}")
+        _ => e.complain("theme: ${e.theme}, but it couldn't be kept, as there's something wrong in $path")
+    }
+}
+
+/// Makes the folder that `path` is in.
+pub fn make_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+}
+
+/// The open file's language, "" if goblin doesn't know.
+pub fn Editor.language(e: Editor) -> str {
+    if e.chosen_language is .Some(name) { return name.clone() }
+    for l in e.settings.languages { if is_one_of(e.path, l.files) { return l.name.clone() } }
+    language_of(e.path)
+}
+
+/// Whether a plugin for files with these `endings` is for the open file, which may have another ending in the settings.
+pub fn Editor.is_for_plugin(e: Editor, endings: Vec<str>) -> bool {
+    let language = e.language()
+    for x in endings {
+        let own = language_of("a.$x")
+        if language != "" && (x == language || own == language) { return true }
+        // Goblin may not know the language, but the plugin does.
+        if own == "" && e.chosen_language is .None && is_one_of(e.path, [x.clone()]) { return true }
+    }
+    false
+}
+
+/// Sets what goes by the language. Indentation goes by the text if that has any.
+pub fn Editor.fit_language(mut e: Editor) {
+    let name = e.language()
+    let known = language_named(name) ?? Language { name: move name, indent: "\t", tab: 4 }
+    for l in e.settings.languages {
+        if l.name != known.name { continue }
+        if l.indent != "" { known.indent = l.indent.clone() }
+        if l.tab > 0 { known.tab = l.tab }
+    }
+    e.tab = known.tab
+    e.indent = detect_indent(e.store.slice(e.root, 0, std.num.min(e.store.len(e.root), 200000))) ?? known.indent
+}
+
+/// Changes the language to `name`, or says which it is.
+pub fn Editor.pick_language(mut e: Editor, name: str) {
+    if name == "" { let now = e.language(); e.say(if now == "" { "goblin doesn't know this file's language" } else { "the language is $now" }); return }
+    let known = name == "text" || language_named(name) is .Some(_)
+    for l in e.settings.languages { if l.name == name { known = true } }
+    if !known { e.complain("goblin doesn't know the language '$name'"); return }
+    e.chosen_language = .Some(if name == "text" { "" } else { name.clone() })
+    e.fit_language()
+    e.say("language: $name")
+}
+
+/// What `path`, a key or several with spaces between, is for in the settings. The language's come before the others.
+pub fn Editor.bound(e: Editor, path: str) -> Option<Bound> {
+    if e.settings.languages.len() > 0 {
+        let language = e.language()
+        for l in e.settings.languages { if l.name == language { if l.keys.find(e.mode, path) is .Some(b) { return .Some(b) } } }
+    }
+    e.settings.keys.find(e.mode, path)
+}

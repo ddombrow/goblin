@@ -67,8 +67,11 @@ who only use goblin should need neither Roc nor Blood.
             any file.
       - [x] Building a plugin with only Roc, with goblin's half built already.
       - [x] Releases with our plugins built in.
-- [ ] **Settings:** a file for key bindings, including to plugin commands and by language, and per-language settings. 30
-      skipped Helix tests wait for the latter. `:plugin-build` for the plugin you're editing.
+- [ ] **Settings:**
+      - [x] A file for the theme, key bindings (also to plugin commands, and by language) and indentation by language.
+      - [ ] What a comment looks like by language: `o`, Enter and `J` go on with one or take it out, and the comment plugin
+            is told. 16 skipped Helix tests wait for this.
+      - [ ] `:plugin-build` for the plugin you're editing.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
       pipes (`|` `!` `$`) and formatters (`=`).

@@ -97,10 +97,48 @@ A plugin can still change the file you use it on, as that's what most are for, s
 `plugins/build.sh` also refuses plugins that aren't on one of the platforms in `plugins/platform`, or in a release. Each
 release has those as packages, so a plugin can be built from anywhere without goblin's source: its notes say how.
 
+## Settings
+
+They're in `~/.config/goblin/config.toml`. `:config-open` opens it and `:config-reload` reads it again. If something in it
+is wrong, goblin says what and uses the rest. goblin never reads settings from a project's folder.
+
+```toml
+theme = "forest"
+
+[keys.normal]
+C-s = ":w"                                          # what you'd type after `:`, plugins' commands too
+D = ["extend_line_below", "delete_selection"]       # several things, undone at once
+H = "@xd"                                           # other keys to press
+X = "no_op"                                         # nothing
+
+[keys.normal.space]                                 # more keys after Space
+s = ":sort"
+
+[keys.insert]
+j = { k = "normal_mode" }                           # jk to stop typing
+
+[language.python]
+indent = 4                                          # or "tab"
+tab-width = 8
+files = ["SConstruct"]                              # besides those goblin knows
+
+[language.python.keys.normal]                       # only in Python
+"=" = ":trim"
+```
+
+In a list, a command that needs something typed, such as `find_next_char` or `search`, gets it before the next one runs.
+Esc drops the rest.
+
+Keys and commands have the same names as in [Helix's config](https://docs.helix-editor.com/remapping.html), so `keys` can be
+copied from there. goblin names the commands it doesn't have. `command_named` in `src/keymap.blood` lists the ones it does.
+
+goblin tells a file's language by its name, or `:lang python` sets it. `indent` is for files that aren't indented yet: in
+others goblin goes by what's there.
+
 ## Themes
 
 `:theme forest` is the dark green one, and `:theme terminal` uses your terminal's own 16 colours, which is also what you
-get if it has no more than those. goblin remembers which in `~/.config/goblin/theme`.
+get if it has no more than those. goblin remembers which, in its settings.
 
 ## Syntax colours
 
