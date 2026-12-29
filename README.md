@@ -68,11 +68,18 @@ These come with goblin:
 | `tidy.roc` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
 | `roc-syntax.roc` | Colours and syntax for Roc files |
 
-`plugins/build.sh` compiles the Roc to native code and links it with a small host written in Blood (`plugins/host`)
-into a program. On Linux that has all it needs in it, so it runs on any distribution, and for this `plugins/build.sh`
-fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the program afresh for
-each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text is left alone.
-Rebuild one (`plugins/build.sh comment.roc`) and the next command uses the new version.
+A plugin is a program: the Roc, compiled to native code, and a small host written in Blood (`plugins/host`), which
+`./build.sh` builds first. After that Roc is all it takes to make one:
+
+```sh
+plugins/build.sh comment.roc                                          # into plugins/build
+roc build plugins/comment.roc --output=plugins/build/comment.plugin   # does the same, without checking the platform
+```
+
+The next command uses the new version. On Linux a plugin has all it needs in it, so it runs on any distribution. For this
+`./build.sh` fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the program
+afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text
+is left alone.
 
 If two plugins have the same command, the first by file name gets it, and goblin says so when you use it.
 

@@ -1,21 +1,24 @@
 #!/bin/sh
-# Builds each plugin (plugins/*.roc, or the ones named) into plugins/build/NAME.plugin, a program
-# made of the plugin's Roc and the Blood in plugins/host. Builds none if any is on a platform that isn't goblin's.
+# Builds each plugin (plugins/*.roc, or the ones named) into plugins/build/NAME.plugin. This only needs Roc: goblin's half
+# was built by host/build.sh. Builds none if any is on a platform that isn't goblin's.
 set -eu
 cd "$(dirname "$0")"
-mkdir -p build host/lib
+mkdir -p build
 [ $# -gt 0 ] || set -- *.roc
 for f in "$@"; do ./check.sh "$(basename "$f" .roc).roc"; done
-target=
-if [ "$(uname -s)" = Linux ]; then
-    [ -e ../.tools/musl/lib/libc.a ] || ../tools/get-musl.sh
-    export BLOOD_MUSL_SYSROOT="$(cd ../.tools/musl && pwd)"
-    target="--target $(uname -m)-unknown-linux-musl"
-fi
+target=$(host/target.sh)
+[ -e "platform/targets/$target/libhost.a" ] || { echo "goblin's half of plugins isn't built: run plugins/host/build.sh" >&2; exit 1; }
+# All at once, each telling of its own failure.
+building=
 for f in "$@"; do
     name=$(basename "$f" .roc)
-    roc build "$name.roc" --opt=speed --output=host/lib/libapp.a
     # Built aside and moved into place, so a running editor never starts half a file.
-    ../blood build plugin_host.main $target -o "build/$name.new"
-    mv "build/$name.new" "build/$name.plugin"
+    {
+        roc build "$name.roc" --opt=speed --output="build/$name.new" && mv "build/$name.new" "build/$name.plugin" ||
+            { rm -f "build/$name.new"; exit 1; }
+    } &
+    building="$building $!"
 done
+failed=0
+for one in $building; do wait "$one" || failed=1; done
+exit $failed

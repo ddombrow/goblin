@@ -1,11 +1,10 @@
-// The Blood half of a plugin. `plugins/build.sh` puts the compiled Roc half in lib/ and links the two.
+// The Blood half of a plugin. `build.sh` makes it a library in ../platform/targets, and `roc build` links that with the Roc.
 Package {
     name: "plugin_host"
     version: "0.1.0"
     src: "src"
     entry: "plugin_host.main"
     ffi: Ffi {
-        symbols: ["goblin_*", "roc_*", "malloc", "realloc", "free", "memcpy", "setrlimit", "write", "_exit"]
-        common: Link { libs: ["app"], lib_dirs: ["lib"] }
+        symbols: ["goblin_*", "roc_*", "malloc", "realloc", "free", "memcpy", "strlen", "setrlimit", "write", "_exit"]
     }
 }

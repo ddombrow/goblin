@@ -23,6 +23,7 @@ extern service C {
     fn copy_in(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy"
     fn copy_out(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy"
     fn limit(which: i32, @ptr both: [u64]) -> i32 = "setrlimit"
+    fn strlen(p: u64) -> u64 = "strlen"
     fn write(fd: i32, @ptr from: [u8], n: u64) -> i64 = "write"
     fn exit(code: i32) = "_exit"
 }
@@ -111,12 +112,20 @@ priv fn from_roc(list: RocList, mut out: Vec<u8>) needs { C } {
     }
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, C, App } {
+/// The first argument, "" if there is none.
+priv fn first_argument(count: i32, args: u64) -> str needs { C } {
+    if count < 2 { return "" }
+    let at = std.bytes.load_u64_le(bytes_at(args + 8, 8), 0)
+    bytes_at(at, C.strlen(at)).to_str() catch { std.Malformed { .. } => "" }
+}
+
+/// What `start.c` calls. This is built as a library, and Blood makes a library's function return 0 if it
+/// crashes, so here that means it failed.
+@export("goblin_plugin") pub fn plugin(count: i32, args: u64) -> i32 {
+    provide { std.sys.SystemStdio, C, App } {
         let limits: Vec<u64> = [MAX_MEMORY, MAX_MEMORY]
         let _ = C.limit(RLIMIT_DATA, limits)
-        let args = std.os.args()
-        let what = if args.len() > 0 { args[0].clone() } else { "" }
+        let what = first_argument(count, args)
         let out: Vec<u8> = []
         if what == "commands" {
             push_u32(mut out, HELLO.len())
@@ -124,11 +133,11 @@ pub fn main() -> u8 {
             from_roc(App.commands(), mut out)
         } else if what == "run" {
             let input = std.bytes.Bytes.new()
-            try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { .. } => return 1 }
+            try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { .. } => return 0 }
             from_roc(App.run(to_roc(input.view_of())), mut out)
         } else {
             die("this is a goblin plugin: put it in ~/.config/goblin/plugins")
         }
-        try { std.sys.Stdio.write_out(out)?; 0 } catch { std.sys.IoError { .. } => 1 }
+        try { std.sys.Stdio.write_out(out)?; 1 } catch { std.sys.IoError { .. } => 0 }
     }
 }
