@@ -10,10 +10,13 @@ priv const SLICE_NS: u64 = 50000000
 /// together, so this only has to cover them being split on the way, as ssh might.
 priv const ESC_NS: u64 = 5000000
 
+priv fn config_dir() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/goblin"
+}
+
 priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return d }
-    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
-    let own = "$config/goblin/plugins"
+    let own = "${config_dir()}/plugins"
     if std.sys.Fs.exists(own) catch { std.sys.IoError { .. } => false } { return own }
     "${program_dir()}/plugins/build"
 }
@@ -83,10 +86,14 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     let open = true
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
+    let theme_file = "${config_dir()}/theme"
+    e.theme = read_theme(theme_file)
+    let theme = e.theme.clone()
     let named = e.path.clone()
     let syntax = syntax_for(mut e, grammars)
     while open {
         if e.path != named { named = e.path.clone(); syntax = syntax_for(mut e, grammars) }
+        if e.theme != theme { theme = e.theme.clone(); e.keep_theme(theme_file) }
         e.fit(screen.grid.rows)
         let tones: Vec<Tone> = []
         if syntax.len() > 0 {
@@ -97,7 +104,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
             let (from, to) = e.visible()
             tones = e.plugin_tones(mut plugins, e.store.slice(e.root, from, to))
         }
-        draw(mut screen.grid, e, tones)
+        draw(mut screen.grid, e, tones, theme_for(e.theme, screen.caps.color))
         let look = if e.prompt is .Some(_) { Mode.Insert } else { e.mode }
         if shape != .Some(look) {
             shape = .Some(look)

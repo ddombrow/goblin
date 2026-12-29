@@ -1,147 +1,149 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="864" height="510" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="14">
-<title>goblin with a Roc file open and three lines selected</title>
-<rect width="100%" height="100%" rx="8" fill="#1e222a"/>
-<text x="37.2" y="25.5" fill="#6b7489" textLength="8.4" xml:space="preserve">1</text>
-<text x="54.0" y="25.5" fill="#c678dd" textLength="33.6" xml:space="preserve">app </text>
-<text x="87.6" y="25.5" fill="#d8dee9" textLength="252.0" xml:space="preserve">[extensions, highlight] { pf: </text>
-<text x="339.6" y="25.5" fill="#c678dd" textLength="75.6" xml:space="preserve">platform </text>
-<text x="415.2" y="25.5" fill="#98c379" textLength="226.8" xml:space="preserve">&quot;platform/highlighter.roc&quot; </text>
-<text x="642.0" y="25.5" fill="#d8dee9" textLength="210.0" xml:space="preserve">}                        </text>
-<text x="37.2" y="43.5" fill="#6b7489" textLength="8.4" xml:space="preserve">2</text>
-<text x="37.2" y="61.5" fill="#6b7489" textLength="16.8" xml:space="preserve">3 </text>
-<text x="54.0" y="61.5" fill="#c678dd" textLength="58.8" xml:space="preserve">import </text>
-<text x="112.8" y="61.5" fill="#d8dee9" textLength="25.2" xml:space="preserve">pf.</text>
-<text x="138.0" y="61.5" fill="#e5c07b" textLength="50.4" xml:space="preserve">Syntax</text>
-<text x="37.2" y="79.5" fill="#6b7489" textLength="8.4" xml:space="preserve">4</text>
-<text x="37.2" y="97.5" fill="#6b7489" textLength="814.8" xml:space="preserve">5 ## Colours for Roc. Its strings and comments end with the line (see `src/parse/tokenize.zig` in</text>
-<text x="37.2" y="115.5" fill="#6b7489" textLength="814.8" xml:space="preserve">6 ## Roc&#x27;s source), so each line can be coloured by itself. The one thing that misses is a `${...</text>
-<text x="37.2" y="133.5" fill="#6b7489" textLength="243.6" xml:space="preserve">7 ## with a line break in it.</text>
-<text x="37.2" y="151.5" fill="#6b7489" textLength="16.8" xml:space="preserve">8 </text>
-<text x="54.0" y="151.5" fill="#d8dee9" textLength="109.2" xml:space="preserve">extensions : </text>
-<text x="163.2" y="151.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">List</text>
-<text x="196.8" y="151.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">(</text>
-<text x="205.2" y="151.5" fill="#e5c07b" textLength="25.2" xml:space="preserve">Str</text>
-<text x="230.4" y="151.5" fill="#d8dee9" textLength="621.6" xml:space="preserve">)                                                                         </text>
-<text x="37.2" y="169.5" fill="#6b7489" textLength="16.8" xml:space="preserve">9 </text>
-<text x="54.0" y="169.5" fill="#d8dee9" textLength="117.6" xml:space="preserve">extensions = [</text>
-<text x="171.6" y="169.5" fill="#98c379" textLength="42.0" xml:space="preserve">&quot;roc&quot;</text>
-<text x="213.6" y="169.5" fill="#d8dee9" textLength="638.4" xml:space="preserve">]                                                                           </text>
-<text x="28.8" y="187.5" fill="#6b7489" textLength="25.2" xml:space="preserve">10 </text>
-<rect x="54.0" y="174" width="8.4" height="18" fill="#434c5e"/>
-<text x="28.8" y="205.5" fill="#6b7489" textLength="25.2" xml:space="preserve">11 </text>
-<rect x="54.0" y="192" width="84.0" height="18" fill="#434c5e"/>
-<text x="54.0" y="205.5" fill="#61afef" textLength="84.0" xml:space="preserve">highlight </text>
-<rect x="138.0" y="192" width="16.8" height="18" fill="#434c5e"/>
-<text x="138.0" y="205.5" fill="#d8dee9" textLength="16.8" xml:space="preserve">: </text>
-<rect x="154.8" y="192" width="33.6" height="18" fill="#434c5e"/>
-<text x="154.8" y="205.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">Str </text>
-<rect x="188.4" y="192" width="25.2" height="18" fill="#434c5e"/>
-<text x="188.4" y="205.5" fill="#d8dee9" textLength="25.2" xml:space="preserve">-&gt; </text>
-<rect x="213.6" y="192" width="33.6" height="18" fill="#434c5e"/>
-<text x="213.6" y="205.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">List</text>
-<rect x="247.2" y="192" width="8.4" height="18" fill="#434c5e"/>
-<text x="247.2" y="205.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">(</text>
-<rect x="255.6" y="192" width="50.4" height="18" fill="#434c5e"/>
-<text x="255.6" y="205.5" fill="#e5c07b" textLength="50.4" xml:space="preserve">Syntax</text>
-<rect x="306.0" y="192" width="8.4" height="18" fill="#434c5e"/>
-<text x="306.0" y="205.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">.</text>
-<rect x="314.4" y="192" width="33.6" height="18" fill="#434c5e"/>
-<text x="314.4" y="205.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">Span</text>
-<rect x="348.0" y="192" width="16.8" height="18" fill="#434c5e"/>
-<text x="348.0" y="205.5" fill="#d8dee9" textLength="16.8" xml:space="preserve">) </text>
-<text x="28.8" y="223.5" fill="#6b7489" textLength="25.2" xml:space="preserve">12 </text>
-<rect x="54.0" y="210" width="84.0" height="18" fill="#434c5e"/>
-<text x="54.0" y="223.5" fill="#61afef" textLength="84.0" xml:space="preserve">highlight </text>
-<rect x="138.0" y="210" width="75.6" height="18" fill="#434c5e"/>
-<text x="138.0" y="223.5" fill="#d8dee9" textLength="75.6" xml:space="preserve">= |line| </text>
-<rect x="213.6" y="210" width="33.6" height="18" fill="#434c5e"/>
-<text x="213.6" y="223.5" fill="#61afef" textLength="33.6" xml:space="preserve">code</text>
-<rect x="247.2" y="210" width="50.4" height="18" fill="#434c5e"/>
-<text x="247.2" y="223.5" fill="#d8dee9" textLength="50.4" xml:space="preserve">(line.</text>
-<rect x="297.6" y="210" width="58.8" height="18" fill="#434c5e"/>
-<text x="297.6" y="223.5" fill="#61afef" textLength="58.8" xml:space="preserve">to_utf8</text>
-<rect x="356.4" y="210" width="33.6" height="18" fill="#434c5e"/>
-<text x="356.4" y="223.5" fill="#d8dee9" textLength="33.6" xml:space="preserve">(), </text>
-<rect x="390.0" y="210" width="8.4" height="18" fill="#434c5e"/>
-<text x="390.0" y="223.5" fill="#56b6c2" textLength="8.4" xml:space="preserve">0</text>
-<rect x="398.4" y="210" width="84.0" height="18" fill="#434c5e"/>
-<text x="398.4" y="223.5" fill="#d8dee9" textLength="84.0" xml:space="preserve">, [], []) </text>
-<text x="12.0" y="241.5" fill="#d8dee9" textLength="840.0" xml:space="preserve">  13                                                                                                </text>
-<text x="28.8" y="259.5" fill="#6b7489" textLength="806.4" xml:space="preserve">14 ## The strings we are in the holes of, innermost last: how many `{` are open, and whether the</text>
-<text x="12.0" y="277.5" fill="#6b7489" textLength="512.4" xml:space="preserve">  15 ## string goes on to the end of the line, as after `\\`.</text>
-<text x="12.0" y="295.5" fill="#6b7489" textLength="42.0" xml:space="preserve">  16 </text>
-<text x="54.0" y="295.5" fill="#e5c07b" textLength="50.4" xml:space="preserve">Holes </text>
-<text x="104.4" y="295.5" fill="#d8dee9" textLength="16.8" xml:space="preserve">: </text>
-<text x="121.2" y="295.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">List</text>
-<text x="154.8" y="295.5" fill="#d8dee9" textLength="92.4" xml:space="preserve">({ depth : </text>
-<text x="247.2" y="295.5" fill="#e5c07b" textLength="25.2" xml:space="preserve">U64</text>
-<text x="272.4" y="295.5" fill="#d8dee9" textLength="84.0" xml:space="preserve">, whole : </text>
-<text x="356.4" y="295.5" fill="#e5c07b" textLength="42.0" xml:space="preserve">Bool </text>
-<text x="398.4" y="295.5" fill="#d8dee9" textLength="453.6" xml:space="preserve">})                                                    </text>
-<text x="28.8" y="313.5" fill="#6b7489" textLength="16.8" xml:space="preserve">17</text>
-<text x="28.8" y="331.5" fill="#6b7489" textLength="25.2" xml:space="preserve">18 </text>
-<text x="54.0" y="331.5" fill="#61afef" textLength="42.0" xml:space="preserve">code </text>
-<text x="96.0" y="331.5" fill="#d8dee9" textLength="16.8" xml:space="preserve">: </text>
-<text x="112.8" y="331.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">List</text>
-<text x="146.4" y="331.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">(</text>
-<text x="154.8" y="331.5" fill="#e5c07b" textLength="16.8" xml:space="preserve">U8</text>
-<text x="171.6" y="331.5" fill="#d8dee9" textLength="25.2" xml:space="preserve">), </text>
-<text x="196.8" y="331.5" fill="#e5c07b" textLength="25.2" xml:space="preserve">U64</text>
-<text x="222.0" y="331.5" fill="#d8dee9" textLength="16.8" xml:space="preserve">, </text>
-<text x="238.8" y="331.5" fill="#e5c07b" textLength="42.0" xml:space="preserve">Holes</text>
-<text x="280.8" y="331.5" fill="#d8dee9" textLength="16.8" xml:space="preserve">, </text>
-<text x="297.6" y="331.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">List</text>
-<text x="331.2" y="331.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">(</text>
-<text x="339.6" y="331.5" fill="#e5c07b" textLength="50.4" xml:space="preserve">Syntax</text>
-<text x="390.0" y="331.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">.</text>
-<text x="398.4" y="331.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">Span</text>
-<text x="432.0" y="331.5" fill="#d8dee9" textLength="42.0" xml:space="preserve">) -&gt; </text>
-<text x="474.0" y="331.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">List</text>
-<text x="507.6" y="331.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">(</text>
-<text x="516.0" y="331.5" fill="#e5c07b" textLength="50.4" xml:space="preserve">Syntax</text>
-<text x="566.4" y="331.5" fill="#d8dee9" textLength="8.4" xml:space="preserve">.</text>
-<text x="574.8" y="331.5" fill="#e5c07b" textLength="33.6" xml:space="preserve">Span</text>
-<text x="608.4" y="331.5" fill="#d8dee9" textLength="243.6" xml:space="preserve">)                            </text>
-<text x="28.8" y="349.5" fill="#6b7489" textLength="25.2" xml:space="preserve">19 </text>
-<text x="54.0" y="349.5" fill="#61afef" textLength="42.0" xml:space="preserve">code </text>
-<text x="96.0" y="349.5" fill="#d8dee9" textLength="756.0" xml:space="preserve">= |t, i, holes, out| {                                                                    </text>
-<text x="28.8" y="367.5" fill="#6b7489" textLength="16.8" xml:space="preserve">20</text>
-<text x="45.6" y="367.5" fill="#d8dee9" textLength="75.6" xml:space="preserve">     c = </text>
-<text x="121.2" y="367.5" fill="#61afef" textLength="16.8" xml:space="preserve">at</text>
-<text x="138.0" y="367.5" fill="#d8dee9" textLength="714.0" xml:space="preserve">(t, i)                                                                               </text>
-<text x="28.8" y="385.5" fill="#6b7489" textLength="16.8" xml:space="preserve">21</text>
-<text x="45.6" y="385.5" fill="#d8dee9" textLength="100.8" xml:space="preserve">     next = </text>
-<text x="146.4" y="385.5" fill="#61afef" textLength="16.8" xml:space="preserve">at</text>
-<text x="163.2" y="385.5" fill="#d8dee9" textLength="67.2" xml:space="preserve">(t, i + </text>
-<text x="230.4" y="385.5" fill="#56b6c2" textLength="8.4" xml:space="preserve">1</text>
-<text x="238.8" y="385.5" fill="#d8dee9" textLength="613.2" xml:space="preserve">)                                                                        </text>
-<text x="28.8" y="403.5" fill="#6b7489" textLength="16.8" xml:space="preserve">22</text>
-<text x="87.6" y="403.5" fill="#c678dd" textLength="25.2" xml:space="preserve">if </text>
-<text x="112.8" y="403.5" fill="#d8dee9" textLength="58.8" xml:space="preserve">i &gt;= t.</text>
-<text x="171.6" y="403.5" fill="#61afef" textLength="25.2" xml:space="preserve">len</text>
-<text x="196.8" y="403.5" fill="#d8dee9" textLength="655.2" xml:space="preserve">() {                                                                          </text>
-<text x="28.8" y="421.5" fill="#6b7489" textLength="16.8" xml:space="preserve">23</text>
-<text x="45.6" y="421.5" fill="#d8dee9" textLength="806.4" xml:space="preserve">         out                                                                                    </text>
-<text x="28.8" y="439.5" fill="#6b7489" textLength="16.8" xml:space="preserve">24</text>
-<text x="45.6" y="439.5" fill="#d8dee9" textLength="58.8" xml:space="preserve">     } </text>
-<text x="104.4" y="439.5" fill="#c678dd" textLength="67.2" xml:space="preserve">else if </text>
-<text x="171.6" y="439.5" fill="#d8dee9" textLength="42.0" xml:space="preserve">c == </text>
-<text x="213.6" y="439.5" fill="#98c379" textLength="33.6" xml:space="preserve">&#x27;#&#x27; </text>
-<text x="247.2" y="439.5" fill="#d8dee9" textLength="604.8" xml:space="preserve">{                                                                       </text>
-<text x="28.8" y="457.5" fill="#6b7489" textLength="16.8" xml:space="preserve">25</text>
-<text x="45.6" y="457.5" fill="#d8dee9" textLength="109.2" xml:space="preserve">         out.</text>
-<text x="154.8" y="457.5" fill="#61afef" textLength="50.4" xml:space="preserve">append</text>
-<text x="205.2" y="457.5" fill="#d8dee9" textLength="84.0" xml:space="preserve">({ len: t.</text>
-<text x="289.2" y="457.5" fill="#61afef" textLength="25.2" xml:space="preserve">len</text>
-<text x="314.4" y="457.5" fill="#d8dee9" textLength="117.6" xml:space="preserve">() - i, tone: </text>
-<text x="432.0" y="457.5" fill="#e5c07b" textLength="67.2" xml:space="preserve">Comment </text>
-<text x="499.2" y="457.5" fill="#d8dee9" textLength="352.8" xml:space="preserve">})                                        </text>
-<text x="28.8" y="475.5" fill="#6b7489" textLength="16.8" xml:space="preserve">26</text>
-<text x="45.6" y="475.5" fill="#d8dee9" textLength="58.8" xml:space="preserve">     } </text>
-<text x="104.4" y="475.5" fill="#c678dd" textLength="67.2" xml:space="preserve">else if </text>
-<text x="171.6" y="475.5" fill="#d8dee9" textLength="42.0" xml:space="preserve">c == </text>
-<text x="213.6" y="475.5" fill="#98c379" textLength="33.6" xml:space="preserve">&#x27;&quot;&#x27; </text>
-<text x="247.2" y="475.5" fill="#d8dee9" textLength="604.8" xml:space="preserve">{                                                                       </text>
-<rect x="12.0" y="480" width="840.0" height="18" fill="#d8dee9"/>
-<text x="12.0" y="493.5" fill="#1e222a" textLength="840.0" xml:space="preserve"> NOR  roc-syntax.roc                                                                           13:1 </text>
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="528" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="14">
+<title>goblin with a Roc file open and a few lines selected</title>
+<rect width="100%" height="100%" rx="8" fill="#0f1613"/>
+<text x="37.2" y="25.5" fill="#6f8578" textLength="8.4" xml:space="preserve">1</text>
+<text x="54.0" y="25.5" fill="#78cfa0" textLength="25.2" xml:space="preserve">app</text>
+<text x="87.6" y="25.5" fill="#d2dcd4" textLength="243.6" xml:space="preserve">[extensions, highlight] { pf:</text>
+<text x="339.6" y="25.5" fill="#78cfa0" textLength="67.2" xml:space="preserve">platform</text>
+<text x="415.2" y="25.5" fill="#b9d18a" textLength="218.4" xml:space="preserve">&quot;platform/highlighter.roc&quot;</text>
+<text x="642.0" y="25.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">}</text>
+<text x="37.2" y="43.5" fill="#6f8578" textLength="8.4" xml:space="preserve">2</text>
+<text x="37.2" y="61.5" fill="#6f8578" textLength="8.4" xml:space="preserve">3</text>
+<text x="54.0" y="61.5" fill="#78cfa0" textLength="50.4" xml:space="preserve">import</text>
+<text x="112.8" y="61.5" fill="#d2dcd4" textLength="25.2" xml:space="preserve">pf.</text>
+<text x="138.0" y="61.5" fill="#5dbcae" textLength="50.4" xml:space="preserve">Syntax</text>
+<text x="37.2" y="79.5" fill="#6f8578" textLength="8.4" xml:space="preserve">4</text>
+<text x="37.2" y="97.5" fill="#6f8578" textLength="8.4" xml:space="preserve">5</text>
+<rect x="54.0" y="84" width="798.0" height="18" fill="#1f4134"/>
+<text x="54.0" y="97.5" fill="#d2dcd4" textLength="798.0" xml:space="preserve">## Colours for Roc. Its strings and comments end with the line (see `src/parse/tokenize.zig` in</text>
+<text x="37.2" y="115.5" fill="#6f8578" textLength="8.4" xml:space="preserve">6</text>
+<rect x="54.0" y="102" width="798.0" height="18" fill="#1f4134"/>
+<text x="54.0" y="115.5" fill="#d2dcd4" textLength="798.0" xml:space="preserve">## Roc&#x27;s source), so each line can be coloured by itself. The one thing that misses is a `${...</text>
+<text x="37.2" y="133.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">7</text>
+<rect x="54.0" y="120" width="226.8" height="18" fill="#1f4134"/>
+<text x="54.0" y="133.5" fill="#d2dcd4" textLength="226.8" xml:space="preserve">## with a line break in it.</text>
+<rect x="280.8" y="120" width="8.4" height="18" fill="#d2dcd4"/>
+<text x="37.2" y="151.5" fill="#6f8578" textLength="8.4" xml:space="preserve">8</text>
+<text x="54.0" y="151.5" fill="#d2dcd4" textLength="100.8" xml:space="preserve">extensions :</text>
+<text x="163.2" y="151.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">List</text>
+<text x="196.8" y="151.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">(</text>
+<text x="205.2" y="151.5" fill="#5dbcae" textLength="25.2" xml:space="preserve">Str</text>
+<text x="230.4" y="151.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">)</text>
+<text x="37.2" y="169.5" fill="#6f8578" textLength="8.4" xml:space="preserve">9</text>
+<text x="54.0" y="169.5" fill="#d2dcd4" textLength="117.6" xml:space="preserve">extensions = [</text>
+<text x="171.6" y="169.5" fill="#b9d18a" textLength="42.0" xml:space="preserve">&quot;roc&quot;</text>
+<text x="213.6" y="169.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">]</text>
+<text x="28.8" y="187.5" fill="#6f8578" textLength="16.8" xml:space="preserve">10</text>
+<text x="28.8" y="205.5" fill="#6f8578" textLength="16.8" xml:space="preserve">11</text>
+<text x="54.0" y="205.5" fill="#8fc3d3" textLength="75.6" xml:space="preserve">highlight</text>
+<text x="138.0" y="205.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">:</text>
+<text x="154.8" y="205.5" fill="#5dbcae" textLength="25.2" xml:space="preserve">Str</text>
+<text x="188.4" y="205.5" fill="#d2dcd4" textLength="16.8" xml:space="preserve">-&gt;</text>
+<text x="213.6" y="205.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">List</text>
+<text x="247.2" y="205.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">(</text>
+<text x="255.6" y="205.5" fill="#5dbcae" textLength="50.4" xml:space="preserve">Syntax</text>
+<text x="306.0" y="205.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">.</text>
+<text x="314.4" y="205.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">Span</text>
+<text x="348.0" y="205.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">)</text>
+<text x="28.8" y="223.5" fill="#6f8578" textLength="16.8" xml:space="preserve">12</text>
+<text x="54.0" y="223.5" fill="#8fc3d3" textLength="75.6" xml:space="preserve">highlight</text>
+<text x="138.0" y="223.5" fill="#d2dcd4" textLength="67.2" xml:space="preserve">= |line|</text>
+<text x="213.6" y="223.5" fill="#8fc3d3" textLength="33.6" xml:space="preserve">code</text>
+<text x="247.2" y="223.5" fill="#d2dcd4" textLength="50.4" xml:space="preserve">(line.</text>
+<text x="297.6" y="223.5" fill="#8fc3d3" textLength="58.8" xml:space="preserve">to_utf8</text>
+<text x="356.4" y="223.5" fill="#d2dcd4" textLength="25.2" xml:space="preserve">(),</text>
+<text x="390.0" y="223.5" fill="#e8a267" textLength="8.4" xml:space="preserve">0</text>
+<text x="398.4" y="223.5" fill="#d2dcd4" textLength="75.6" xml:space="preserve">, [], [])</text>
+<text x="28.8" y="241.5" fill="#6f8578" textLength="16.8" xml:space="preserve">13</text>
+<text x="28.8" y="259.5" fill="#6f8578" textLength="806.4" xml:space="preserve">14 ## The strings we are in the holes of, innermost last: how many `{` are open, and whether the</text>
+<text x="28.8" y="277.5" fill="#6f8578" textLength="495.6" xml:space="preserve">15 ## string goes on to the end of the line, as after `\\`.</text>
+<text x="28.8" y="295.5" fill="#6f8578" textLength="16.8" xml:space="preserve">16</text>
+<text x="54.0" y="295.5" fill="#5dbcae" textLength="42.0" xml:space="preserve">Holes</text>
+<text x="104.4" y="295.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">:</text>
+<text x="121.2" y="295.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">List</text>
+<text x="154.8" y="295.5" fill="#d2dcd4" textLength="84.0" xml:space="preserve">({ depth :</text>
+<text x="247.2" y="295.5" fill="#5dbcae" textLength="25.2" xml:space="preserve">U64</text>
+<text x="272.4" y="295.5" fill="#d2dcd4" textLength="75.6" xml:space="preserve">, whole :</text>
+<text x="356.4" y="295.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">Bool</text>
+<text x="398.4" y="295.5" fill="#d2dcd4" textLength="16.8" xml:space="preserve">})</text>
+<text x="28.8" y="313.5" fill="#6f8578" textLength="16.8" xml:space="preserve">17</text>
+<text x="28.8" y="331.5" fill="#6f8578" textLength="16.8" xml:space="preserve">18</text>
+<text x="54.0" y="331.5" fill="#8fc3d3" textLength="33.6" xml:space="preserve">code</text>
+<text x="96.0" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">:</text>
+<text x="112.8" y="331.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">List</text>
+<text x="146.4" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">(</text>
+<text x="154.8" y="331.5" fill="#5dbcae" textLength="16.8" xml:space="preserve">U8</text>
+<text x="171.6" y="331.5" fill="#d2dcd4" textLength="16.8" xml:space="preserve">),</text>
+<text x="196.8" y="331.5" fill="#5dbcae" textLength="25.2" xml:space="preserve">U64</text>
+<text x="222.0" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">,</text>
+<text x="238.8" y="331.5" fill="#5dbcae" textLength="42.0" xml:space="preserve">Holes</text>
+<text x="280.8" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">,</text>
+<text x="297.6" y="331.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">List</text>
+<text x="331.2" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">(</text>
+<text x="339.6" y="331.5" fill="#5dbcae" textLength="50.4" xml:space="preserve">Syntax</text>
+<text x="390.0" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">.</text>
+<text x="398.4" y="331.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">Span</text>
+<text x="432.0" y="331.5" fill="#d2dcd4" textLength="33.6" xml:space="preserve">) -&gt;</text>
+<text x="474.0" y="331.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">List</text>
+<text x="507.6" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">(</text>
+<text x="516.0" y="331.5" fill="#5dbcae" textLength="50.4" xml:space="preserve">Syntax</text>
+<text x="566.4" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">.</text>
+<text x="574.8" y="331.5" fill="#5dbcae" textLength="33.6" xml:space="preserve">Span</text>
+<text x="608.4" y="331.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">)</text>
+<text x="28.8" y="349.5" fill="#6f8578" textLength="16.8" xml:space="preserve">19</text>
+<text x="54.0" y="349.5" fill="#8fc3d3" textLength="33.6" xml:space="preserve">code</text>
+<text x="96.0" y="349.5" fill="#d2dcd4" textLength="184.8" xml:space="preserve">= |t, i, holes, out| {</text>
+<text x="28.8" y="367.5" fill="#6f8578" textLength="16.8" xml:space="preserve">20</text>
+<text x="87.6" y="367.5" fill="#d2dcd4" textLength="25.2" xml:space="preserve">c =</text>
+<text x="121.2" y="367.5" fill="#8fc3d3" textLength="16.8" xml:space="preserve">at</text>
+<text x="138.0" y="367.5" fill="#d2dcd4" textLength="50.4" xml:space="preserve">(t, i)</text>
+<text x="28.8" y="385.5" fill="#6f8578" textLength="16.8" xml:space="preserve">21</text>
+<text x="87.6" y="385.5" fill="#d2dcd4" textLength="50.4" xml:space="preserve">next =</text>
+<text x="146.4" y="385.5" fill="#8fc3d3" textLength="16.8" xml:space="preserve">at</text>
+<text x="163.2" y="385.5" fill="#d2dcd4" textLength="58.8" xml:space="preserve">(t, i +</text>
+<text x="230.4" y="385.5" fill="#e8a267" textLength="8.4" xml:space="preserve">1</text>
+<text x="238.8" y="385.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">)</text>
+<text x="28.8" y="403.5" fill="#6f8578" textLength="16.8" xml:space="preserve">22</text>
+<text x="87.6" y="403.5" fill="#78cfa0" textLength="16.8" xml:space="preserve">if</text>
+<text x="112.8" y="403.5" fill="#d2dcd4" textLength="58.8" xml:space="preserve">i &gt;= t.</text>
+<text x="171.6" y="403.5" fill="#8fc3d3" textLength="25.2" xml:space="preserve">len</text>
+<text x="196.8" y="403.5" fill="#d2dcd4" textLength="33.6" xml:space="preserve">() {</text>
+<text x="28.8" y="421.5" fill="#6f8578" textLength="16.8" xml:space="preserve">23</text>
+<text x="121.2" y="421.5" fill="#d2dcd4" textLength="25.2" xml:space="preserve">out</text>
+<text x="28.8" y="439.5" fill="#6f8578" textLength="16.8" xml:space="preserve">24</text>
+<text x="87.6" y="439.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">}</text>
+<text x="104.4" y="439.5" fill="#78cfa0" textLength="58.8" xml:space="preserve">else if</text>
+<text x="171.6" y="439.5" fill="#d2dcd4" textLength="33.6" xml:space="preserve">c ==</text>
+<text x="213.6" y="439.5" fill="#b9d18a" textLength="25.2" xml:space="preserve">&#x27;#&#x27;</text>
+<text x="247.2" y="439.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">{</text>
+<text x="28.8" y="457.5" fill="#6f8578" textLength="16.8" xml:space="preserve">25</text>
+<text x="121.2" y="457.5" fill="#d2dcd4" textLength="33.6" xml:space="preserve">out.</text>
+<text x="154.8" y="457.5" fill="#8fc3d3" textLength="50.4" xml:space="preserve">append</text>
+<text x="205.2" y="457.5" fill="#d2dcd4" textLength="84.0" xml:space="preserve">({ len: t.</text>
+<text x="289.2" y="457.5" fill="#8fc3d3" textLength="25.2" xml:space="preserve">len</text>
+<text x="314.4" y="457.5" fill="#d2dcd4" textLength="109.2" xml:space="preserve">() - i, tone:</text>
+<text x="432.0" y="457.5" fill="#5dbcae" textLength="58.8" xml:space="preserve">Comment</text>
+<text x="499.2" y="457.5" fill="#d2dcd4" textLength="16.8" xml:space="preserve">})</text>
+<text x="28.8" y="475.5" fill="#6f8578" textLength="16.8" xml:space="preserve">26</text>
+<text x="87.6" y="475.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">}</text>
+<text x="104.4" y="475.5" fill="#78cfa0" textLength="58.8" xml:space="preserve">else if</text>
+<text x="171.6" y="475.5" fill="#d2dcd4" textLength="33.6" xml:space="preserve">c ==</text>
+<text x="213.6" y="475.5" fill="#b9d18a" textLength="25.2" xml:space="preserve">&#x27;&quot;&#x27;</text>
+<text x="247.2" y="475.5" fill="#d2dcd4" textLength="8.4" xml:space="preserve">{</text>
+<text x="28.8" y="493.5" fill="#6f8578" textLength="16.8" xml:space="preserve">27</text>
+<text x="121.2" y="493.5" fill="#d2dcd4" textLength="126.0" xml:space="preserve">whole = next ==</text>
+<text x="255.6" y="493.5" fill="#b9d18a" textLength="25.2" xml:space="preserve">&#x27;&quot;&#x27;</text>
+<text x="289.2" y="493.5" fill="#78cfa0" textLength="25.2" xml:space="preserve">and</text>
+<text x="322.8" y="493.5" fill="#8fc3d3" textLength="16.8" xml:space="preserve">at</text>
+<text x="339.6" y="493.5" fill="#d2dcd4" textLength="58.8" xml:space="preserve">(t, i +</text>
+<text x="406.8" y="493.5" fill="#e8a267" textLength="8.4" xml:space="preserve">2</text>
+<text x="415.2" y="493.5" fill="#d2dcd4" textLength="33.6" xml:space="preserve">) ==</text>
+<text x="457.2" y="493.5" fill="#b9d18a" textLength="25.2" xml:space="preserve">&#x27;&quot;&#x27;</text>
+<rect x="12.0" y="498" width="42.0" height="18" fill="#78cfa0"/>
+<text x="20.4" y="511.5" fill="#0f1613" textLength="25.2" xml:space="preserve">NOR</text>
+<rect x="54.0" y="498" width="193.2" height="18" fill="#1b2822"/>
+<text x="62.4" y="511.5" fill="#b4c4b9" textLength="184.8" xml:space="preserve">plugins/roc-syntax.roc</text>
+<rect x="247.2" y="498" width="562.8" height="18" fill="#1b2822"/>
+<rect x="810.0" y="498" width="42.0" height="18" fill="#1b2822"/>
+<text x="810.0" y="511.5" fill="#b4c4b9" textLength="33.6" xml:space="preserve">7:28</text>
 </svg>
