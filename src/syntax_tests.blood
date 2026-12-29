@@ -22,6 +22,8 @@ priv fn letters(tones: Vec<Tone>) -> str {
 test "colours" {
     provide { std.sys.SystemFs } {
         assert tones_of("a.c", "int x = 1; // hi")? == "ttt.....c..#####"
+        // Not a macro for a type, which it could be as well.
+        assert tones_of("a.c", "void f() { g(x); }")? == "tttt.f.....f......"
         assert tones_of("a.go", "func f() string { return `a` }")? == "kkkk.f...tttttt...kkkkkk.sss.."
         assert tones_of("a.txt", "int")? == ""
     }

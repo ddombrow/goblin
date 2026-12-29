@@ -32,9 +32,14 @@ priv fn grammar_dir() -> str needs { std.sys.Env, std.os.Libc } {
     "${program_dir()}/runtime/grammars"
 }
 
-/// The colours for the open file: one if there is a grammar for it, else none.
-priv fn syntax_for(mut e: Editor, dir: str) -> Vec<Syntax> needs { std.sys.Fs } {
-    try { match load_syntax(dir, e.path)? { .Some(x) => [x], .None => [] } } catch {
+/// The grammar for the open file, if there is one in `dir`.
+pub struct Grammar { dir: str, path: Option<str> = .None, found: Vec<Syntax> = [] }
+
+/// Loads it if another file has been opened, or this one has another name now.
+pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
+    if g.path == .Some(e.path.clone()) { return }
+    g.path = .Some(e.path.clone())
+    g.found = try { match load_syntax(g.dir, e.path)? { .Some(x) => [x], .None => [] } } catch {
         std.sys.IoError { kind, .. } => { e.complain("couldn't load the grammar: ${why(kind)}"); [] }
         tree_sitter.BadTable { msg } => { e.complain("bad grammar: $msg"); [] }
         tree_sitter.BadQuery { .. } => { e.complain("bad highlight query for ${language_of(e.path)}"); [] }
@@ -69,12 +74,12 @@ priv fn start() -> u8
         return 1
     }
     let clipboard = find_clipboard()
-    run(mut host, mut e, mut d, mut plugins, mut clipboard, grammar_dir())
+    run(mut host, mut e, mut d, mut plugins, mut clipboard, Grammar { dir: grammar_dir() })
     let _ = terminal.Host.close(move host)
     0
 }
 
-priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard, grammars: str)
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard, move grammar: Grammar)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
 {
     let size = host.size()
@@ -90,18 +95,16 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     let theme_file = "${config_dir()}/theme"
     e.theme = read_theme(theme_file)
     let theme = e.theme.clone()
-    let named = e.path.clone()
-    let syntax = syntax_for(mut e, grammars)
     while open {
-        if e.path != named { named = e.path.clone(); syntax = syntax_for(mut e, grammars) }
+        grammar.load(mut e)
         if e.theme != theme { theme = e.theme.clone(); e.keep_theme(theme_file) }
         e.fit(screen.grid.rows)
         e.fit_columns(screen.grid.cols)
         let tones: Vec<Tone> = []
-        if syntax.len() > 0 {
+        if grammar.found.len() > 0 {
             let (from, to) = e.visible()
-            syntax[0].update(e)
-            tones = syntax[0].tones(from, to)
+            grammar.found[0].update(e)
+            tones = grammar.found[0].tones(from, to)
         } else {
             let (from, to) = e.visible()
             tones = e.plugin_tones(mut plugins, e.store.slice(e.root, from, to))
@@ -137,7 +140,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
                 match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
                 done += 1
             } else { break }
-            open = serve(mut e, mut d, mut plugins, mut clipboard)
+            open = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }
         }
@@ -152,7 +155,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
 }
 
 /// Does what the last key asked for. False when it is time to quit.
-pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard, mut grammar: Grammar) -> bool needs { std.sys.Fs, std.sys.Process } {
     let requests = std.mem.replace(mut e.requests, [])
     for r in requests {
         match r {
@@ -162,6 +165,10 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
             .Plugin { name, arg } => e.run_plugin(mut plugins, name, arg)
             .Copy { register } => e.send_clipboard(mut clipboard, register)
             .Paste { register, cmd, count } => e.with_clipboard(clipboard, register, cmd, count)
+            .Syntax { cmd } => {
+                grammar.load(mut e)
+                if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.say("there's no grammar for this file") }
+            }
             .Open { path, force } => {
                 if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); continue }
                 if path == "" { e.complain("no file name"); continue }

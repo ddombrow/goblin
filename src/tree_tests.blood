@@ -1,0 +1,87 @@
+namespace goblin
+
+/// What's selected after `keys` in a file `name` with `text`, each selection in brackets.
+priv fn selected_in(name: str, text: str, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = name.clone()
+    e.crlf = false
+    type_keys(mut e, keys)
+    let out = ""
+    for r in e.selection.ranges { out = "$out${if r.is_backward() { "<" } else { "[" }}${lossy(e.store.slice(e.root, r.from(), r.to()))}]" }
+    out
+}
+
+priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process } {
+    let d = Disk {}
+    let plugins = Plugins.new("")
+    let clipboard = Clipboard {}
+    let grammar = Grammar { dir: "runtime/grammars" }
+    for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+}
+
+priv const SOME_JS: str = "f(a, [1, 22], b.c);\ng();\n"
+
+test "growing and shrinking" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        for (keys, wanted) in [("/22<ret><A-o>", "[[1, 22]]"), ("/22<ret><A-o><A-o>", "[(a, [1, 22], b.c)]"), ("/22<ret><A-o><A-o><A-o>", "[f(a, [1, 22], b.c)]"),
+            ("/22<ret><A-o><A-o><A-i>", "[[1, 22]]"), ("/22<ret><A-o><A-o><A-i><A-i>", "[22]"), ("/22<ret><A-o>l<A-i>", "[,]"),
+            // Without anything to go back to, the first part.
+            ("x<A-i>", "[f(a, [1, 22], b.c);]"), ("/a<ret><A-;><A-o>", "<(a, [1, 22], b.c)]")] {
+            assert "$keys ${selected_in("a.js", SOME_JS, keys)}" == "$keys $wanted"
+        }
+    }
+}
+
+test "what's next to it, and inside" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        for (keys, wanted) in [("/22<ret><A-n>", "[]]"), ("/22<ret><A-n><A-n>", "[,]"), ("/22<ret><A-p>", "<,]"), ("/22<ret><A-p><A-p>", "<1]"),
+            ("/22<ret><A-a>", "[1][22]"), ("/22<ret><A-o><A-a>", "[a][[1, 22]][b.c]"), ("/22<ret><A-o><A-I>", "[1][22]"), ("/22<ret><A-I>", "[22]"),
+            ("/a<ret><A-e>", "[,]"), ("/22<ret><A-b>", "[2]"), ("/22<ret><A-b><A-b>", "[[]"), ("/22<ret><A-b><A-b><A-b>", "[(]"), ("/1<ret>v<A-e>", "[1,]"), ("/22<ret>v<A-b><A-b>", "<[1, 2]"), ("/22<ret><A-;>v<A-e>", "[2]]"), ("/22<ret>2<A-o>", "[[1, 22]]")] {
+            assert "$keys ${selected_in("a.js", SOME_JS, keys)}" == "$keys $wanted"
+        }
+    }
+}
+
+test "several selections at once" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert selected_in("a.js", SOME_JS, "%s1|22|c<ret><A-o>") == "[[1, 22]][b.c]"
+        assert selected_in("a.js", SOME_JS, "%s1|a<ret><A-n>") == "[,][,]"
+        // The first part of the main one is the main one.
+        assert selected_in("a.js", "f(1, 2);\ng(3, 4);\n", "%s\\(.*\\)<ret>)<A-I>,") == "[3]"
+    }
+}
+
+test "syntax with mistakes" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // What comes after the mistake is still a tree, and so is what's whole before it.
+        let c = "int a() { foo((1), ; bar(2); }\nint b() { return x + 1; }\n"
+        for (keys, wanted) in [("/x<ret><A-o>", "[x + 1]"), ("/x<ret><A-o><A-o>", "[return x + 1;]"), ("/x<ret><A-o><A-o><A-o><A-o>", "[int b() { return x + 1; }]"),
+            ("/1<ret><A-o>", "[(1)]"), ("/2<ret><A-o><A-o>", "[bar(2)]"), ("/x<ret><A-o><A-o><A-o><A-o><A-o>", "[$c]")] {
+            assert "$keys ${selected_in("a.c", c, keys)}" == "$keys $wanted"
+        }
+        // The opening that Blood's pieces may get isn't in the text.
+        let blood = "fn a() { let x = f(1, ; g(2) }\nfn b() { h(3, 4) }\n"
+        for (keys, wanted) in [("/2<ret><A-o>", "[g(2)]"), ("/2<ret><A-o><A-o>", "[$blood]"), ("/3<ret><A-o>", "[h(3, 4)]"), ("/2<ret><A-o><A-p>", "<;]")] {
+            assert "$keys ${selected_in("a.blood", blood, keys)}" == "$keys $wanted"
+        }
+    }
+}
+
+test "syntax that isn't there" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        for keys in ["<A-o>", "<A-i>", "<A-n>", "<A-p>", "<A-a>", "<A-I>", "<A-b>", "<A-e>"] {
+            assert selected_in("a.txt", "one two\n", "w$keys") == "[one ]"
+            let _ = selected_in("a.js", "", keys)
+            let _ = selected_in("a.js", "\n\n", "ge$keys$keys")
+            let _ = selected_in("a.js", SOME_JS, "%$keys$keys")
+            let _ = selected_in("a.c", ")))) = = {", "%s.<ret>$keys$keys")
+        }
+    }
+}
+
+test "shrinking after a change doesn't go back" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert selected_in("a.js", SOME_JS, "/22<ret><A-o><A-o>Ox<esc>j<A-i>") != "[[1, 22]]"
+        assert selected_in("a.js", SOME_JS, "/22<ret><A-o>d<A-i>") != "[22]"
+    }
+}

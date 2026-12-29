@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 } }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -54,6 +54,9 @@ pub struct Editor {
     /// What it has changed so far.
     priv changed: Vec<Span> = []
     priv jumps: Jumps = Jumps {}
+    /// What was selected before it grew to the syntax around it, and in which text.
+    priv grown: Vec<Selection> = []
+    priv grown_in: Option<(u32, u64)> = .None
     priv wait: Wait = .None
     /// What was selected, and the pairs to replace once there's a key for the new ones.
     priv replacing: Option<(Selection, Vec<u64>)> = .None
@@ -401,6 +404,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .JoinSpace => e.join(true)
         .Undo => e.undo()
         .Redo => e.redo()
+        .Grow | .Shrink | .NextSibling | .PrevSibling | .AllSiblings | .AllChildren | .NodeStart | .NodeEnd => e.requests.push(.Syntax { cmd })
         .Earlier => e.earlier()
         .Later => e.later()
         .Yank => { e.yank(); let k = e.selection.ranges.len(); e.say("yanked $k selection${if k == 1 { "" } else { "s" }}${if e.register == "+" { " to the clipboard" } else { "" }}"); if e.mode == .Select { e.mode = .Normal } }

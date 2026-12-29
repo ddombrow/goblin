@@ -73,6 +73,7 @@ test "opening again" {
         std.sys.Fs.write(path, std.bytes.of_str("int a;"))?
         let (e, d) = open_file(path)?
         let plugins = Plugins.new("/nothing")
+        let grammar = Grammar { dir: "" }
         let clipboard = Clipboard {}
         let .Some(x) = load_syntax("runtime/grammars", path)? else { return }
         x.update(e)
@@ -80,7 +81,7 @@ test "opening again" {
         e.keys("xy")
         std.sys.Fs.write(path, std.bytes.of_str("// int"))?
         e.command("e!")
-        assert serve(mut e, mut d, mut plugins, mut clipboard)
+        assert serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
         x.update(e)
         std.sys.Fs.remove(path)?
         assert letters(x.tones(0, 6)) == "######"

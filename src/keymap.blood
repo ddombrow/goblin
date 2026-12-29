@@ -27,6 +27,7 @@ pub enum Cmd {
     AnswerAgain,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
     MatchBracket, SelectInside, SelectAround, SurroundAdd, SurroundReplace, SurroundDelete,
+    Grow, Shrink, NextSibling, PrevSibling, AllSiblings, AllChildren, NodeStart, NodeEnd,
     RepeatInsert, Record, Play,
     DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
 }
@@ -67,6 +68,14 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "G" => .GotoLine
         "g" | "m" | "z" | "[" | "]" | "space" => .Prefix
         "Z" => .StickyView
+        "A-o" | "A-up" => .Grow
+        "A-i" | "A-down" => .Shrink
+        "A-n" | "A-right" => .NextSibling
+        "A-p" | "A-left" => .PrevSibling
+        "A-a" => .AllSiblings
+        "A-I" | "A-S-down" => .AllChildren
+        "A-b" => .NodeStart
+        "A-e" => .NodeEnd
         "A-u" => .Earlier
         "A-U" => .Later
         ":" => .CommandLine

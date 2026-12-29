@@ -42,6 +42,8 @@ pub struct Syntax {
     priv query: tree_sitter.Query
     /// Finds where a parse stopped.
     priv errors: tree_sitter.Query
+    /// Finds everything.
+    priv every: tree_sitter.Query
     priv patterns: Patterns
     priv tones: Vec<Tone>
     priv parser: tree_sitter.Parser
@@ -101,6 +103,7 @@ pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } f
     let _ = tree_sitter.parser_set_scanner(mut parser, lang)
     let query = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.scm")?, key())?
     let errors = tree_sitter.query_new_with_key(lang, "(ERROR) @stop", key())?
+    let every = tree_sitter.query_new_with_key(lang, "_ @it (ERROR) @it", key())?
     let tones: Vec<Tone> = []
     for i in 0..tree_sitter.query_capture_count(query) { tones.push(tone_of(lossy(tree_sitter.query_capture_name(query, tree_sitter.CaptureId.from_u32(i))))) }
     let by_id: Vec<Option<regex.Matcher>> = []
@@ -121,7 +124,10 @@ pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } f
             }
         }
     }
-    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, patterns: Patterns { by_id: move by_id }, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: tree_sitter.tree_new(0, 0, false) })
+    // Grammars such as C's say which reading to prefer, for one that `f(x);` calls something and isn't a macro for a type.
+    // That's only taken into account in a tree with room for it.
+    let scratch = tree_sitter.tree_new(0, 0, true)
+    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, every: move every, patterns: Patterns { by_id: move by_id }, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: move scratch })
 }
 
 priv fn compile(pattern: str) -> Option<regex.Matcher> { try { .Some(regex.Matcher.compile(pattern, regex.CompileOptions {})?) } catch { regex.Refused { .. } => .None } }

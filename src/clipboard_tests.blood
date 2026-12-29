@@ -9,10 +9,11 @@ priv fn in_file(path: str) -> Clipboard {
 priv fn press_all(mut e: Editor, mut c: Clipboard, keys: str) needs { std.sys.Process, std.sys.Fs } {
     let d = Disk {}
     let plugins = Plugins.new("/nothing")
+    let grammar = Grammar { dir: "" }
     for k in parse_keys(keys) {
         e.key(k)
-        let _ = serve(mut e, mut d, mut plugins, mut c)
-        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut c) }
+        let _ = serve(mut e, mut d, mut plugins, mut c, mut grammar)
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut c, mut grammar) }
     }
 }
 
