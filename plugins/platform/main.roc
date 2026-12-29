@@ -8,12 +8,12 @@ platform ""
 		"goblin_commands": commands_for_host,
 		"goblin_run": run_for_host,
 	}
-	# Blood does the linking: see ../host.
+	# goblin's half, built by ../host/build.sh.
 	targets: {
-		x64musl: { inputs: [app], output: Archive },
-		arm64musl: { inputs: [app], output: Archive },
-		x64mac: { inputs: [app], output: Archive },
-		arm64mac: { inputs: [app], output: Archive },
+		inputs_dir: "targets/",
+		x64musl: { inputs: ["rcrt1.o", "crti.o", "start.o", "libhost.a", app, "libc.a", "crtn.o"] },
+		arm64musl: { inputs: ["rcrt1.o", "crti.o", "start.o", "libhost.a", app, "libc.a", "libgcc.a", "crtn.o"] },
+		arm64mac: { inputs: ["start.o", "libhost.a", app] },
 	}
 
 import Editor

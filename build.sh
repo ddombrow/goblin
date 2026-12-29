@@ -13,7 +13,7 @@ here=$(pwd)
 ./blood build goblin.main -o goblin
 # Some tests write here, plugins or not.
 mkdir -p plugins/build
-if command -v roc >/dev/null; then plugins/build.sh; else echo "roc isn't installed, so no plugins were built" >&2; fi
+if command -v roc >/dev/null; then plugins/host/build.sh; plugins/build.sh; else echo "roc isn't installed, so no plugins were built" >&2; fi
 
 case "${1:-}" in
     "") ;;

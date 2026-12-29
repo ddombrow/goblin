@@ -23,6 +23,9 @@ jobs:
           - os: ubuntu-latest
             roc: linux_x86_64
             sum: 40f3e43f762dbf18597201739a6f645badcd05edbf9ea353805c5453a9336cfd
+          - os: ubuntu-24.04-arm
+            roc: linux_arm64
+            sum: 635c38a0128fdc77cfe4f225ecd2e213e24f04fe65e3ccbafea5ca20e041d01f
           - os: macos-latest
             roc: macos_apple_silicon
             sum: 6143ed7eb2b5bebaefa6c4b48f97dede0e97644d4fde076b6258076cbecfc504

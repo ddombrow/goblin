@@ -65,7 +65,7 @@ who only use goblin should need neither Roc nor Blood.
 - [ ] **No compilers needed:**
       - [x] Plugins on Linux need nothing from the system, so one build runs on any distribution, and they can't open
             any file.
-      - [ ] Building a plugin with only Roc, with goblin's half built already.
+      - [x] Building a plugin with only Roc, with goblin's half built already.
       - [ ] Releases with our plugins built in.
 - [ ] **Settings:** a file for key bindings, including to plugin commands and by language, and per-language settings. 30
       skipped Helix tests wait for the latter. `:plugin-build` for the plugin you're editing.
