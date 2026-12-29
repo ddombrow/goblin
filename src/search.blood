@@ -72,18 +72,26 @@ priv fn Finder.last_in(mut f: Finder, mut text: Vec<u8>, from: u64, to: u64) -> 
     out
 }
 
+/// The last match up to `to` that isn't an empty one there.
+priv fn Finder.last_before(mut f: Finder, mut text: Vec<u8>, to: u64) -> Option<regex.Span> {
+    f.over(0, to)
+    let out: Option<regex.Span> = .None
+    while f.next(mut text) is .Some(hit) { if hit.lo < to { out = .Some(hit) } }
+    out
+}
+
 /// Selects the next match, or the one before when going back, starting again at the other end of the text if needed.
 priv fn Editor.seek(mut e: Editor, mut f: Finder, mut text: Vec<u8>, back: bool, tell: bool) -> bool {
     let main = e.selection.main()
-    let hit = if back { f.last_in(mut text, 0, main.from()) } else { f.over(main.to(), text.len()); f.next(mut text) }
+    // Going back, an empty match where the selection starts, such as `^`, is the one we're at. Helix stays there, and
+    // never goes to an empty one at the very start of the text.
+    let hit = if back { f.last_before(mut text, main.from()) } else { f.over(main.to(), text.len()); f.next(mut text) }
     if hit is .None {
         hit = if back { f.last_in(mut text, main.from(), text.len()) } else { f.over(0, text.len()); f.next(mut text) }
         if hit is .None { if tell { e.complain("no matches") }; return false }
         if tell { e.say("wrapped around the end of the text") }
     }
     let .Some(found) = hit else { return false }
-    // An empty match at the very start isn't worth going to.
-    if found.hi == 0 { return true }
     let range = Range.new(found.lo, found.hi).facing(main)
     let ranges = e.selection.ranges.clone()
     let at = e.selection.primary
@@ -211,7 +219,7 @@ pub fn literal(text: str) -> str {
 }
 
 /// Makes what is selected the pattern to search for. With `words`, an end that's at the edge of a word has to be there
-/// in what is found, too.
+/// in what is found, too. The end of the text is such an edge, which Helix overlooks.
 pub fn Editor.search_selection(mut e: Editor, words: bool) {
     let seen: Map<str, bool> = Map.new<str, bool>()
     let pattern = ""
@@ -219,7 +227,7 @@ pub fn Editor.search_selection(mut e: Editor, words: bool) {
         let one = literal(e.store.string(e.root, r.from(), r.to()))
         if words {
             if !e.word_before(r.from()) && e.word_after(r.from()) { one = "\\b$one" }
-            if r.to() < e.store.len(e.root) && e.word_before(r.to()) && !e.word_after(r.to()) { one = "$one\\b" }
+            if e.word_before(r.to()) && !e.word_after(r.to()) { one = "$one\\b" }
         }
         if one == "" || seen.contains(one) { continue }
         if pattern != "" { pattern.push("|") }
