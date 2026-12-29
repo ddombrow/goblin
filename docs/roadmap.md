@@ -72,6 +72,10 @@ who only use goblin should need neither Roc nor Blood.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
       pipes (`|` `!` `$`) and formatters (`=`).
+- [ ] **Decide on plugins that stay running,** before Installing, as goblin's half is built into each plugin: one confined
+      process per plugin that answers many requests, with Roc's memory thrown away after each. Starting one takes about
+      0.7 ms now, so it's only worth it if plugins run on every key, asking runs them many times, or they get a way to
+      reuse their last answer for big files. Not one process for all, as a bad plugin could then get at the others.
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
 
