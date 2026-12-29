@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool } }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed.
 priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span> }
@@ -59,6 +59,8 @@ pub struct Editor {
     priv last_find: Option<(u32, bool, bool, u64)> = .None
     priv registers: Map<str, Vec<Vec<u8>>> = Map.new<str, Vec<Vec<u8>>>()
     priv register: str = "\""
+    /// The registers `+` and `*` have what is on the clipboard, or are to be taken as they are.
+    priv has_clipboard: bool = false
     /// Entered insert mode with `a`, so leaving it steps back.
     priv appended: bool = false
     /// The indent on this line was put there by us and nothing has been typed since.
@@ -214,7 +216,7 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
                 }
                 .Replace => e.replace_chars(typed)
                 .Register => if k.text != "" { e.register = k.text.clone(); return }
-                .InsertRegister => if k.text != "" { e.register = k.text.clone(); e.paste_at_cursor() }
+                .InsertRegister => if k.text != "" { e.register = k.text.clone(); if !e.awaits_clipboard(.InsertRegister) { e.paste_at_cursor() } }
                 .Object { whole } => if k.text != "" { e.select_object(k.text, whole) }
                 .Surround => e.surround(typed)
                 .SurroundDelete => e.surround_delete(typed)
@@ -253,7 +255,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
     let tab = e.tab
     if cmd != .Newline && cmd != .NormalMode && cmd != .OpenBelow && cmd != .OpenAbove { e.auto_indent = false }
     match cmd {
-        .Nothing | .Prefix => {}
+        .Nothing | .Prefix | .AnswerAgain => {}
         .Left => e.each { s, t, r =>
             let at = r.cursor(s, t)
             for _ in 0..n { if at == 0 { break }; at = s.prev_grapheme(t, at) }
@@ -313,12 +315,12 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .SurroundDelete => e.wait = .SurroundDelete
         .RepeatInsert => e.repeat_insert(n)
         .Record => e.record()
-        .Play => e.start_macro()
+        .Play => if !e.awaits_clipboard(cmd) { e.start_macro() }
         .RepeatFind => if e.last_find is .Some((c, back, till, times)) { for _ in 0..n { e.find(c, back, till, times) } }
         .Replace => e.wait = .Replace
         .Register => e.wait = .Register
         .InsertRegister => e.wait = .InsertRegister
-        .ReplaceYanked => e.replace_yanked()
+        .ReplaceYanked => if !e.awaits_clipboard(cmd) { e.replace_yanked() }
         .SwitchCase => e.change_case { c => if std.text.upper_char(c) != c { std.text.upper_char(c) } else { std.text.lower_char(c) } }
         .Lower => e.change_case { c => std.text.lower_char(c) }
         .Upper => e.change_case { c => std.text.upper_char(c) }
@@ -370,9 +372,19 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .JoinSpace => e.join(true)
         .Undo => e.undo()
         .Redo => e.redo()
-        .Yank => { e.yank(); let k = e.selection.ranges.len(); e.say("yanked $k selection${if k == 1 { "" } else { "s" }}"); if e.mode == .Select { e.mode = .Normal } }
-        .PasteAfter => e.paste(true)
-        .PasteBefore => e.paste(false)
+        .Yank => { e.yank(); let k = e.selection.ranges.len(); e.say("yanked $k selection${if k == 1 { "" } else { "s" }}${if e.register == "+" { " to the clipboard" } else { "" }}"); if e.mode == .Select { e.mode = .Normal } }
+        .PasteAfter => if !e.awaits_clipboard(cmd) { e.paste(true) }
+        .PasteBefore => if !e.awaits_clipboard(cmd) { e.paste(false) }
+        .ClipboardYank => { e.register = "+"; e.run(.Yank) }
+        .ClipboardYankMain => {
+            let r = e.selection.main()
+            e.keep("+", [e.store.slice(e.root, r.from(), r.to())])
+            e.say("yanked the main selection to the clipboard")
+            e.exit_select()
+        }
+        .ClipboardPasteAfter => { e.register = "+"; e.run(.PasteAfter) }
+        .ClipboardPasteBefore => { e.register = "+"; e.run(.PasteBefore) }
+        .ClipboardReplace => { e.register = "+"; e.run(.ReplaceYanked) }
         .NewlineBelow => e.add_newlines(true)
         .NewlineAbove => e.add_newlines(false)
         .PageUp => e.scroll(e.height * n, true)
@@ -389,8 +401,8 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .SplitMatches => e.ask_for(.Split)
         .KeepMatches => e.ask_for(.Keep)
         .RemoveMatches => e.ask_for(.Remove)
-        .SearchNext => e.search_again(false)
-        .SearchPrev => e.search_again(true)
+        .SearchNext => if !e.awaits_clipboard(cmd) { e.search_again(false) }
+        .SearchPrev => if !e.awaits_clipboard(cmd) { e.search_again(true) }
         .SearchSelection => e.search_selection(false)
         .SearchSelectionWords => e.search_selection(true)
         .ToggleComments => e.requests.push(.Plugin { name: "comment", arg: "" })
@@ -433,7 +445,7 @@ priv fn skip_blanks(s: Store, t: u32, from: u64) -> u64 {
     at
 }
 
-priv fn Editor.exit_select(mut e: Editor) { if e.mode == .Select { e.mode = .Normal } }
+pub fn Editor.exit_select(mut e: Editor) { if e.mode == .Select { e.mode = .Normal } }
 
 priv fn Editor.leave(mut e: Editor) {
     if e.mode == .Normal { return }
@@ -583,7 +595,9 @@ priv fn Editor.yank(mut e: Editor) {
 
 /// Puts `values` in a register. Nothing stays in `_`.
 pub fn Editor.keep(mut e: Editor, register: str, move values: Vec<Vec<u8>>) {
-    if register != "_" { e.registers.insert(register.clone(), move values) }
+    if register == "_" { return }
+    e.registers.insert(register.clone(), move values)
+    if is_clipboard(register) { e.requests.push(.Copy { register: register.clone() }) }
 }
 
 priv fn Editor.is_linewise(e: Editor) -> bool {
@@ -833,7 +847,23 @@ priv fn Editor.join(mut e: Editor, select_space: bool) {
     if select_space && spaces.len() > 0 { e.selection.primary = 0; e.apply(edits, .Some(move spaces)) } else { e.apply(edits, .None) }
 }
 
-priv fn Editor.values(e: Editor) -> Vec<Vec<u8>> { e.registers.lookup(e.register) ?? [] }
+/// What to paste, with this text's line endings.
+priv fn Editor.values(e: Editor) -> Vec<Vec<u8>> {
+    let values = e.registers.lookup(e.register) ?? []
+    for i in 0..values.len() { values[i] = with_endings(values[i], e.crlf) }
+    values
+}
+
+priv fn with_endings(text: Vec<u8>, crlf: bool) -> Vec<u8> {
+    if !crlf && !text.contains(13) { return text.clone() }
+    let out: Vec<u8> = Vec.with_capacity<u8>(text.len())
+    for i in 0..text.len() {
+        if text[i] == '\r' && i + 1 < text.len() && text[i + 1] == '\n' { continue }
+        if text[i] == '\n' && crlf { out.push('\r') }
+        out.push(text[i])
+    }
+    out
+}
 
 priv fn Editor.paste(mut e: Editor, after: bool) {
     let values = e.values()
@@ -868,9 +898,10 @@ priv fn Editor.paste(mut e: Editor, after: bool) {
         edits.push(Edit { from: at, to: at, text: move text })
     }
     e.apply(edits, if e.mode == .Normal { .Some(move ranges) } else { .None })
+    e.exit_select()
 }
 
-priv fn Editor.paste_at_cursor(mut e: Editor) {
+pub fn Editor.paste_at_cursor(mut e: Editor) {
     let values = e.values()
     if values.len() == 0 { return }
     let edits: Vec<Edit> = []
@@ -1038,7 +1069,9 @@ priv fn Editor.prompt_key(mut e: Editor, k: Key) {
     let .Some(line) = std.mem.replace(mut e.prompt, .None) else { return }
     match k.name {
         "esc" | "C-c" => { e.go_back(); e.stop_asking() }
-        "ret" => if e.asking == .Command { e.command(line) } else { e.answer(line) }
+        "ret" => if e.asking == .Command { e.command(line) }
+            else if line == "" && is_clipboard(e.asked_register) { e.requests.push(.Paste { register: e.asked_register.clone(), cmd: .AnswerAgain, count: 0 }) }
+            else { e.answer(line) }
         "backspace" | "C-h" => if line != "" {
             let cut = std.text.prev_grapheme(line, line.len())
             e.prompt = .Some(line[0..cut].clone())

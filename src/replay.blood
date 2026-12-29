@@ -51,6 +51,8 @@ pub fn Editor.repeat_insert(mut e: Editor, n: u64) {
     let cmd = e.last_insert.cmd
     let typed = e.last_insert.typed.clone()
     if cmd == .Nothing { return }
+    // It puts in what was pasted before, not what has been copied since.
+    e.has_clipboard = true
     for _ in 0..n {
         // The count and register were for this command, not that one.
         e.count = 0
@@ -63,6 +65,7 @@ pub fn Editor.repeat_insert(mut e: Editor, n: u64) {
             }
         }
     }
+    e.has_clipboard = false
 }
 
 priv fn Editor.macro_register(e: Editor) -> str { if e.register == "\"" { "@" } else { e.register.clone() } }

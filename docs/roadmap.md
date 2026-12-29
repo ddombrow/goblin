@@ -46,7 +46,7 @@ Uses Blood's `regex` package, which is already a dependency.
       has to combine with counts and macros, and Helix's tests for it run on the core.
 - [x] `.` to repeat an insert, and macros (`Q` `q`)
 - [x] Jumps: `C-o` `C-i` `C-s`; `gt` `gc` `gb`; `g.`
-- [ ] The system clipboard: `space y` `space p` and the rest
+- [x] The system clipboard: `space y` `space p` and the rest
 - [ ] `zj` `zk`, sticky `Z`, and `A-u` `A-U`
 - [ ] Syntax tree selection: `A-o` `A-i` `A-n` `A-p`, functions and the like in `mi` and `ma`, and brackets that are in
       strings and comments not counting

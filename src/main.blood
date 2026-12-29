@@ -65,12 +65,13 @@ priv fn start() -> u8
         std.sys.Stdio.write_err_bytes("goblin: needs a terminal\n")?
         return 1
     }
-    run(mut host, mut e, mut d, mut plugins, grammar_dir())
+    let clipboard = find_clipboard()
+    run(mut host, mut e, mut d, mut plugins, mut clipboard, grammar_dir())
     let _ = terminal.Host.close(move host)
     0
 }
 
-priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, grammars: str)
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard, grammars: str)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
 {
     let size = host.size()
@@ -128,7 +129,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
                 match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
                 done += 1
             } else { break }
-            open = serve(mut e, mut d, mut plugins)
+            open = serve(mut e, mut d, mut plugins, mut clipboard)
+            if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }
         }
         let rest: Vec<Input> = []
@@ -142,7 +144,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
 }
 
 /// Does what the last key asked for. False when it is time to quit.
-pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard) -> bool needs { std.sys.Fs, std.sys.Process } {
     let requests = std.mem.replace(mut e.requests, [])
     for r in requests {
         match r {
@@ -150,6 +152,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { s
             .Quit => return false
             .Recover { discard } => recover(mut e, mut d, discard)
             .Plugin { name, arg } => e.run_plugin(mut plugins, name, arg)
+            .Copy { register } => e.send_clipboard(mut clipboard, register)
+            .Paste { register, cmd, count } => e.with_clipboard(clipboard, register, cmd, count)
             .Open { path, force } => {
                 if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); continue }
                 if path == "" { e.complain("no file name"); continue }

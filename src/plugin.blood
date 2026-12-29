@@ -45,16 +45,22 @@ pub enum Action { Replace { texts: Vec<str> }, Insert { text: str }, Status { te
 
 pub fn Plugins.new(dir: str) -> Plugins { Plugins { dir: dir.clone() } }
 
-/// Runs a plugin with `args`, gives it `input`, and returns what it writes.
+/// Runs a plugin for `what`, gives it `input`, and returns what it writes.
 ///
 /// Every plugin is started here, so this is the place to confine them: run goblin itself as a
 /// helper that gives up its rights (Landlock, or Seatbelt on macOS) and then becomes the plugin.
-priv fn ask(path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
+priv fn ask_plugin(path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
+    ask([path.clone(), what.clone()], input, timeout_ns, true)?
+}
+
+/// Runs a program with its arguments, gives it `input`, and returns what it writes if that's `wanted`.
+pub fn ask(program: Vec<str>, input: [u8], timeout_ns: u64, wanted: bool) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
+    let path = program[0]
     let cmd = std.sys.command(path)
-    cmd.args.push(what.clone())
+    for i in 1..program.len() { cmd.args.push(program[i].clone()) }
     cmd.timeout_ns = timeout_ns
     // Its own group, so that keys meant for goblin's terminal never reach it.
-    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: if wanted { .Capture } else { .Null }, stderr: if wanted { .Capture } else { .Null }, own_group: true, reset_sigpipe: true }
     let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -62,8 +68,8 @@ priv fn ask(path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs
         // One that stops reading is about to say why, or crash.
         try { child.write_all(input)? } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut { fail std.sys.io(kind, path) } }
         child.close_stdin()
-        while child.read_stdout_some(mut out)? > 0 { if out.len() > MAX_ANSWER { fail std.sys.io(.Invalid, path) } }
-        while child.read_stderr_some(mut err)? > 0 { if err.len() > MAX_REASON { fail std.sys.io(.Invalid, path) } }
+        if wanted { while child.read_stdout_some(mut out)? > 0 { if out.len() > MAX_ANSWER { fail std.sys.io(.Invalid, path) } } }
+        if wanted { while child.read_stderr_some(mut err)? > 0 { if err.len() > MAX_REASON { fail std.sys.io(.Invalid, path) } } }
         ""
     } catch {
         std.sys.IoError { kind, .. } => if kind == .TimedOut { "it took too long" } else if kind == .Invalid { "it returned too much" } else { why(kind) }
@@ -160,7 +166,7 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
 
 priv fn inspect(path: str, modified: i64) -> Plugin needs { std.sys.Process } {
     let p = Plugin { path: path.clone(), modified, commands: [] }
-    try { p.commands = decode_commands(unpack(ask(path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes)? } catch { PluginFault { why } => p.problem = why }
+    try { p.commands = decode_commands(unpack(ask_plugin(path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes)? } catch { PluginFault { why } => p.problem = why }
     p
 }
 
@@ -190,7 +196,7 @@ pub fn Plugins.run(all: Plugins, command: str, arg: str, path: str, texts: Vec<s
         if !has { continue }
         let input: Vec<str> = [command.clone(), arg.clone(), path.clone()]
         for s in texts { input.push(s.clone()) }
-        return .Some(decode_actions(unpack(ask(all.loaded[i].path, "run", pack(input), PLUGIN_TIMEOUT_NS)?)?)?)
+        return .Some(decode_actions(unpack(ask_plugin(all.loaded[i].path, "run", pack(input), PLUGIN_TIMEOUT_NS)?)?)?)
     }
     .None
 }
@@ -253,7 +259,7 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
         for l in text.split("\n") { lines.push("$l") }
         let out: Vec<Tone> = []
         try {
-            let answers = unpack(ask(all.loaded[i].path, "run", pack(lines), TONES_TIMEOUT_NS)?)?
+            let answers = unpack(ask_plugin(all.loaded[i].path, "run", pack(lines), TONES_TIMEOUT_NS)?)?
             if answers.len() != lines.len() { fail PluginFault { why: "it returned ${answers.len()} lines for ${lines.len()}" } }
             for k in 0..lines.len() {
                 let given = std.bytes.of_str(answers[k])
