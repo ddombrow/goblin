@@ -4,6 +4,8 @@ pub const VERSION: str = "0.1.0"
 priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .plugin files in $$GOBLIN_PLUGINS, ~/.config/goblin/plugins,\nor else plugins/build beside the program.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
+/// How long a macro plays before the screen shows how far it is, and Ctrl-c can stop it.
+priv const SLICE_NS: u64 = 50000000
 /// How long an Esc may turn out to be the start of another key. Terminals send a key's bytes
 /// together, so this only has to cover them being split on the way, as ssh might.
 priv const ESC_NS: u64 = 5000000
@@ -79,6 +81,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     let rev = 0u64
     let idle = 0u64
     let open = true
+    // Typed and not done yet, as a macro is playing.
+    let ahead: Vec<Input> = []
     let named = e.path.clone()
     let syntax = syntax_for(mut e, grammars)
     while open {
@@ -102,22 +106,36 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
         rev += 1
         let frame = screen.present(rev)
         if !host.show(mut screen, frame) { break }
-        let got = host.read(screen.wait_deadline(idle), mut input)
+        let got = host.read(if e.is_playing() { std.perf.now_ns() } else { screen.wait_deadline(idle) }, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
         screen.keys_from_host(host)
         while open {
             match screen.read_event(more) {
                 .None => break
-                .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE && key_of(code, mods) is .Some(k) { e.key(k) }
-                .Paste { span } => e.paste_text(lossy(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]))
+                .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE && key_of(code, mods) is .Some(k) { ahead.push(.Key { key: move k }) }
+                .Paste { span } => ahead.push(.Paste { text: lossy(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]) })
                 .Resize { cols, rows, .. } => screen.fit(std.num.min(cols, 65535).to_u16(), std.num.min(rows, 65535).to_u16())
                 _ => {}
             }
-            open = serve(mut e, mut d, mut plugins)
         }
+        let until = std.perf.now_ns() + SLICE_NS
+        let done = 0u64
+        while open {
+            if e.is_playing() {
+                if interruption(ahead, done) is .Some(at) { e.stop_playing(); done = at + 1 } else { e.play() }
+            } else if done < ahead.len() {
+                match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
+                done += 1
+            } else { break }
+            open = serve(mut e, mut d, mut plugins)
+            if e.is_playing() && std.perf.now_ns() >= until { break }
+        }
+        let rest: Vec<Input> = []
+        for i in done..ahead.len() { rest.push(ahead[i].clone()) }
+        ahead = move rest
         let now = std.perf.now_ns()
-        if got > 0 { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
+        if got > 0 || e.is_playing() { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
     }
     // A lost terminal is not a decision to throw the work away.
     if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d) }
@@ -138,7 +156,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { s
                 try {
                     let (new, disk) = open_file(path)?
                     drop_recovery(e, mut d)
-                    new.registers = std.mem.take(mut e.registers)
+                    e.hand_over(mut new)
                     // So that nothing kept for the old text, such as its colours, is taken for the new.
                     new.age = e.age + 1
                     e = move new
@@ -150,9 +168,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins) -> bool needs { s
     true
 }
 
-/// Text pasted into the terminal, which sends line breaks as carriage returns.
-pub fn Editor.paste_text(mut e: Editor, text: str) {
-    let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+/// Puts in text that was pasted into the terminal.
+pub fn Editor.put_text(mut e: Editor, clean: str) {
     if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); e.preview(); return }
     // It isn't an answer to a key that was waiting for one.
     e.wait = .None
@@ -160,6 +177,6 @@ pub fn Editor.paste_text(mut e: Editor, text: str) {
     e.prefix = ""
     e.count = 0
     e.status = ""
-    e.insert_text(if e.crlf { clean.replace("\n", "\r\n") } else { move clean })
+    e.insert_text(if e.crlf { clean.replace("\n", "\r\n") } else { clean.clone() })
     if e.mode != .Insert { e.commit() }
 }

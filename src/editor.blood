@@ -48,6 +48,11 @@ pub struct Editor {
     priv wait: Wait = .None
     /// What was selected, and the pairs to replace once there's a key for the new ones.
     priv replacing: Option<(Selection, Vec<u64>)> = .None
+    /// For `.`.
+    priv last_insert: Insertion = Insertion { cmd: .Nothing, typed: [] }
+    /// The macro being recorded, if there is one, and those being played, each started by the one before.
+    pub recording: Vec<Recording> = []
+    priv playing: Vec<Playing> = []
     priv last_find: Option<(u32, bool, bool, u64)> = .None
     priv registers: Map<str, Vec<Vec<u8>>> = Map.new<str, Vec<Vec<u8>>>()
     priv register: str = "\""
@@ -179,18 +184,16 @@ priv fn Editor.redo(mut e: Editor) {
     }
 }
 
-pub fn Editor.keys(mut e: Editor, s: str) { for k in parse_keys(s) { e.key(k) } }
-
-pub fn Editor.key(mut e: Editor, k: Key) {
+/// Does what a key is for.
+pub fn Editor.press(mut e: Editor, k: Key) {
     if e.prompt is .Some(_) { e.prompt_key(k); return }
     e.status = ""
+    e.is_error = false
     e.handle(k)
     if e.mode != .Insert { e.commit() }
 }
 
-
-
-priv fn Editor.handle(mut e: Editor, k: Key) {
+pub fn Editor.handle(mut e: Editor, k: Key) {
     let wait = e.wait
     if wait != .None {
         e.wait = .None
@@ -203,8 +206,8 @@ priv fn Editor.handle(mut e: Editor, k: Key) {
                     e.find(c, back, till, e.n())
                 }
                 .Replace => e.replace_chars(typed)
-                .Register => { e.register = move typed; return }
-                .InsertRegister => { e.register = move typed; e.paste_at_cursor() }
+                .Register => if k.text != "" { e.register = k.text.clone(); return }
+                .InsertRegister => if k.text != "" { e.register = k.text.clone(); e.paste_at_cursor() }
                 .Object { whole } => if k.text != "" { e.select_object(k.text, whole) }
                 .Surround => e.surround(typed)
                 .SurroundDelete => e.surround_delete(typed)
@@ -229,7 +232,11 @@ priv fn Editor.handle(mut e: Editor, k: Key) {
     if cmd == .Prefix { e.prefix = k.name.clone(); return }
     if cmd == .Nothing {
         if e.mode == .Insert && k.text != "" { e.insert_text(k.text) }
-    } else { e.run(cmd) }
+    } else {
+        let was = e.mode
+        e.run(cmd)
+        if was != .Insert && e.mode == .Insert { e.last_insert = Insertion { cmd, typed: [] } }
+    }
     if e.wait == .None && cmd != .Register { e.count = 0; e.register = "\"" }
 }
 
@@ -284,6 +291,9 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .SurroundAdd => e.wait = .Surround
         .SurroundReplace => e.wait = .SurroundFrom
         .SurroundDelete => e.wait = .SurroundDelete
+        .RepeatInsert => e.repeat_insert(n)
+        .Record => e.record()
+        .Play => e.start_macro()
         .RepeatFind => if e.last_find is .Some((c, back, till, times)) { for _ in 0..n { e.find(c, back, till, times) } }
         .Replace => e.wait = .Replace
         .Register => e.wait = .Register
@@ -546,10 +556,14 @@ priv fn Editor.open(mut e: Editor, above: bool) {
 }
 
 priv fn Editor.yank(mut e: Editor) {
-    if e.register == "_" { return }
     let values: Vec<Vec<u8>> = []
     for r in e.selection.ranges { values.push(e.store.slice(e.root, r.from(), r.to())) }
-    e.registers.insert(e.register.clone(), move values)
+    e.keep(e.register.clone(), move values)
+}
+
+/// Puts `values` in a register. Nothing stays in `_`.
+pub fn Editor.keep(mut e: Editor, register: str, move values: Vec<Vec<u8>>) {
+    if register != "_" { e.registers.insert(register.clone(), move values) }
 }
 
 priv fn Editor.is_linewise(e: Editor) -> bool {

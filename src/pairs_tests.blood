@@ -109,6 +109,16 @@ test "arrows and comparisons aren't brackets in code" {
     e.path = "a.c"
     e.keys("mam")
     assert marked(e) == "if (a < b) <{ p->x = c > d; }>"
+    let e = started(text, 6)
+    e.path = "a.c"
+    e.keys("mm")
+    assert marked(e) == "if (a < b<)> { p->x = c > d; }"
+    let e = started("Map<a, fn() -> b>", 3)
+    e.path = "a.blood"
+    e.keys("mm")
+    assert marked(e) == "Map<a, fn() -> b<>>"
+    e.keys("mm")
+    assert marked(e) == "Map<<>a, fn() -> b>"
     let e = started("Vec<Map<a, b>>", 8)
     e.path = "a.blood"
     e.keys("2mim")

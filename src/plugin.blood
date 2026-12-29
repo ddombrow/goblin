@@ -221,7 +221,7 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str) n
     } catch { PluginFault { why } => e.complain("$name failed: $why") }
     // The one that ran may not be the one that was meant.
     let shared = all.shared(name)
-    if shared != "" { e.status = if e.status == "" { move shared } else { "${e.status} ($shared)" } }
+    if shared != "" { if e.status == "" { e.say(move shared) } else { e.status = "${e.status} ($shared)" } }
 }
 
 priv fn tone_letter(c: u8) -> Tone {

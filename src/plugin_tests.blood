@@ -141,7 +141,7 @@ test "running a command that two plugins have says so" {
         e.run_plugin(mut all, "sort", "")
         let sorted = e.status.clone()
         // As every key does.
-        e.status = ""
+        e.keys("<esc>")
         e.run_plugin(mut all, "shout", "")
         let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
         assert lossy(e.text()) == "A\nB\n"

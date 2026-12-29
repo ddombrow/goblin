@@ -17,7 +17,6 @@ SKIP = [
     (r"^:lang|^<C-c>", "needs per-language settings"),
     (r"^:(?!indent)", "needs that typed command"),
     (r"^[|!]|^<A-!>", "needs shell commands"),
-    (r"Q", "needs macros"),
 ]
 
 def unescape(s):
