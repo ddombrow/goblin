@@ -167,7 +167,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
             .Paste { register, cmd, count } => e.with_clipboard(clipboard, register, cmd, count)
             .Syntax { cmd } => {
                 grammar.load(mut e)
-                if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.say("there's no grammar for this file") }
+                if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.select_with_plugin(mut plugins, cmd) }
             }
             .Open { path, force } => {
                 if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); continue }

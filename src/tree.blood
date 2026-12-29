@@ -1,15 +1,67 @@
 /// Selecting by syntax: what's around the selection, inside it, or next to it. As in Helix's `object.rs`.
 ///
-/// Where the text has mistakes there are several trees, one for each piece that could be parsed. What's at the top of each
-/// is then taken to be next to each other in one tree.
+/// The tree is from a grammar, or from a plugin. Where the text has mistakes a grammar makes several, one for each piece that
+/// could be parsed. What's at the top of each is then taken to be next to each other in one tree.
 namespace goblin
 
-/// Part of the syntax tree, and where in the text it is.
+/// Part of the syntax tree, and where in the text it is. From a plugin, `piece` says which one it is.
 @derive(Copy)
 priv struct Part { from: u64, to: u64, is_named: bool, piece: u64, node: Option<tree_sitter.QueryNode> }
 
 /// A part on the way down from the top, which one of its parent's it is, and what it consists of once that's needed.
 priv struct Level { part: Part, at: u64, parts: Option<Vec<Part>> = .None }
+
+/// Something that knows what the text consists of.
+priv trait Tree {
+    /// The whole text as one part.
+    fn top(mut x: Self) -> Option<Level>
+    fn inside(mut x: Self, part: Part) -> Vec<Part>
+}
+
+/// What a plugin says the text consists of, each part before what's in it, and for each where the next one is that isn't.
+pub struct Given { len: u64 = 0, parts: Vec<Part> = [], past: Vec<u64> = [] }
+
+impl Tree for Given {
+    fn top(mut x: Given) -> Option<Level> {
+        if x.parts.len() == 0 { return .None }
+        .Some(Level { part: Part { from: 0, to: x.len, is_named: true, piece: 0, node: .None }, at: 0, parts: .Some(x.between(0, x.parts.len())) })
+    }
+    fn inside(mut x: Given, part: Part) -> Vec<Part> { x.between(part.piece + 1, x.past[part.piece]) }
+}
+
+priv fn Given.between(x: Given, from: u64, to: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let i = from
+    while i < to { out.push(x.parts[i]); i = x.past[i] }
+    out
+}
+
+/// Puts parts, which may be in any order, in a tree. Of those with the same text one is kept, and one that's only partly in
+/// another is left out.
+pub fn Given.new(len: u64, found: Vec<(u64, u64, bool)>) -> Given {
+    let sorted = found.clone()
+    // The ones around others first, and named ones before others with the same text.
+    sorted.sort_by(|a: (u64, u64, bool), b: (u64, u64, bool)| if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { b.1.cmp(a.1) } else { b.2.cmp(a.2) })
+    let x = Given { len }
+    let around: Vec<u64> = []
+    for (from, to, is_named) in sorted {
+        while around.len() > 0 && x.parts[around[around.len() - 1]].to <= from { x.past[around[around.len() - 1]] = x.parts.len(); around.truncate(around.len() - 1) }
+        if around.len() > 0 {
+            let p = x.parts[around[around.len() - 1]]
+            if to > p.to || (from == p.from && to == p.to) { continue }
+        }
+        around.push(x.parts.len())
+        x.parts.push(Part { from, to, is_named, piece: x.parts.len(), node: .None })
+        x.past.push(0)
+    }
+    for i in around { x.past[i] = x.parts.len() }
+    x
+}
+
+impl Tree for Syntax {
+    fn top(mut x: Syntax) -> Option<Level> { x.whole() }
+    fn inside(mut x: Syntax, part: Part) -> Vec<Part> { if part.node is .Some(_) { x.parts_of(part.piece, part.node) } else { [] } }
+}
 
 /// What's directly in `node` of a piece, as it is in the tree. Parts without any text, which the parser made up, are left out.
 priv fn Syntax.parts_of(mut x: Syntax, piece: u64, node: Option<tree_sitter.QueryNode>) -> Vec<Part> {
@@ -43,7 +95,7 @@ priv fn Syntax.add_parts(mut x: Syntax, piece: u64, node: tree_sitter.QueryNode,
 }
 
 /// The whole text as one part.
-priv fn Syntax.top(mut x: Syntax) -> Option<Level> {
+priv fn Syntax.whole(mut x: Syntax) -> Option<Level> {
     if x.pieces.len() == 0 { return .None }
     let first = x.parts_of(0, .None)
     if first.len() == 0 { return .None }
@@ -64,19 +116,18 @@ priv fn Syntax.top(mut x: Syntax) -> Option<Level> {
 }
 
 /// What the last of `way` consists of.
-priv fn Syntax.open(mut x: Syntax, mut way: Vec<Level>) {
+priv fn open_last<T: Tree>(mut x: T, mut way: Vec<Level>) {
     let last = way.len() - 1
     if way[last].parts is .Some(_) { return }
-    let part = way[last].part
-    way[last].parts = .Some(if part.node is .Some(_) { x.parts_of(part.piece, part.node) } else { [] })
+    way[last].parts = .Some(x.inside(way[last].part))
 }
 
 /// Makes `way` lead from the top to the smallest part with all of `from..to` in it. Selections come in order, so most of
 /// the way is the same as for the one before.
-priv fn Syntax.go_to(mut x: Syntax, mut way: Vec<Level>, from: u64, to: u64) {
+priv fn go_to<T: Tree>(mut x: T, mut way: Vec<Level>, from: u64, to: u64) {
     while way.len() > 1 && (from == to || way[way.len() - 1].part.from > from || way[way.len() - 1].part.to < to) { way.truncate(way.len() - 1) }
     while true {
-        x.open(mut way)
+        open_last(mut x, mut way)
         let next: Option<Level> = .None
         if way[way.len() - 1].parts is .Some(parts) {
             // The first that ends after `from`.
@@ -152,22 +203,39 @@ priv fn found_by(e: Editor, cmd: Cmd, r: Range, way: Vec<Level>) -> Vec<Range> {
     }
 }
 
-/// Selects by syntax. `Shrink` goes back to what was selected before `Grow`, if the text is still the same and that's in
-/// what is selected now.
+/// Whether `cmd` is `Shrink` and could go back to what was selected before `Grow`. It does if the text is still the same and
+/// that's in what is selected now.
+priv fn Editor.shrink_back(mut e: Editor, cmd: Cmd) -> bool {
+    if cmd != .Shrink || e.grown.len() == 0 { return false }
+    let was = e.grown.pop() catch { NotFound => return false }
+    if e.grown_in == .Some((e.root, e.age)) && holds(e.selection, was) { e.selection = move was; return true }
+    e.grown = []
+    false
+}
+
+/// Selects by syntax, with a grammar.
 pub fn Editor.select_syntax(mut e: Editor, mut x: Syntax, cmd: Cmd) {
-    if cmd == .Shrink && e.grown.len() > 0 {
-        let was = e.grown.pop() catch { NotFound => return }
-        if e.grown_in == .Some((e.root, e.age)) && holds(e.selection, was) { e.selection = move was; return }
-        e.grown = []
-    }
+    if e.shrink_back(cmd) { return }
     x.update(e)
+    e.select_in(mut x, cmd)
+}
+
+/// The same with a plugin, if one knows what files like this one consist of.
+pub fn Editor.select_with_plugin(mut e: Editor, mut all: Plugins, cmd: Cmd) needs { std.sys.Process, std.sys.Fs } {
+    if e.shrink_back(cmd) { return }
+    if e.store.len(e.root) > SYNTAX_MAX { e.say("the file is too big for that"); return }
+    let is_known = all.read_parts(e) catch { PluginFault { why } => { e.complain("no syntax, the plugin failed: $why"); return } }
+    if is_known { e.select_in(mut all.given, cmd) } else { e.say("there's no grammar for this file") }
+}
+
+priv fn Editor.select_in<T: Tree>(mut e: Editor, mut x: T, cmd: Cmd) {
     let .Some(top) = x.top() else { e.say(if e.store.len(e.root) > SYNTAX_MAX { "the file is too big for that" } else { "there's no syntax here" }); return }
     let way: Vec<Level> = [move top]
     let out: Vec<Range> = []
     let primary = 0u64
     for i in 0..e.selection.ranges.len() {
         let r = e.selection.ranges[i]
-        x.go_to(mut way, r.from(), r.to())
+        go_to(mut x, mut way, r.from(), r.to())
         // Helix may make another one the main one here, if there were several.
         if i == e.selection.primary { primary = out.len() }
         for f in found_by(e, cmd, r, way) { out.push(f) }

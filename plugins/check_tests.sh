@@ -13,6 +13,7 @@ try() { # yes|no, and the start of a plugin
 ours='pf: platform "platform/main.roc"'
 try yes "app [commands, run] { $ours }"
 try yes 'app [extensions, highlight] { pf: platform "platform/highlighter.roc" }'
+try yes 'app [extensions, highlight, parts] { pf: platform "platform/language.roc" }'
 try yes "# A comment\n\napp [\n\tcommands,\n\trun,\n] {\n\t# Another\n\t$ours,\n}"
 try yes "app [commands, run] { a: \"a/main.roc\", $ours, b: \"https://b.example/}.tar\" }"
 try no ''

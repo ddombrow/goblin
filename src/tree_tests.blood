@@ -13,7 +13,7 @@ priv fn selected_in(name: str, text: str, keys: str) -> str needs { std.sys.Fs, 
 
 priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process } {
     let d = Disk {}
-    let plugins = Plugins.new("")
+    let plugins = Plugins.new("plugins/build")
     let clipboard = Clipboard {}
     let grammar = Grammar { dir: "runtime/grammars" }
     for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
@@ -83,5 +83,38 @@ test "shrinking after a change doesn't go back" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         assert selected_in("a.js", SOME_JS, "/22<ret><A-o><A-o>Ox<esc>j<A-i>") != "[[1, 22]]"
         assert selected_in("a.js", SOME_JS, "/22<ret><A-o>d<A-i>") != "[22]"
+    }
+}
+
+test "parts from a plugin" {
+    // In any order, one twice, and one that's only partly in another.
+    let x = Given.new(10, [(4, 5, true), (0, 6, true), (4, 5, false), (3, 6, true), (5, 8, true), (7, 9, true)])
+    assert x.parts.len() == 4
+    let .Some(top) = x.top() else { assert false; return }
+    assert count_at([top], 0) == 2
+    let inner = x.inside(x.parts[0])
+    assert inner.len() == 1 && inner[0].from == 3 && x.inside(inner[0]).len() == 1 && x.inside(inner[0])[0].is_named
+    let empty = Given.new(10, [])
+    assert empty.top() is .None
+}
+
+priv const SOME_ROC: str = "f = |a| [a, 22, b.c(1)]\ng = 3\n"
+
+test "selecting in Roc, with a plugin" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // Needs `plugins/build.sh` to have been run.
+        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
+        for (keys, wanted) in [("/22<ret><A-o>", "[[a, 22, b.c(1)]]"), ("/22<ret><A-o><A-o>", "[|a| [a, 22, b.c(1)]]"), ("/22<ret><A-o><A-o><A-o>", "[f = |a| [a, 22, b.c(1)]]"),
+            ("/22<ret><A-o><A-o><A-i><A-i>", "[22]"), ("/22<ret><A-n>", "[,]"), ("/22<ret><A-n><A-n>", "[b.c(1)]"), ("/22<ret><A-p><A-p>", "<a]"),
+            ("/22<ret><A-a>", "[a][22][b.c(1)]"), ("/22<ret><A-o><A-I>", "[a][22][b.c(1)]"), ("/22<ret><A-o><A-b>", "[[]"), ("/22<ret><A-o><A-e>", "[\n]"),
+            // The text changes, and what it consists of with it.
+            ("/22<ret><A-o>/22<ret>c(x, y)<esc>/x<ret><A-o>", "[(x, y)]")] {
+            assert "$keys ${selected_in("a.roc", SOME_ROC, keys)}" == "$keys $wanted"
+        }
+        // What isn't UTF-8 is longer in what the plugin gets.
+        let e = Editor.new(['a', ' ', '=', ' ', '"', 0xFF, 0xC3, '"', '\n', 'b', ' ', '=', ' ', 'c', '(', '2', ')', '\n'])
+        e.path = "a.roc"
+        type_keys(mut e, "/2<ret><A-o>")
+        assert e.selection.ranges[0].from() == 13 && e.selection.ranges[0].to() == 17
     }
 }

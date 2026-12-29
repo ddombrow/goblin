@@ -9,7 +9,7 @@
 set -eu
 name='[a-z][A-Za-z0-9_]*'
 package="$name *: *\"[^\"\\\\]*\""
-platform="$name *: *platform *\"platform/(main|highlighter)\\.roc\""
+platform="$name *: *platform *\"platform/(main|highlighter|language)\\.roc\""
 header="^ *app *\\[[^]\"]*\\] *\\{ *($package *, *)*$platform *(, *$package *)*,? *\\}"
 cr=$(printf '\r')
 bad=0
@@ -20,6 +20,7 @@ for f in "$@"; do
         echo "$f isn't on one of goblin's platforms, so it wasn't built. It has to start like this:" >&2
         echo '    app [commands, run] { pf: platform "platform/main.roc" }' >&2
         echo '    app [extensions, highlight] { pf: platform "platform/highlighter.roc" }' >&2
+        echo '    app [extensions, highlight, parts] { pf: platform "platform/language.roc" }' >&2
         bad=1
     fi
 done
