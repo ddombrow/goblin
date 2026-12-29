@@ -16,7 +16,13 @@ try yes 'app [extensions, highlight] { pf: platform "platform/highlighter.roc" }
 try yes 'app [extensions, highlight, parts] { pf: platform "platform/language.roc" }'
 try yes "# A comment\n\napp [\n\tcommands,\n\trun,\n] {\n\t# Another\n\t$ours,\n}"
 try yes "app [commands] { a: \"a/main.roc\", $ours, b: \"https://b.example/}.tar\" }"
+try yes 'app [commands] { pf: platform "https://github.com/ddombrow/goblin/releases/download/v0.1.0/EDy2z8.tar.zst" }'
 try no ''
+try no 'app [commands] { pf: platform "https://github.com/another/goblin/releases/download/v0.1.0/EDy2z8.tar.zst" }'
+try no 'app [commands] { pf: platform "https://github.com/ddombrow/goblin/releases/download/v0.1.0/../../../../../another/x.tar.zst" }'
+try no 'app [commands] { pf: platform "https://github.com/ddombrow/goblin/releases/download/v../EDy2z8.tar.zst" }'
+try no 'app [commands] { pf: platform "https://github_com/ddombrow/goblin/releases/download/v0.1.0/EDy2z8.tar.zst" }'
+try no 'app [commands] { pf: platform "https://a.example/?https://github.com/ddombrow/goblin/releases/download/v0.1.0/EDy2z8.tar.zst" }'
 try no 'app [commands] { pf: platform "https://a.example/platform.tar.zst" }'
 try no 'app [commands] { pf: platform "../platform/main.roc" }'
 try no 'app [commands] { pf: platform "platform/../other/main.roc" }'

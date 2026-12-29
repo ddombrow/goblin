@@ -1,0 +1,101 @@
+# Makes a release when a version is tagged (v0.1.0), as a draft to look over and publish by hand. A pull request that changes
+# how releases are made goes through all of it but the last step.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/release.sh
+      - tools/check_release.py
+      - tools/draft_release.sh
+      - tools/get-*.sh
+      - plugins/host/**
+      - plugins/platform/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag is goblin's version
+        if: github.ref_type == 'tag'
+        run: |
+          grep -qFx "pub const VERSION: str = \"${GITHUB_REF_NAME#v}\"" src/main.blood
+      - run: tools/get-blood.sh
+      - run: tools/get-roc.sh && echo "$PWD/.tools/roc" >> "$GITHUB_PATH"
+      - run: ./build.sh test
+      - run: tools/release.sh
+      - run: tools/check_release.py dist/*.tar.gz
+      - run: mkdir half && cp -R plugins/platform/targets/* half/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goblin-${{ matrix.os }}
+          path: dist/*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: half-${{ matrix.os }}
+          path: half
+
+  # For plugin writers: the platforms, with goblin's half for every system.
+  bundle:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/get-roc.sh && echo "$PWD/.tools/roc" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: half-*
+          path: plugins/platform/targets
+          merge-multiple: true
+      - run: plugins/platform/bundle.sh bundles
+      - run: plugins/platform/check_bundle.sh bundles
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles
+          path: bundles
+      # What the last step would make.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: goblin-*
+          path: out
+          merge-multiple: true
+      - run: tools/draft_release.sh v0.0.0 out bundles --dry
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: goblin-*
+          path: out
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundles
+          path: bundles
+      - run: tools/draft_release.sh "$GITHUB_REF_NAME" out bundles
+        env:
+          GH_TOKEN: ${{ github.token }}

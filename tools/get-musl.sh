@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 version=1.2.6
 sum=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 [ "$(uname -s)" = Linux ] || { echo "only Linux needs musl"; exit 0; }
-[ ! -e .tools/musl/fpic ] || { echo ".tools/musl is already there"; exit 0; }
+[ ! -e .tools/musl/fpic ] || [ ! -e .tools/musl/COPYRIGHT ] || { echo ".tools/musl is already there"; exit 0; }
 
 mkdir -p .tools
 tmp=$(cd "$(mktemp -d .tools/new.XXXXXX)" && pwd)
@@ -21,8 +21,9 @@ tar -xzf "$tmp/musl.tar.gz" -C "$tmp/src" --strip-components 1
 echo "building musl $version"
 (cd "$tmp/src" && CC=clang CFLAGS=-fPIC ./configure --prefix="$tmp/out" --disable-shared && make -j"$(nproc)" && make install) > "$tmp/log" 2>&1 ||
     { tail -20 "$tmp/log" >&2; echo "musl couldn't be built" >&2; exit 1; }
+cp "$tmp/src/COPYRIGHT" "$tmp/out/"
 touch "$tmp/out/fpic"
-# What may be there is broken, or from before -fPIC, or this would have stopped above.
+# What may be there is broken, or from an older version of this script, or this would have stopped above.
 rm -rf .tools/musl
 mv "$tmp/out" .tools/musl
 echo "musl $version is in .tools/musl"

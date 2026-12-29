@@ -40,7 +40,8 @@ pub struct Plugin {
 }
 
 pub struct Plugins {
-    pub dir: str
+    /// Where they are. One in an earlier folder hides those with the same file name in later ones.
+    pub dirs: Vec<str>
     /// goblin itself, which is what confines plugins.
     pub helper: str
     pub loaded: Vec<Plugin> = []
@@ -64,7 +65,7 @@ pub enum Action {
     Select { list: Vec<(u64, u64, bool)> },
 }
 
-pub fn Plugins.new(dir: str, helper: str) -> Plugins { Plugins { dir: dir.clone(), helper: helper.clone() } }
+pub fn Plugins.new(dir: str, helper: str) -> Plugins { Plugins { dirs: [dir.clone()], helper: helper.clone() } }
 
 /// Runs the plugin at `path`, confined, and returns what it writes. `helper` is goblin itself.
 priv fn ask_plugin(helper: str, path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
@@ -204,20 +205,25 @@ pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<st
     out
 }
 
-/// Asks what is new or has changed in the plugin directory for its commands, and drops what is gone.
+/// Asks what is new or has changed in the plugin folders for its commands, and drops what is gone.
 pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let found: Vec<Plugin> = []
-    let names: Vec<str> = []
-    try { for f in std.sys.Fs.list(all.dir)? { if f.name.ends_with(".plugin") { names.push(f.name.clone()) } } } catch { std.sys.IoError { .. } => {} }
-    // Where two have the same command, it's the first by name.
-    names.sort()
-    for name in names {
-        let path = "${all.dir}/$name"
-        // One that can't be read, such as a dead link, doesn't stop the others.
-        let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
-        let known: Option<Plugin> = .None
-        for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
-        found.push(known ?? inspect(all.helper, path, modified))
+    let seen: Vec<str> = []
+    for dir in all.dirs {
+        let names: Vec<str> = []
+        try { for f in std.sys.Fs.list(dir)? { if f.name.ends_with(".plugin") { names.push(f.name.clone()) } } } catch { std.sys.IoError { .. } => {} }
+        // Where two have the same command, it's the first by folder and then by name.
+        names.sort()
+        for name in names {
+            if seen.contains(name) { continue }
+            let path = "$dir/$name"
+            // One that can't be read, such as a dead link, doesn't stop the others.
+            let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
+            seen.push(name.clone())
+            let known: Option<Plugin> = .None
+            for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
+            found.push(known ?? inspect(all.helper, path, modified))
+        }
     }
     all.loaded = move found
 }
@@ -237,7 +243,7 @@ pub fn Plugins.find(all: Plugins, name: str) -> Option<PluginCommand> {
 /// What to add to a message about the command `name` when more than one plugin has it, else nothing.
 pub fn Plugins.shared(all: Plugins, name: str) -> str {
     let having: Vec<str> = []
-    for p in all.loaded { for c in p.commands { if c.name == name { having.push(p.path[all.dir.len() + 1..p.path.len()].clone()); break } } }
+    for p in all.loaded { for c in p.commands { if c.name == name { having.push(p.path[(p.path.rfind("/") ?? 0) + 1..p.path.len()].clone()); break } } }
     if having.len() < 2 { return "" }
     let others = having[1].clone()
     for i in 2..having.len() { others = "$others, ${having[i]}" }
@@ -294,7 +300,11 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, c
     let .Some(command) = all.find(name) else {
         let broken = ""
         for p in all.loaded { if p.problem != "" { broken = " (${p.path}: ${p.problem})" } }
-        if all.loaded.len() == 0 { broken = " (there are no plugins in ${all.dir})" }
+        if all.loaded.len() == 0 {
+            broken = " (there are no plugins in ${all.dirs[0]}"
+            for i in 1..all.dirs.len() { broken = "$broken or ${all.dirs[i]}" }
+            broken = "$broken)"
+        }
         e.complain("no such command: $name$broken")
         return
     }

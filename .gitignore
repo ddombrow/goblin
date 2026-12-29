@@ -2,6 +2,7 @@
 .blood/
 .cache/
 /goblin
+/dist/
 plugins/build/
 plugins/platform/targets/
 .*.goblin-recovery

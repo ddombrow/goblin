@@ -1,7 +1,7 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .plugin files in $$GOBLIN_PLUGINS, ~/.config/goblin/plugins,\nor else plugins/build beside the program.\n"
+priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are the .plugin files in ~/.config/goblin/plugins, and those that came with\ngoblin, or only the ones in $$GOBLIN_PLUGINS if that's set.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 /// How long a macro plays before the screen shows how far it is, and Ctrl-c can stop it.
@@ -14,11 +14,10 @@ priv fn config_dir() -> str needs { std.sys.Env } {
     "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/goblin"
 }
 
-priv fn plugin_dir() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
-    if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return d }
-    let own = "${config_dir()}/plugins"
-    if std.sys.Fs.exists(own) catch { std.sys.IoError { .. } => false } { return own }
-    "${program_dir()}/plugins/build"
+/// Yours, and then the ones that came with goblin.
+priv fn plugin_dirs() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
+    if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return [d] }
+    ["${config_dir()}/plugins", "${program_dir()}/plugins/build"]
 }
 
 priv fn program_dir() -> str needs { std.os.Libc } {
@@ -76,7 +75,7 @@ priv fn start() -> u8
     let (e, d) = if path == "" { (Editor.new([]), Disk {}) } else {
         try { open_file(path)? } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: $path: ${why(kind)}\n")?; return 1 } }
     }
-    let plugins = Plugins.new(plugin_dir(), own_program())
+    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program() }
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
     if !host.is_tty() {
         let _ = terminal.Host.close(move host)

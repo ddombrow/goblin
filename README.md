@@ -6,12 +6,13 @@ A modal terminal editor with [Helix](https://helix-editor.com)'s keys, written i
 ![goblin with a Roc file open and a few lines selected](docs/screenshot.svg)
 
 It's young. It edits files well and is careful with them, but it only opens one at a time, and it has only been
-used on Linux (x86-64). On macOS its tests pass, but nobody has tried it yet.
+used on Linux (x86-64). On macOS and on ARM Linux its tests pass, but nobody has tried it yet.
 
 ## Getting started
 
-You need `clang`, `curl`, `make` (on Linux) and [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) (`roc`
-on your `PATH`).
+The [releases](https://github.com/ddombrow/goblin/releases), once there are any, need nothing else. To build it you need
+`clang`, `curl`, `make` (on Linux) and [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) (`roc` on your
+`PATH`; `tools/get-roc.sh` downloads it into `.tools/roc`).
 
 ```sh
 tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), once
@@ -81,10 +82,11 @@ The next command uses the new version. On Linux a plugin has all it needs in it,
 afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text
 is left alone.
 
-If two plugins have the same command, the first by file name gets it, and goblin says so when you use it.
+If two plugins have the same command, yours gets it, else the first by file name, and goblin says so when you use it.
 
-Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.config/goblin/plugins`, else in
-`plugins/build` beside the program.
+Plugins are the `.plugin` files in `~/.config/goblin/plugins`, and then those that came with goblin, in `plugins/build`
+beside the program. One of yours with the same file name replaces goblin's. If `$GOBLIN_PLUGINS` is set, it's only the ones
+in there.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter
 who built it. It can't open your files, use the network, start programs, or see your environment variables. On Linux
@@ -92,7 +94,8 @@ seccomp and Landlock do this, which takes Linux 5.13 or later, and on macOS `san
 plugins don't run, and goblin says why. `src/confine.blood` has the rules.
 
 A plugin can still change the file you use it on, as that's what most are for, so look at what one did before you save.
-`plugins/build.sh` also refuses plugins that aren't on one of the platforms in `plugins/platform`.
+`plugins/build.sh` also refuses plugins that aren't on one of the platforms in `plugins/platform`, or in a release. Each
+release has those as packages, so a plugin can be built from anywhere without goblin's source: its notes say how.
 
 ## Themes
 
@@ -135,6 +138,13 @@ features are marked `@skip`.
 
 `tools/bench.py` times goblin in a terminal, beside Helix if that's installed, and fails if something has become far
 slower or bigger than it was. Run it before and after changing how editing, colours or drawing work. It needs Python.
+
+## Releases
+
+Pushing a tag such as `v0.1.0` makes a draft release on GitHub, if all the tests pass on every system and each download works
+once it's unpacked (`.github/workflows/release.yml`). The version is in `src/main.blood` and `package.blood`.
+`tools/release.sh` makes the download for your own system in `dist`. On Linux goblin is linked with musl there, so that
+it runs on any distribution, which makes it a little slower than one you build yourself.
 
 ## Licence
 

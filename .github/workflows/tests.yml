@@ -19,28 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            roc: linux_x86_64
-            sum: 40f3e43f762dbf18597201739a6f645badcd05edbf9ea353805c5453a9336cfd
-          - os: ubuntu-24.04-arm
-            roc: linux_arm64
-            sum: 635c38a0128fdc77cfe4f225ecd2e213e24f04fe65e3ccbafea5ca20e041d01f
-          - os: macos-latest
-            roc: macos_apple_silicon
-            sum: 6143ed7eb2b5bebaefa6c4b48f97dede0e97644d4fde076b6258076cbecfc504
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: tools/get-blood.sh
-      - name: Get Roc
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/roc.tar.gz" "https://github.com/roc-lang/roc/releases/download/0.1.0/roc-${{ matrix.roc }}-0.1.0.tar.gz"
-          echo "${{ matrix.sum }}  $RUNNER_TEMP/roc.tar.gz" | shasum -a 256 -c
-          mkdir "$RUNNER_TEMP/roc"
-          tar -xzf "$RUNNER_TEMP/roc.tar.gz" -C "$RUNNER_TEMP/roc" --strip-components 1
-          echo "$RUNNER_TEMP/roc" >> "$GITHUB_PATH"
+      - run: tools/get-roc.sh && echo "$PWD/.tools/roc" >> "$GITHUB_PATH"
       # Without Roc, build.sh would leave the plugins and their tests out.
       - run: roc version
       - run: ./build.sh test
