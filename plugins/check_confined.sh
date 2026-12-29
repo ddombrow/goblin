@@ -6,7 +6,15 @@ cd "$(dirname "$0")"
 mkdir -p build
 tmp=$(cd "$(mktemp -d build/confined.XXXXXX)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
-clang -w -o "$tmp/plugin" confined.c
+if [ "$(uname -s)" = Linux ]; then
+    # Without the system's libraries, as plugins are.
+    [ -e ../.tools/musl/lib/libc.a ] || ../tools/get-musl.sh
+    musl=../.tools/musl
+    clang -w -static -nostdlib -nostdinc -isystem $musl/include -o "$tmp/plugin" $musl/lib/crt1.o $musl/lib/crti.o confined.c \
+        $musl/lib/libc.a $musl/lib/crtn.o
+else
+    clang -w -o "$tmp/plugin" confined.c
+fi
 echo secret > "$tmp/plugin.secret"
 export GOBLIN_TEST=secret
 # Through a pipe, as goblin does it: a plugin can't write to files, even one that's open.
@@ -24,10 +32,15 @@ if [ "$(uname -sm)" = "Linux x86_64" ]; then
         [ -z "$(../goblin --confine "$tmp/plugin" $what 2>/dev/null)" ] || { echo "a plugin lives after $what calls" >&2; failed=1; }
     done
 fi
-# Lower limits than goblin's own are fine, and stay.
-tidy=$(pwd -P)/build/tidy.plugin
-if [ -f "$tidy" ]; then
-    (ulimit -t 5; ulimit -d 400000; ../goblin --confine "$tidy" commands 2>&1 | grep -q goblin) || { echo "lower limits stop plugins" >&2; failed=1; }
+# One that needs the system's libraries can't have them, and goblin says so.
+if [ "$(uname -s)" = Linux ]; then
+    echo 'int main(void) { return 0; }' > "$tmp/shared.c"
+    clang -o "$tmp/shared" "$tmp/shared.c"
+    ../goblin --confine "$tmp/shared" run 2>&1 | grep -q "linked statically" || { echo "a plugin with libraries isn't explained" >&2; failed=1; }
 fi
+# Lower limits than goblin's own are fine, and stay. Only Linux has one for memory.
+if [ "$(uname -s)" = Linux ]; then memory=400000; else memory=unlimited; fi
+(ulimit -t 5; [ $memory = unlimited ] || ulimit -v $memory; ../goblin --confine "$tmp/plugin" run 2>&1 < /dev/null | grep -q "^become another program: ") ||
+    { echo "lower limits stop plugins" >&2; failed=1; }
 [ $failed = 0 ] && echo "A plugin can't do any of the $(grep -c : "$tmp/out") things it tried."
 exit $failed

@@ -6,10 +6,16 @@ cd "$(dirname "$0")"
 mkdir -p build host/lib
 [ $# -gt 0 ] || set -- *.roc
 for f in "$@"; do ./check.sh "$(basename "$f" .roc).roc"; done
+target=
+if [ "$(uname -s)" = Linux ]; then
+    [ -e ../.tools/musl/lib/libc.a ] || ../tools/get-musl.sh
+    export BLOOD_MUSL_SYSROOT="$(cd ../.tools/musl && pwd)"
+    target="--target $(uname -m)-unknown-linux-musl"
+fi
 for f in "$@"; do
     name=$(basename "$f" .roc)
     roc build "$name.roc" --opt=speed --output=host/lib/libapp.a
     # Built aside and moved into place, so a running editor never starts half a file.
-    ../blood build plugin_host.main -o "build/$name.new"
+    ../blood build plugin_host.main $target -o "build/$name.new"
     mv "build/$name.new" "build/$name.plugin"
 done

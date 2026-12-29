@@ -62,14 +62,20 @@ who only use goblin should need neither Roc nor Blood.
       place, and setting the selections. With increment (`C-a` `C-x`) and `:reflow`.
 - [x] **Confinement:** seccomp and Landlock on Linux, and Seatbelt on macOS, as malachi does. goblin confines a plugin before it
       starts, so that it doesn't matter who built it. It's also what makes permissions mean something.
-- [ ] **No compilers needed:** releases with our plugins built in, and building a plugin with only Roc.
-      If plugins then need no system libraries, they can lose opening files and `stat` too, which still shows whether a
-      file is there.
+- [ ] **No compilers needed:**
+      - [x] Plugins on Linux need nothing from the system, so one build runs on any distribution, and they can't open
+            any file.
+      - [ ] Building a plugin with only Roc, with goblin's half built already.
+      - [ ] Releases with our plugins built in.
 - [ ] **Settings:** a file for key bindings, including to plugin commands and by language, and per-language settings. 30
       skipped Helix tests wait for the latter. `:plugin-build` for the plugin you're editing.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
       pipes (`|` `!` `$`) and formatters (`=`).
+- [ ] **Decide on plugins that stay running,** before Installing, as goblin's half is built into each plugin: one confined
+      process per plugin that answers many requests, with Roc's memory thrown away after each. Starting one takes about
+      0.7 ms now, so it's only worth it if plugins run on every key, asking runs them many times, or they get a way to
+      reuse their last answer for big files. Not one process for all, as a bad plugin could then get at the others.
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
 
