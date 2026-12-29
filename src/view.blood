@@ -115,7 +115,7 @@ priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u
     let (mode, look) = match e.mode { .Normal => ("NOR", theme.normal), .Insert => ("INS", theme.insert), .Select => ("SEL", theme.select) }
     let name = if e.path == "" { "[scratch]" } else { e.path.clone() }
     let count = e.selection.ranges.len()
-    let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${e.prefix}"
+    let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${if e.is_sticky { "Z" } else { e.prefix.clone() }}"
     let right = "$typed  ${if e.recording.len() > 0 { "[${e.recording[0].register}]  " } else { "" }}${if count > 1 { "${e.selection.primary + 1}/$count sel  " } else { "" }}${e.main_line() + 1}:${col + 1} "
     let wide = 0u64
     let i = 0u64

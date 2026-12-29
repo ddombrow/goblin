@@ -20,8 +20,8 @@ pub enum Cmd {
     CopyBelow, CopyAbove, SplitLines, Merge, MergeAdjacent, Collapse, Flip, FaceForward,
     All, LineBelow, LineBounds, ShrinkToLines, KeepPrimary, DropPrimary, RotateNext, RotatePrev,
     ContentsNext, ContentsPrev, Trim, Align, Indent, Unindent, Join, JoinSpace,
-    Undo, Redo, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
-    PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, CommandLine,
+    Undo, Redo, Earlier, Later, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
+    PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, ScrollUp, ScrollDown, StickyView, CommandLine,
     ToggleComments, ClipboardYank, ClipboardYankMain, ClipboardPasteAfter, ClipboardPasteBefore, ClipboardReplace,
     /// Enter on an empty search, once its register is known.
     AnswerAgain,
@@ -66,6 +66,9 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "esc" => .NormalMode
         "G" => .GotoLine
         "g" | "m" | "z" | "[" | "]" | "space" => .Prefix
+        "Z" => .StickyView
+        "A-u" => .Earlier
+        "A-U" => .Later
         ":" => .CommandLine
         "/" => .Search
         "?" => .SearchBack
@@ -154,7 +157,22 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "d" => .SurroundDelete
             _ => .Nothing
         }
-        "z" => match key { "z" | "c" => .ViewCenter, "t" => .ViewTop, "b" => .ViewBottom, _ => .Nothing }
+        "z" => match key {
+            "z" | "c" => .ViewCenter
+            "t" => .ViewTop
+            "b" => .ViewBottom
+            "k" | "up" => .ScrollUp
+            "j" | "down" => .ScrollDown
+            "C-b" | "pageup" => .PageUp
+            "C-f" | "pagedown" => .PageDown
+            "C-u" | "backspace" => .HalfUp
+            "C-d" | "space" => .HalfDown
+            "/" => .Search
+            "?" => .SearchBack
+            "n" => .SearchNext
+            "N" => .SearchPrev
+            _ => .Nothing
+        }
         "space" => match key {
             "c" => .ToggleComments
             "y" => .ClipboardYank

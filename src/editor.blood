@@ -6,8 +6,9 @@ namespace goblin
 @derive(Eq, Show)
 pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 } }
 
-/// One undo step: the text after it, the selections to go back to on either side, and what it changed.
-priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span> }
+/// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
+/// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
+priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span>, parent: u64 = 0, child: u64 = 0 }
 
 /// What the next key is for.
 @derive(Copy, Eq) priv enum Wait { None, Find { back: bool, till: bool }, Replace, Register, InsertRegister, Object { whole: bool }, Surround, SurroundDelete, SurroundFrom, SurroundTo }
@@ -41,6 +42,8 @@ pub struct Editor {
     pub height: u64 = 24
     pub count: u64 = 0
     pub prefix: str = ""
+    /// After `Z`, keys are for the view until Esc.
+    pub is_sticky: bool = false
     priv history: Vec<Revision> = []
     priv at: u64 = 0
     /// The text and selection when the current undo step began.
@@ -155,10 +158,10 @@ pub fn Editor.commit(mut e: Editor) {
     let spans = std.mem.replace(mut e.changed, [])
     // What was typed may have been deleted again.
     if spans.len() == 0 { e.root = root; return }
-    e.keep_jumps(e.at)
-    e.history.truncate(e.at + 1)
-    e.history.push(Revision { root: e.root, before: move before, after: e.selection.clone(), spans: move spans })
-    e.at += 1
+    let new = e.history.len()
+    e.history[e.at].child = new
+    e.history.push(Revision { root: e.root, before: move before, after: e.selection.clone(), spans: move spans, parent: e.at })
+    e.at = new
     e.tidy()
 }
 
@@ -178,21 +181,41 @@ priv fn Editor.tidy(mut e: Editor) {
 priv fn Editor.undo(mut e: Editor) {
     for _ in 0..e.n() {
         if e.at == 0 { e.say("Already at oldest change"); return }
-        let ranges = e.history[e.at].before.clone()
-        e.at -= 1
-        e.root = e.history[e.at].root
-        e.select(ranges.ranges, ranges.primary)
+        let undone = e.at
+        e.go_to_step(e.history[undone].parent)
+        e.history[e.at].child = undone
     }
 }
 
 priv fn Editor.redo(mut e: Editor) {
     for _ in 0..e.n() {
-        if e.at + 1 >= e.history.len() { e.say("Already at newest change"); return }
-        e.at += 1
-        e.root = e.history[e.at].root
-        let ranges = e.history[e.at].after.clone()
-        e.select(ranges.ranges, ranges.primary)
+        if e.history[e.at].child == 0 { e.say("Already at newest change"); return }
+        e.go_to_step(e.history[e.at].child)
     }
+}
+
+/// Goes through all there ever was in the order it was made, also what was undone before something else was done.
+priv fn Editor.earlier(mut e: Editor) {
+    for _ in 0..e.n() {
+        if e.at == 0 { e.say("Already at oldest change"); return }
+        e.go_to_step(e.at - 1)
+    }
+}
+
+priv fn Editor.later(mut e: Editor) {
+    for _ in 0..e.n() {
+        if e.at + 1 >= e.history.len() { e.say("Already at newest change"); return }
+        e.go_to_step(e.at + 1)
+    }
+}
+
+/// Shows the text of undo step `to`, with what was selected before the current one if it's that one's parent.
+priv fn Editor.go_to_step(mut e: Editor, to: u64) {
+    let is_undo = e.at > 0 && e.history[e.at].parent == to
+    let chosen = if is_undo { e.history[e.at].before.clone() } else { e.history[to].after.clone() }
+    e.at = to
+    e.root = e.history[to].root
+    e.select(chosen.ranges, chosen.primary)
 }
 
 /// Does what a key is for.
@@ -238,7 +261,8 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
             return
         }
     }
-    let cmd = lookup(e.mode, e.prefix, k.name)
+    if k.name == "esc" && e.prefix == "" { e.is_sticky = false }
+    let cmd = lookup(e.mode, if e.is_sticky { "z" } else { e.prefix.clone() }, k.name)
     e.prefix = ""
     if cmd == .Prefix { e.prefix = k.name.clone(); return }
     if cmd == .Nothing {
@@ -374,6 +398,8 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .JoinSpace => e.join(true)
         .Undo => e.undo()
         .Redo => e.redo()
+        .Earlier => e.earlier()
+        .Later => e.later()
         .Yank => { e.yank(); let k = e.selection.ranges.len(); e.say("yanked $k selection${if k == 1 { "" } else { "s" }}${if e.register == "+" { " to the clipboard" } else { "" }}"); if e.mode == .Select { e.mode = .Normal } }
         .PasteAfter => if !e.awaits_clipboard(cmd) { e.paste(true) }
         .PasteBefore => if !e.awaits_clipboard(cmd) { e.paste(false) }
@@ -389,8 +415,11 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .ClipboardReplace => { e.register = "+"; e.run(.ReplaceYanked) }
         .NewlineBelow => e.add_newlines(true)
         .NewlineAbove => e.add_newlines(false)
-        .PageUp => e.scroll(e.height * n, true)
-        .PageDown => e.scroll(e.height * n, false)
+        .PageUp => e.scroll_view(e.height * n, true)
+        .PageDown => e.scroll_view(e.height * n, false)
+        .ScrollUp => e.scroll_view(n, true)
+        .ScrollDown => e.scroll_view(n, false)
+        .StickyView => e.is_sticky = true
         .HalfUp => e.scroll(std.num.max(e.height / 2, 1) * n, true)
         .HalfDown => e.scroll(std.num.max(e.height / 2, 1) * n, false)
         .ViewTop => e.top = e.main_line()
@@ -938,6 +967,26 @@ priv fn Editor.add_newlines(mut e: Editor, below: bool) {
         edits.push(Edit { from: at, to: at, text: text.clone() })
     }
     e.apply(edits, .None)
+}
+
+/// Scrolls, and moves only the main cursor, and that only if it wouldn't be on screen any more. Helix also moves it to the
+/// start of its line when that has become the lowest one it can be on, and in select mode hardly scrolls down at all.
+priv fn Editor.scroll_view(mut e: Editor, by: u64, up: bool) {
+    // The last key may have moved the cursor without anything being drawn since.
+    e.fit(e.height + 1)
+    let last = e.store.lines(e.root) - 1
+    e.top = if up { if by > e.top { 0 } else { e.top - by } } else { std.num.min(e.top + by, last) }
+    let line = e.main_line()
+    let highest = std.num.min(e.top + e.margin(), last)
+    let lowest = std.num.min(e.top + e.height - 1 - e.margin(), last)
+    let to = if !up && line < highest { highest } else if up && line > lowest { lowest } else { line }
+    if to != line {
+        let ranges = e.selection.ranges.clone()
+        let main = e.selection.primary
+        ranges[main] = ranges[main].put_cursor(e.store, e.root, e.store.line_start(e.root, to), e.mode == .Select)
+        e.select(ranges, main)
+    }
+    e.fit(e.height + 1)
 }
 
 priv fn Editor.scroll(mut e: Editor, by: u64, up: bool) {
