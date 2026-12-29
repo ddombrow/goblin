@@ -11,7 +11,7 @@ if [ "$(uname -s)" = Linux ]; then
     [ -e ../.tools/musl/lib/libc.a ] || ../tools/get-musl.sh
     musl=../.tools/musl
     clang -w -static -nostdlib -nostdinc -isystem $musl/include -o "$tmp/plugin" $musl/lib/crt1.o $musl/lib/crti.o confined.c \
-        $musl/lib/libc.a $musl/lib/crtn.o
+        $musl/lib/libc.a "$(clang -print-libgcc-file-name)" $musl/lib/crtn.o
 else
     clang -w -o "$tmp/plugin" confined.c
 fi
