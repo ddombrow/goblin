@@ -4,7 +4,7 @@
 namespace goblin
 
 /// What `plugins/host` says first. It changes with what crosses over.
-priv const HELLO: str = "goblin 4"
+priv const HELLO: str = "goblin 5"
 /// How long a plugin gets before it is stopped.
 priv const PLUGIN_TIMEOUT_NS: u64 = 2000000000
 /// The same for colours, which are wanted at every change.
@@ -38,8 +38,9 @@ pub struct Plugins {
     /// The last colours asked for, and what they were for.
     priv tones: Vec<Tone> = []
     priv tones_of: str = ""
-    /// The same for what a file consists of. The numbers are of its text.
+    /// The same for what a file consists of and has in it. The numbers are of its text.
     given: Given = Given {}
+    priv known: Known = Known {}
     priv given_of: Option<(str, i64, u32, u64)> = .None
 }
 
@@ -298,14 +299,17 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
     []
 }
 
-/// Reads what a plugin says is in a line of its answer: whether it's named, and from where up to where it is
-/// in `text`. It has to be whole characters.
-priv fn decode_part(line: str, text: str) -> (u64, u64, bool) fails { PluginFault } {
+/// Reads a line of a plugin's answer: what it says there is, and from where up to where in `text`. It has to be whole
+/// characters. For what it can be, see `Is` in `plugins/platform/Syntax.roc`.
+priv fn decode_part(line: str, text: str) -> (u64, u64, str) fails { PluginFault } {
+    let first = line.find(" ") ?? 0
     let space = line.rfind(" ") ?? 0
-    if space > 2 && (line.starts_with("0 ") || line.starts_with("1 ")) {
-        let from = std.num.parse_u64(line[2..space]) ?? text.len()
+    let what = line[0..first].clone()
+    let is_thing = (what.starts_with("+") || what.starts_with("-")) && is_kind(what[1..what.len()])
+    if space > first && (is_thing || what == "named" || what == "mark" || what == "text" || what == "code") {
+        let from = std.num.parse_u64(line[first + 1..space]) ?? text.len()
         let to = std.num.parse_u64(line[space + 1..line.len()]) ?? 0
-        if from < to && to <= text.len() && text.byte(from) & 0xC0 != 0x80 && (to == text.len() || text.byte(to) & 0xC0 != 0x80) { return (from, to, line.starts_with("1")) }
+        if from < to && to <= text.len() && text.byte(from) & 0xC0 != 0x80 && (to == text.len() || text.byte(to) & 0xC0 != 0x80) { return (from, to, move what) }
     }
     fail PluginFault { why: "it returned a broken part" }
 }
@@ -321,7 +325,7 @@ pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.P
         if all.given_of == .Some(wanted.clone()) { return true }
         let raw = e.text()
         let text = lossy(raw)
-        let found: Vec<(u64, u64, bool)> = []
+        let found: Vec<(u64, u64, str)> = []
         for line in unpack(ask_plugin(p.path, "run", pack(["parts", text.clone()]), PLUGIN_TIMEOUT_NS)?)? { found.push(decode_part(line, text)?) }
         if text.len() != raw.len() {
             // Where each byte of the text is in the file, as one that isn't UTF-8 became three.
@@ -333,13 +337,31 @@ pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.P
                 k += c.len
             }
             own.push(k)
-            for i in 0..found.len() { found[i] = (own[found[i].0], own[found[i].1], found[i].2) }
+            for i in 0..found.len() { found[i] = (own[found[i].0], own[found[i].1], found[i].2.clone()) }
         }
-        all.given = Given.new(raw.len(), found)
+        let parts: Vec<(u64, u64, bool)> = []
+        let things: Vec<Thing> = []
+        let regions: Vec<Region> = []
+        for (from, to, what) in found {
+            match what {
+                "named" | "mark" => parts.push((from, to, what == "named"))
+                "text" | "code" => regions.push(Region { from, to, is_code: what == "code" })
+                _ => things.push(Thing { from, to, kind: what.byte(1), whole: what.starts_with("+") })
+            }
+        }
+        all.given = Given.new(raw.len(), parts)
+        all.known = Known.new(things, regions)
         all.given_of = .Some(move wanted)
         return true
     }
     false
+}
+
+/// What a plugin says the open file has in it. Nothing if there's no plugin for files like it.
+pub fn Editor.known_to_plugin(mut e: Editor, mut all: Plugins) -> Known needs { std.sys.Process, std.sys.Fs } {
+    if e.store.len(e.root) > SYNTAX_MAX { return Known {} }
+    try { if all.read_parts(e)? { return all.known.clone() } } catch { PluginFault { why } => e.complain("no syntax, the plugin failed: $why") }
+    Known {}
 }
 
 pub fn Editor.selected_spans(e: Editor) -> Vec<(u64, u64)> {

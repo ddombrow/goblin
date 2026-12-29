@@ -50,7 +50,7 @@ test "quotes and brackets as objects" {
     assert done("\u{201c}a\u{201d}", 3, "ma\u{201d}") == "<\u{201c}a\u{201d}>"
     let e = started("f(x)", 2)
     e.keys("mif")
-    assert e.is_error && marked(e) == "f(<x>)"
+    assert e.status == "there's no grammar for this file" && marked(e) == "f(<x>)"
 }
 
 test "adding, replacing and removing pairs" {
@@ -99,6 +99,7 @@ test "the other bracket" {
     assert done("f(a, b)", 2, "mm") == "f(<a>, b)"
     let e = started("f(a, b)", 2)
     e.path = "a.c"
+    e.known.of = .Some((e.root, e.age, "a.c"))
     e.keys("mm")
     assert marked(e) == "f(a, b<)>"
 }
@@ -107,20 +108,24 @@ test "arrows and comparisons aren't brackets in code" {
     let text = "if (a < b) { p->x = c > d; }"
     let e = started(text, 16)
     e.path = "a.c"
+    e.known.of = .Some((e.root, e.age, "a.c"))
     e.keys("mam")
     assert marked(e) == "if (a < b) <{ p->x = c > d; }>"
     let e = started(text, 6)
     e.path = "a.c"
+    e.known.of = .Some((e.root, e.age, "a.c"))
     e.keys("mm")
     assert marked(e) == "if (a < b<)> { p->x = c > d; }"
     let e = started("Map<a, fn() -> b>", 3)
     e.path = "a.blood"
+    e.known.of = .Some((e.root, e.age, "a.blood"))
     e.keys("mm")
     assert marked(e) == "Map<a, fn() -> b<>>"
     e.keys("mm")
     assert marked(e) == "Map<<>a, fn() -> b>"
     let e = started("Vec<Map<a, b>>", 8)
     e.path = "a.blood"
+    e.known.of = .Some((e.root, e.age, "a.blood"))
     e.keys("2mim")
     assert marked(e) == "Vec<<Map<a, b>>>"
 }

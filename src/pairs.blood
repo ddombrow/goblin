@@ -1,6 +1,9 @@
 /// Brackets and quotes: going to the other one, selecting what's in them, and adding, replacing and removing them. After
-/// Helix's `match_brackets.rs`, `surround.rs` and `textobject.rs`, as it is without a syntax tree. So a bracket in a
-/// string or a comment counts like any other.
+/// Helix's `match_brackets.rs`, `surround.rs` and `textobject.rs`, as it is without a syntax tree.
+///
+/// Where it's known what's a string or a comment, brackets in there only count while the cursor is in it too, and quotes
+/// around a string are a pair. Helix uses its tree for `mm` and `m`, but with a bracket named, as in `mi(`, it counts all.
+/// On a closing bracket or quote, Helix's `m` takes a pair further out, where this takes the one it closes.
 namespace goblin
 
 priv const PAIRS: [(u32, u32); 9] = [('(', ')'), ('{', '}'), ('[', ']'), ('<', '>'), (0x2018, 0x2019), (0x201C, 0x201D), (0xAB, 0xBB), (0x300C, 0x300D), (0xFF08, 0xFF09)]
@@ -184,21 +187,108 @@ priv fn other(text: [u8], at: u64, code: bool) -> Option<u64> {
     .None
 }
 
+/// The text, and what's left of it without strings and comments if that's known.
+priv struct Views { all: Vec<u8>, code: Vec<u8> }
+
+priv fn Editor.views(e: Editor) -> Views {
+    let all = e.text()
+    let code = if e.known.regions.len() > 0 { e.known.only_code(all) } else { all.clone() }
+    Views { all: move all, code: move code }
+}
+
+/// The quotes around the string `x`, if it's in a pair of them. It may have a letter first, as in `b"..."`.
+priv fn quotes_of(text: [u8], x: Region) -> Option<Pair> {
+    let from = x.from
+    while from < x.to && text[from] < 0x80 && is_word(text[from].to_u32()) { from += 1 }
+    if x.is_code || from + 1 >= x.to { return .None }
+    let q = text[from]
+    if (q != '"' && q != '\'' && q != '`') || text[x.to - 1] != q { return .None }
+    // Not three of them.
+    if x.to - from > 5 && text[from + 1] == q && text[from + 2] == q { return .None }
+    .Some(Pair { open: from, close: x.to - 1 })
+}
+
+/// The string or comment `at` is in, unless it's in code in that.
+priv fn Editor.prose_at(e: Editor, at: u64) -> Option<Region> {
+    let r = e.known.regions[e.known.region_at(at)?]
+    if r.is_code { .None } else { .Some(r) }
+}
+
+/// The quotes of all the strings around `at`.
+priv fn Editor.quotes_around(e: Editor, text: [u8], at: u64) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    let i = e.known.region_at(at)
+    while i is .Some(x) {
+        if quotes_of(text, e.known.regions[x]) is .Some(p) { if p.open <= at && p.close >= at { out.push(p) } }
+        i = e.known.regions[x].up
+    }
+    out
+}
+
+/// The `n`th smallest of the pairs around something: those in the string it's in, the quotes of strings around it, and those
+/// in the code.
+priv fn nth(found: Vec<Pair>, n: u64) -> Option<Pair> {
+    let sorted = found.clone()
+    sorted.sort_by { a, b => (a.close - a.open).cmp(b.close - b.open) }
+    if n <= sorted.len() { .Some(sorted[n - 1]) } else { .None }
+}
+
+/// The `n`th pair of any brackets or quotes around all of `from..=last`. `in_code` is false if there's none in the code.
+priv fn Editor.closest_pair(e: Editor, v: Views, from: u64, last: u64, n: u64, in_code: bool) -> Option<Pair> {
+    let code = e.is_code()
+    if !e.known.has_tree { return if in_code { closest(v.code, from, last, n, code) } else { .None } }
+    let found: Vec<Pair> = []
+    if e.prose_at(from) is .Some(r) {
+        if last < r.to { for k in 1..n + 1 { if closest(v.all.view_of()[r.from..r.to], from - r.from, last - r.from, k, code) is .Some(p) { found.push(Pair { open: r.from + p.open, close: r.from + p.close }) } else { break } } }
+    }
+    for p in e.quotes_around(v.all, from) { if p.close >= last { found.push(p) } }
+    // On an opening one that's the first, as on a closing one.
+    if from < v.all.len() && is_open(decode(v.all.view_of()[from..v.all.len()]).code) && e.partner(v, from) is .Some(to) { if to >= last { found.push(Pair { open: from, close: to }) } }
+    if in_code { for k in 1..n + 1 { if closest(v.code, from, last, k, code) is .Some(p) { found.push(p) } else { break } } }
+    nth(found, n)
+}
+
+/// The `n`th pair of what `c` is around `at`.
+priv fn Editor.pair_of_kind(e: Editor, v: Views, c: u32, at: u64, n: u64, in_code: bool) -> Option<Pair> {
+    if e.known.regions.len() == 0 { return if in_code { around(v.code, c, at, n) } else { .None } }
+    let found: Vec<Pair> = []
+    if !is_open(c) && !is_close(c) {
+        for p in e.quotes_around(v.all, at) { if v.all[p.open].to_u32() == c { found.push(p) } }
+        // It may be a quote that isn't around a string, or something else that's no bracket.
+        if n <= found.len() { return nth(found, n) }
+        return around(v.all, c, at, n)
+    }
+    if e.prose_at(at) is .Some(r) {
+        for k in 1..n + 1 { if around(v.all.view_of()[r.from..r.to], c, at - r.from, k) is .Some(p) { found.push(Pair { open: r.from + p.open, close: r.from + p.close }) } else { break } }
+    }
+    if in_code { for k in 1..n + 1 { if around(v.code, c, at, k) is .Some(p) { found.push(p) } else { break } } }
+    nth(found, n)
+}
+
+/// The bracket or quote that belongs to the one at `at`.
+priv fn Editor.partner(e: Editor, v: Views, at: u64) -> Option<u64> {
+    let code = e.is_code()
+    let r = e.prose_at(at) ?? return other(v.code, at, code)
+    if quotes_of(v.all, r) is .Some(p) { if at == p.open { return .Some(p.close) }; if at == p.close { return .Some(p.open) } }
+    .Some(r.from + other(v.all.view_of()[r.from..r.to], at - r.from, code)?)
+}
+
 /// Goes to the bracket that belongs to the one at each cursor. In code, from anywhere else it's to the end of the
 /// brackets around it, as in Helix.
 pub fn Editor.match_bracket(mut e: Editor) {
-    let text = e.text()
+    let v = e.views()
+    let text = v.all.clone()
     let extend = e.mode == .Select
-    let code = language_of(e.path) != ""
+    let code = e.is_code()
     let many = code && e.selection.ranges.len() > 16
-    let reach: Vec<(u64, u64)> = if many { reaches(text, 0) } else { [] }
+    let reach: Vec<(u64, u64)> = if many { reaches(v.code, 0) } else { [] }
     let out: Vec<Range> = []
     for r in e.selection.ranges {
         let at = r.cursor(e.store, e.root)
-        let to = other(text, at, code)
-        if to is .None && code && at < text.len() && (!many || is_within(reach, at)) {
+        let to = e.partner(v, at)
+        if to is .None && code && at < text.len() {
             let c = decode(text.view_of()[at..text.len()]).code
-            if ((!is_open(c) && !is_close(c)) || ((c == '<' || c == '>') && is_operator(text, at))) && closest(text, at, at, 1, true) is .Some(p) { to = .Some(p.close) }
+            if (e.known.has_tree || (!is_open(c) && !is_close(c)) || ((c == '<' || c == '>') && is_operator(text, at))) && e.closest_pair(v, at, at, 1, !many || is_within(reach, at)) is .Some(p) { to = .Some(p.close) }
         }
         out.push(if to is .Some(x) { r.put_cursor(e.store, e.root, x, extend) } else { r })
     }
@@ -206,21 +296,22 @@ pub fn Editor.match_bracket(mut e: Editor) {
 }
 
 /// The pairs that `what` means for each selection: `m` for the closest, else a bracket or a quote.
-priv fn Editor.pairs_at(e: Editor, text: [u8], what: str) -> Vec<Option<Pair>> {
+priv fn Editor.pairs_at(e: Editor, what: str) -> Vec<Option<Pair>> {
     let c = decode(std.bytes.of_str(what)).code
+    let v = e.views()
     let many = e.selection.ranges.len() > 16 && (what == "m" || is_open(c) || is_close(c))
-    let reach: Vec<(u64, u64)> = if many { reaches(text, if what == "m" { 0 } else { c }) } else { [] }
+    let reach: Vec<(u64, u64)> = if many { reaches(v.code, if what == "m" { 0 } else { c }) } else { [] }
     let out: Vec<Option<Pair>> = []
     for r in e.selection.ranges {
         let at = if what == "m" { r.from() } else { r.cursor(e.store, e.root) }
-        out.push(if many && !is_within(reach, at) { .None } else { e.pair_at(text, r, what) })
+        out.push(e.pair_at(v, r, what, !many || is_within(reach, at)))
     }
     out
 }
 
-priv fn Editor.pair_at(e: Editor, text: [u8], r: Range, what: str) -> Option<Pair> {
-    if what == "m" { return closest(text, r.from(), if r.is_empty() { r.to() } else { e.store.prev_grapheme(e.root, r.to()) }, std.num.max(e.count, 1), language_of(e.path) != "") }
-    around(text, decode(std.bytes.of_str(what)).code, r.cursor(e.store, e.root), std.num.max(e.count, 1))
+priv fn Editor.pair_at(e: Editor, v: Views, r: Range, what: str, in_code: bool) -> Option<Pair> {
+    if what == "m" { return e.closest_pair(v, r.from(), if r.is_empty() { r.to() } else { e.store.prev_grapheme(e.root, r.to()) }, std.num.max(e.count, 1), in_code) }
+    e.pair_of_kind(v, decode(std.bytes.of_str(what)).code, r.cursor(e.store, e.root), std.num.max(e.count, 1), in_code)
 }
 
 /// Selects the thing around each cursor that `what` stands for, or only the inside of it.
@@ -228,14 +319,13 @@ pub fn Editor.select_object(mut e: Editor, what: str, whole: bool) {
     let n = std.num.max(e.count, 1)
     let c = decode(std.bytes.of_str(what)).code
     let out: Vec<Range> = []
-    let text: Vec<u8> = []
+    if is_kind(what) { e.select_thing(what.byte(0), whole); return }
     match what {
         "w" | "W" => for r in e.selection.ranges { out.push(word_object(e.store, e.root, r, whole, what == "W")) }
         "p" => for r in e.selection.ranges { out.push(paragraph_object(e.store, e.root, r, whole, n)) }
         _ => {
             if what != "m" && (c == 0xFFFD || (c < 128 && is_word(c) && c != '_')) { e.complain("can't select that yet: $what"); return }
-            text = e.text()
-            let pairs = e.pairs_at(text, what)
+            let pairs = e.pairs_at(what)
             for i in 0..pairs.len() {
                 let r = e.selection.ranges[i]
                 let p = pairs[i] ?? { out.push(r); continue }
@@ -252,10 +342,9 @@ pub fn Editor.select_object(mut e: Editor, what: str, whole: bool) {
 
 /// Where the pairs that `what` means are, two places for each selection. `None` if one has none or shares one.
 priv fn Editor.surrounds(mut e: Editor, what: str) -> Option<Vec<u64>> {
-    let text = e.text()
     let out: Vec<u64> = []
     let seen: Map<u64, bool> = Map.new<u64, bool>()
-    for found in e.pairs_at(text, what) {
+    for found in e.pairs_at(what) {
         let p = found ?? { e.complain("no pair around ${if e.selection.ranges.len() == 1 { "the cursor" } else { "every cursor" }}"); return .None }
         if seen.contains(p.open) || seen.contains(p.close) { e.complain("two cursors are in the same pair"); return .None }
         seen.insert(p.open, true)

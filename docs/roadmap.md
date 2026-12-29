@@ -49,8 +49,8 @@ Uses Blood's `regex` package, which is already a dependency.
 - [x] The system clipboard: `space y` `space p` and the rest
 - [x] `zj` `zk`, sticky `Z`, and `A-u` `A-U`
 - [x] Syntax tree selection: `A-o` `A-i` `A-n` `A-p` `A-a` `A-I` `A-b` `A-e`
-- [ ] More by syntax: functions and the like in `mi` and `ma`, and brackets that are in strings and comments not
-      counting
+- [x] More by syntax: functions and the like in `mi` and `ma`, going to them with `]` and `[`, and brackets that are in
+      strings and comments not counting
 
 ## 4. A plugin API that can do real work
 

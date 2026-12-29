@@ -2,6 +2,7 @@
 """Fetches the grammars in grammars.txt and converts them to runtime/grammars/NAME.bstb.
 
     tools/grammars/build.py [NAME...]
+    tools/grammars/build.py --objects [NAME...]     only NAME.objects.scm, which needs nothing but Helix's source
 
 Needs git, clang (or $CC), and Helix's source at ../helix (or $HELIX). A grammar whose repository leaves out the
 generated parser also needs tree-sitter's command (or $TREE_SITTER). Only goblin's developers run this; the results
@@ -45,21 +46,34 @@ def build(name, repo, rev, folder):
         subprocess.run([exe, name, os.path.join(out, name + ".bstb")], check=True)
     with open(os.path.join(top, "LICENSE")) as f, open(os.path.join(out, name + ".LICENSE"), "w") as g: g.write(f.read())
 
-def query(name, helix):
-    """One of Helix's highlight queries, with the ones it inherits put in place."""
-    text = open(os.path.join(helix, "runtime/queries", name, "highlights.scm")).read()
-    return re.sub(r"^;+\s*inherits\s*:?\s*([a-z_,()-]+)\s*$", lambda m: "\n".join(query(n, helix) for n in m.group(1).split(",")), text, flags=re.M)
+def query(name, helix, kind="highlights"):
+    """One of Helix's queries, with the ones it inherits put in place."""
+    path = os.path.join(helix, "runtime/queries", name, kind + ".scm")
+    text = open(path).read() if os.path.exists(path) else ""
+    return re.sub(r"^;+\s*inherits\s*:?\s*([a-z_,()-]+)\s*$", lambda m: "\n".join(query(n, helix, kind) for n in m.group(1).split(",")), text, flags=re.M)
+
+def objects(name, helix):
+    """What functions, strings and the like are: Helix's query, and then goblin's own NAME.objects.scm."""
+    theirs = query(name, helix, "textobjects")
+    text = "; From Helix's runtime/queries. Licensed under the MPL-2.0.\n" + theirs + "\n" if theirs else ""
+    text += "; goblin's own, from tools/grammars. `@text` is where brackets aren't code, and `@code` where they are again.\n"
+    with open(os.path.join(out, name + ".objects.scm"), "w") as f: f.write(text + open(os.path.join(here, name + ".objects.scm")).read())
 
 os.makedirs(out, exist_ok=True)
 helix = os.environ.get("HELIX") or os.path.join(here, "../../../helix")
+names = sys.argv[1:]
+only_objects = "--objects" in names
+if only_objects: names.remove("--objects")
 for line in open(os.path.join(here, "grammars.txt")):
     if line.strip() and not line.startswith("#"):
         name, repo, rev, folder = (line.split() + [""])[:4]
-        if len(sys.argv) < 2 or name in sys.argv[1:]:
-            build(name, repo, rev, folder)
-            own = os.path.join(cache, name, folder, "queries/highlights.scm")
-            if os.path.exists(os.path.join(helix, "runtime/queries", name)):
-                text = "; From Helix's runtime/queries. Licensed under the MPL-2.0.\n" + query(name, helix)
-            else:
-                text = f"; From {repo}. See {name}.LICENSE.\n" + open(own).read()
-            with open(os.path.join(out, name + ".scm"), "w") as f: f.write(text)
+        if names and name not in names: continue
+        objects(name, helix)
+        if only_objects: continue
+        build(name, repo, rev, folder)
+        own = os.path.join(cache, name, folder, "queries/highlights.scm")
+        if os.path.exists(os.path.join(helix, "runtime/queries", name)):
+            text = "; From Helix's runtime/queries. Licensed under the MPL-2.0.\n" + query(name, helix)
+        else:
+            text = f"; From {repo}. See {name}.LICENSE.\n" + open(own).read()
+        with open(os.path.join(out, name + ".scm"), "w") as f: f.write(text)

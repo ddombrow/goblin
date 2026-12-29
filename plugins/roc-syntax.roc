@@ -265,7 +265,7 @@ State : { i : U64, out : Found }
 Found := [Nothing, Also({ part : Syntax.Part, before : Found })]
 
 ## What there can be in brackets.
-Inside : [Statements, Branches, Exprs, Fields, Patterns, PatternFields, Types, TypeFields]
+Inside : [Statements, Branches, Exprs, Args, Entries, Fields, Patterns, PatternFields, Types, TypeFields]
 
 tokens : List(U8) -> { t : List(Token), out : List(Syntax.Part) }
 tokens = |b| {
@@ -278,6 +278,10 @@ tokens = |b| {
 	var $holes = []
 	# Whether we're in a string, and one that goes on to the end of the line.
 	var $in = Outside
+	# Where that string starts.
+	var $text = 0
+	# The comments with nothing between them so far.
+	var $comments = { from: 0, to: 0 }
 	while $i < b.len() or $in != Outside {
 		x = at(b, $i)
 		if $in != Outside {
@@ -285,17 +289,18 @@ tokens = |b| {
 			end = text_end(b, $i, whole)
 			if end > $i {
 				$t = $t.append({ kind: Text, from: $i, to: end, left: 0, spaced: Bool.False, fresh: Bool.False, top: Bool.False })
-				$out = $out.append({ from: $i, to: end, named: Bool.True })
+				$out = $out.append({ from: $i, to: end, is: Named })
 			}
 			if at(b, end) == '$' and end < b.len() {
 				$t = $t.append({ kind: Hole, from: end, to: end + 2, left: 0, spaced: Bool.False, fresh: Bool.False, top: Bool.False })
-				$out = $out.append({ from: end, to: end + 2, named: Bool.False })
-				$holes = $holes.append({ depth: 0, whole })
+				$out = $out.append({ from: end, to: end + 2, is: Mark })
+				$holes = $holes.append({ depth: 0, whole, from: end, text: $text })
 				$i = end + 2
 			} else {
 				to = if (!whole and at(b, end) == '"') end + 1 else end
 				$t = $t.append({ kind: Unquote, from: end, to, left: 0, spaced: Bool.False, fresh: Bool.False, top: Bool.False })
-				$out = if (to > end) $out.append({ from: end, to, named: Bool.False }) else $out
+				$out = if (to > end) $out.append({ from: end, to, is: Mark }) else $out
+				$out = $out.append({ from: $text, to, is: Text })
 				$i = to
 			}
 			$in = Outside
@@ -310,10 +315,15 @@ tokens = |b| {
 			$spaced = Bool.True
 		} else if x == '#' {
 			end = line_end(b, $i)
-			$out = $out.append({ from: $i, to: end, named: Bool.True })
+			$out = $out.append({ from: $i, to: end, is: Named }).append({ from: $i, to: end, is: Text }).append({ from: $i, to: end, is: Inside(Comment) })
+			$comments = { from: if ($comments.to > 0) $comments.from else $i, to: end }
 			$i = end
 			$spaced = Bool.True
 		} else {
+			if $comments.to > 0 {
+				$out = $out.append({ from: $comments.from, to: $comments.to, is: All(Comment) })
+				$comments = { from: 0, to: 0 }
+			}
 			ends_hole = x == '}' and (
 				match $holes {
 					[.., hole] => hole.depth == 0
@@ -331,14 +341,24 @@ tokens = |b| {
 			)
 			end = $i + found.len
 			$t = $t.append({ kind: found.kind, from: $i, to: end, left: found.left, spaced: $spaced, fresh: $fresh, top: $fresh and ($i == 0 or at(b, $i - 1) == '\n') })
-			named = found.kind == Name or found.kind == Big or found.kind == Number
+			is = if (found.kind == Name or found.kind == Big or found.kind == Number) Named else Mark
 			$out = if found.kind == DotName or found.kind == DotBig or found.kind == DotNumber {
 				dot = if (at(b, $i + 1) == '?') 2 else 1
-				$out.append({ from: $i, to: $i + dot, named: Bool.False }).append({ from: $i + dot, to: end, named: Bool.True })
+				$out.append({ from: $i, to: $i + dot, is: Mark }).append({ from: $i + dot, to: end, is: Named })
 			} else {
-				$out.append({ from: $i, to: end, named })
+				$out.append({ from: $i, to: end, is })
+			}
+			if x == '\'' {
+				$out = $out.append({ from: $i, to: end, is: Text })
 			}
 			if ends_hole {
+				match $holes {
+					[.., hole] => {
+						$out = $out.append({ from: hole.from, to: end, is: Code })
+						$text = hole.text
+					}
+					_ => {}
+				}
 				$in = match $holes {
 					[.., hole] => if (hole.whole) Whole else Quoted
 					_ => Outside
@@ -350,14 +370,19 @@ tokens = |b| {
 					_ => $holes
 				}
 			} else if found.kind == Quote {
+				$text = $i
 				$in = Quoted
 			} else if found.kind == Line {
+				$text = $i
 				$in = Whole
 			}
 			$i = end
 			$spaced = Bool.False
 			$fresh = Bool.False
 		}
+	}
+	if $comments.to > 0 {
+		$out = $out.append({ from: $comments.from, to: $comments.to, is: All(Comment) })
 	}
 	{ t: $t, out: $out }
 }
@@ -543,8 +568,11 @@ step = |s| { ..s, i: s.i + 1 }
 
 ## Makes one part of everything from the token `start` up to where we are.
 whole : Code, State, U64 -> State
-whole = |c, s, start| if (s.i <= start) s else match (c.t.get(start), c.t.get(s.i - 1)) {
-	(Ok(a), Ok(z)) => { ..s, out: Found.Also({ part: { from: a.from, to: z.to, named: Bool.True }, before: s.out }) }
+whole = |c, s, start| mark(c, s, start, Named)
+
+mark : Code, State, U64, Syntax.Is -> State
+mark = |c, s, start, is| if (s.i <= start) s else match (c.t.get(start), c.t.get(s.i - 1)) {
+	(Ok(a), Ok(z)) => { ..s, out: Found.Also({ part: { from: a.from, to: z.to, is }, before: s.out }) }
 	_ => s
 }
 
@@ -574,7 +602,9 @@ items = |c, hi, inside, start| {
 				Statements => statement(c, hi, $s)
 				Branches => branch(c, hi, $s)
 				Exprs => item(c, hi, $s)
-				Fields => field(c, hi, $s)
+				Args => argument(c, hi, item(c, hi, $s), before)
+				Entries => mark(c, item(c, hi, $s), before, All(Entry))
+				Fields => mark(c, field(c, hi, $s), before, All(Entry))
 				Patterns => pattern(c, hi, $s, Bool.True)
 				PatternFields => pattern_field(c, hi, $s)
 				Types => type(c, hi, $s, Bool.False)
@@ -586,6 +616,14 @@ items = |c, hi, inside, start| {
 		}
 	}
 	{ ..$s, i: hi }
+}
+
+## Marks an argument, which started at the token `from`.
+argument : Code, U64, State, U64 -> State
+argument = |c, hi, s, from| if (s.i <= from) s else {
+	inside = mark(c, s, from, Inside(Argument))
+	i = inside.i
+	{ ..mark(c, if (kind(c, hi, i) == Comma) step(inside) else inside, from, All(Argument)), i }
 }
 
 ## `app [main!] { pf: platform "..." }` and the like, if that's how the file starts.
@@ -613,11 +651,14 @@ header = |c, start| {
 	whole(c, $s, from)
 }
 
-is_header_word : Code, U64 -> Bool
-is_header_word = |c, i| match c.t.get(i) {
-	Ok(x) => x.kind == Name and header_words.contains(Str.from_utf8_lossy(c.bytes.sublist({ start: x.from, len: x.to - x.from })))
-	Err(_) => Bool.False
+text_of : Code, U64 -> Str
+text_of = |c, i| match c.t.get(i) {
+	Ok(x) => Str.from_utf8_lossy(c.bytes.sublist({ start: x.from, len: x.to - x.from }))
+	Err(_) => ""
 }
+
+is_header_word : Code, U64 -> Bool
+is_header_word = |c, i| kind(c, c.t.len(), i) == Name and header_words.contains(text_of(c, i))
 
 statement : Code, U64, State -> State
 statement = |c, hi, s| {
@@ -625,9 +666,14 @@ statement = |c, hi, s| {
 	next = kind(c, hi, from + 1)
 	match kind(c, hi, from) {
 		Import => imported(c, hi, s)
-		Var => whole(c, definition(c, hi, step(s)), from)
-		Name => if next == Colon or next == Assign {
-			whole(c, definition(c, hi, s), from)
+		Var => defined(c, hi, step(s), from, from)
+		Name => if next == Assign {
+			defined(c, hi, s, from, from)
+		} else if next == Colon {
+			typed = whole(c, definition(c, hi, s), from)
+			i = typed.i
+			# Its type belongs to a function.
+			if (kind(c, hi, i) == Name and kind(c, hi, i + 1) == Assign and text_of(c, i) == text_of(c, from)) defined(c, hi, typed, i, from) else typed
 		} else if next == DotBig and is_alias(c, hi, from) {
 			# `a.Name : where [...]`
 			whole(c, type_after(c, hi, step(type_one(c, hi, s))), from)
@@ -643,7 +689,7 @@ statement = |c, hi, s| {
 				# Its parameters are like a type's.
 				typed = type_after(c, hi, { ..type_one(c, hi, s), i: after + 1 })
 				block = if (kind(c, hi, typed.i) == Dot and kind(c, hi, typed.i + 1) == Curly) group(c, step(typed), Statements) else typed
-				whole(c, block, from)
+				mark(c, mark(c, whole(c, block, from), from, All(Type)), after + 1, Inside(Type))
 			} else if k == Assign {
 				destructured(c, hi, s)
 			} else {
@@ -679,6 +725,14 @@ destructured = |c, hi, s| {
 	from = s.i
 	left = pattern(c, hi, s, Bool.False)
 	whole(c, if (kind(c, hi, left.i) == Assign) expr(c, hi, step(left), 0) else left, from)
+}
+
+## `name = value`, where the whole part starts at `from`, and if it's a function all of that at `start`.
+defined : Code, U64, State, U64, U64 -> State
+defined = |c, hi, s, from, start| {
+	is_function = kind(c, hi, s.i + 1) == Assign and kind(c, hi, s.i + 2) == Bar
+	done = whole(c, definition(c, hi, s), from)
+	if (is_function) mark(c, done, start, All(Function)) else done
 }
 
 ## `name : Type`, `name = value`, or just the name.
@@ -743,7 +797,14 @@ item = |c, hi, s| {
 field : Code, U64, State -> State
 field = |c, hi, s| {
 	from = s.i
-	if (kind(c, hi, from) == Name and kind(c, hi, from + 1) == Colon) whole(c, expr(c, hi, { ..s, i: from + 2 }, 0), from) else item(c, hi, s)
+	if kind(c, hi, from) == Name and kind(c, hi, from + 1) == Colon {
+		value = mark(c, expr(c, hi, { ..s, i: from + 2 }, 0), from + 2, Inside(Entry))
+		end = value.i
+		name = mark(c, { ..value, i: from + 1 }, from, Inside(Entry))
+		whole(c, { ..name, i: end }, from)
+	} else {
+		item(c, hi, s)
+	}
 }
 
 ## An expression, with only operators in it that bind at least as strongly as `least`.
@@ -758,11 +819,11 @@ expr = |c, hi, start, least| {
 		next = kind(c, hi, before + 1)
 		if k == DotName or k == DotNumber {
 			called = k == DotName and next == Round and !spaced(c, before + 1)
-			$s = whole(c, if (called) group_parts(c, step($s), Exprs) else step($s), from)
+			$s = whole(c, if (called) group_parts(c, step($s), Args) else step($s), from)
 		} else if k == Round and !spaced(c, before) {
-			$s = whole(c, group_parts(c, $s, Exprs), from)
+			$s = whole(c, group_parts(c, $s, Args), from)
 		} else if k == Dot and (next == Curly or next == Round) {
-			$s = whole(c, if (next == Curly) group(c, step($s), Fields) else group_parts(c, step($s), Exprs), from)
+			$s = whole(c, if (next == Curly) group(c, step($s), Fields) else group_parts(c, step($s), Args), from)
 		} else if k == Question {
 			$s = whole(c, step($s), from)
 		} else if k == Pipe or (k == Arrow and !c.guard) {
@@ -794,7 +855,7 @@ piped = |c, hi, start, all| {
 	while $going {
 		k = kind(c, hi, $s.i)
 		if !spaced(c, $s.i) and k == Round {
-			$s = group_parts(c, $s, Exprs)
+			$s = group_parts(c, $s, Args)
 			$s = if (all) whole(c, $s, from) else $s
 			$going = all
 		} else if all and !spaced(c, $s.i) and (k == DotName or k == DotNumber or k == Question) {
@@ -818,18 +879,22 @@ first = |c, hi, s| {
 			if (kind(c, hi, named.i) == DotName and !spaced(c, named.i)) whole(c, step(named), from) else named
 		}
 		Quote | Line => whole(c, suffixed(c, hi, quoted(c, hi, s)), from)
-		Square | Round => group(c, s, Exprs)
+		Square => group(c, s, Entries)
+		Round => group(c, s, Exprs)
 		Curly => whole(c, suffixed(c, hi, group(c, s, if (is_record(c, from)) Fields else Statements)), from)
 		Bar => {
 			var $args = step(s)
 			while $args.i < hi and kind(c, hi, $args.i) != Bar {
 				before = $args.i
-				$args = pattern(c, hi, $args, Bool.False)
+				$args = argument(c, hi, pattern(c, hi, $args, Bool.False), before)
 				if $args.i == before {
 					$args = step($args)
 				}
 			}
-			whole(c, if ($args.i < hi) expr(c, hi, step($args), 0) else $args, from)
+			body = $args.i + 1
+			done = whole(c, if ($args.i < hi) mark(c, expr(c, hi, step($args), 0), body, Inside(Function)) else $args, from)
+			# With a name it's all of the definition.
+			if (from > 1 and kind(c, hi, from - 1) == Assign and kind(c, hi, from - 2) == Name) done else mark(c, done, from, All(Function))
 		}
 		Unary => whole(c, expr(c, hi, step(s), 100), from)
 		If => {
@@ -846,7 +911,10 @@ first = |c, hi, s| {
 			whole(c, expr(c, hi, over, 0), from)
 		}
 		While => whole(c, expr(c, hi, expr(c, hi, step(s), 0), 0), from)
-		Before => whole(c, expr(c, hi, step(s), 0), from)
+		Before => {
+			done = whole(c, expr(c, hi, step(s), 0), from)
+			if (text_of(c, from).starts_with("expect")) mark(c, mark(c, done, from + 1, Inside(Test)), from, All(Test)) else done
+		}
 		_ => s
 	}
 }
@@ -1034,9 +1102,9 @@ type_field = |c, hi, s| {
 shown : Str -> List(Str)
 shown = |text| {
 	bytes = text.to_utf8()
-	found = parts(text)
+	found = parts(text).keep_if(|p| p.is == Named or p.is == Mark)
 	big = found.keep_if(|p| found.any(|q| q.from >= p.from and q.to <= p.to and q.to - q.from < p.to - p.from))
-	in_order = big.sort_with(|a, b| if (a.from < b.from or (a.from == b.from and a.to > b.to)) Before else if (a.from == b.from and a.to == b.to) Same else After)
+	in_order = sorted(big)
 	in_order.fold(
 		[],
 		|out, p| {
@@ -1077,3 +1145,30 @@ expect shown("A : { b : C, D -> E, f : G }") == ["A : { b : C, D -> E, f : G }",
 
 # Each line of these has its own quotes.
 expect shown("a = \"\"\"b\n\"\"\"c\nd = 1") == ["a = \"\"\"b\n\"\"\"c", "\"\"\"b\n\"\"\"c", "d = 1"]
+
+sorted : List(Syntax.Part) -> List(Syntax.Part)
+sorted = |list| list.sort_with(|a, b| if (a.from < b.from or (a.from == b.from and a.to > b.to)) Before else if (a.from == b.from and a.to == b.to) Same else After)
+
+## The text of all that's marked as `is`.
+marked : Str, Syntax.Is -> List(Str)
+marked = |text, is| sorted(parts(text).keep_if(|p| p.is == is)).map(|p| Str.from_utf8_lossy(text.to_utf8().sublist({ start: p.from, len: p.to - p.from })))
+
+expect marked("f : A -> B\nf = |a, b| c(|d| e)\n\ng = 1", All(Function)) == ["f : A -> B\nf = |a, b| c(|d| e)", "|d| e"]
+
+expect marked("f = |a, b| c(|d| e)", Inside(Function)) == ["c(|d| e)", "e"]
+
+expect marked("a = |b, c| d.e(f, [g, h])", All(Argument)) == ["b,", "c", "f,", "[g, h]"]
+
+expect marked("a = b(c, d + e)", Inside(Argument)) == ["c", "d + e"]
+
+expect marked("a = [b, { c: d, e }]", All(Entry)) == ["b", "{ c: d, e }", "c: d", "e"]
+
+expect marked("A(b) := [C].{ d = 1 }", Inside(Type)) == ["[C].{ d = 1 }"]
+
+expect marked("expect a == b\nc = 1", All(Test)) == ["expect a == b"]
+
+expect marked("# a\n\n# b\nc = 1 # d", All(Comment)) == ["# a\n\n# b", "# d"]
+
+expect marked("a = \"b (\${c(\"d\")}\" # e\nf = '('", Text) == ["\"b (\${c(\"d\")}\"", "\"d\"", "# e", "'('"]
+
+expect marked("a = \"b (\${c(\"d\")}\"", Code) == ["\${c(\"d\")}"]

@@ -85,10 +85,14 @@ to spans of it, on the platform `plugins/platform/highlighter.roc`. It only sees
 it can't follow strings or comments that go on over several lines. One that fails or takes over half a second is
 switched off until it's rebuilt.
 
-On the platform `plugins/platform/language.roc` a plugin also has a function `parts`, which makes the keys that select
-by syntax (`A-o` and the like) work. It gets the whole file and returns the parts it consists of, in any order: from
-which byte up to which, and whether it's `named` or just a bracket or a comma. goblin works out which is in which. It's
-only asked when one of those keys is pressed, and then has two seconds. `plugins/roc-syntax.roc` does both for Roc.
+On the platform `plugins/platform/language.roc` a plugin also has a function `parts`, for the keys that go by syntax:
+`A-o` and the like, `mif` and `]f` for functions, and `mm` and `mi(`, which leave out brackets in strings and comments. It
+gets the whole file and returns what's in it, in any order: from which byte up to which, and what that `is`.
+`plugins/platform/Syntax.roc` lists what it can be. goblin works out what is in what. It's only asked when one of those
+keys is pressed, and then has two seconds. `plugins/roc-syntax.roc` does both for Roc.
+
+What a function, an argument or a string is in the built-in languages is in `runtime/grammars/NAME.objects.scm`: Helix's
+queries, followed by goblin's own from `tools/grammars`. After changing those, run `tools/grammars/build.py --objects`.
 
 `tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
 repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.

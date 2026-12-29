@@ -27,6 +27,8 @@ pub enum Cmd {
     AnswerAgain,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
     MatchBracket, SelectInside, SelectAround, SurroundAdd, SurroundReplace, SurroundDelete,
+    /// A function or the like, by the key for it.
+    GoThing { kind: u8, back: bool },
     Grow, Shrink, NextSibling, PrevSibling, AllSiblings, AllChildren, NodeStart, NodeEnd,
     RepeatInsert, Record, Play,
     DeleteBack, DeleteForward, DeleteWordBack, DeleteWordForward, KillStart, KillEnd, Newline, Tab, InsertRegister,
@@ -192,6 +194,7 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "R" => .ClipboardReplace
             _ => .Nothing
         }
+        "]" | "[" if is_kind(key) => .GoThing { kind: key.byte(0), back: prefix == "[" }
         "]" => match key { "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
         "[" => match key { "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
         _ => .Nothing

@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd } }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -57,6 +57,8 @@ pub struct Editor {
     /// What was selected before it grew to the syntax around it, and in which text.
     priv grown: Vec<Selection> = []
     priv grown_in: Option<(u32, u64)> = .None
+    /// The functions, strings and the like in the text, once something has needed them.
+    pub known: Known = Known {}
     priv wait: Wait = .None
     /// What was selected, and the pairs to replace once there's a key for the new ones.
     priv replacing: Option<(Selection, Vec<u64>)> = .None
@@ -248,10 +250,10 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
                 .Replace => e.replace_chars(typed)
                 .Register => if k.text != "" { e.register = k.text.clone(); return }
                 .InsertRegister => if k.text != "" { e.register = k.text.clone(); if !e.awaits_clipboard(.InsertRegister) { e.paste_at_cursor() } }
-                .Object { whole } => if k.text != "" { e.select_object(k.text, whole) }
+                .Object { whole } => if k.text != "" { if k.text == "w" || k.text == "W" || k.text == "p" { e.select_object(k.text, whole) } else { e.look(.Object { what: k.text.clone(), whole }) } }
                 .Surround => e.surround(typed)
-                .SurroundDelete => e.surround_delete(typed)
-                .SurroundFrom => if e.surround_choose(typed) { e.wait = .SurroundTo; return }
+                .SurroundDelete => e.look(.SurroundDelete { what: typed })
+                .SurroundFrom => e.look(.SurroundFrom { what: typed })
                 .SurroundTo => e.surround_replace(k.text)
                 .None => {}
             }
@@ -339,7 +341,8 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .FindBack => e.wait = .Find { back: true, till: false }
         .Till => e.wait = .Find { back: false, till: true }
         .TillBack => e.wait = .Find { back: true, till: true }
-        .MatchBracket => e.match_bracket()
+        .MatchBracket => e.look(.MatchBracket)
+        .GoThing { kind, back } => e.look(.Go { kind, back })
         .SelectInside => e.wait = .Object { whole: false }
         .SelectAround => e.wait = .Object { whole: true }
         .SurroundAdd => e.wait = .Surround

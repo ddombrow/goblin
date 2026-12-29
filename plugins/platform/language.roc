@@ -26,6 +26,6 @@ extensions_for_host = |{}| extensions.map(|name| "syntax ${name}").concat(extens
 # The first string is what the editor wants: colours for the lines after it, or the parts of the text after it.
 run_for_host : List(Str) -> List(Str)
 run_for_host = |input| match input {
-	["parts", text] => parts(text).map(|part| "${if (part.named) "1" else "0"} ${part.from.to_str()} ${part.to.to_str()}")
+	["parts", text] => parts(text).map(|part| "${Syntax.name(part.is)} ${part.from.to_str()} ${part.to.to_str()}")
 	_ => Syntax.colours(input.drop_first(1), highlight)
 }
