@@ -1,0 +1,193 @@
+/// Selecting by syntax: what's around the selection, inside it, or next to it. As in Helix's `object.rs`.
+///
+/// Where the text has mistakes there are several trees, one for each piece that could be parsed. What's at the top of each
+/// is then taken to be next to each other in one tree.
+namespace goblin
+
+/// Part of the syntax tree, and where in the text it is.
+@derive(Copy)
+priv struct Part { from: u64, to: u64, is_named: bool, piece: u64, node: Option<tree_sitter.QueryNode> }
+
+/// A part on the way down from the top, which one of its parent's it is, and what it consists of once that's needed.
+priv struct Level { part: Part, at: u64, parts: Option<Vec<Part>> = .None }
+
+/// What's directly in `node` of a piece, as it is in the tree. Parts without any text, which the parser made up, are left out.
+priv fn Syntax.parts_of(mut x: Syntax, piece: u64, node: Option<tree_sitter.QueryNode>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let from = x.pieces[piece].from
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .Some(1))
+    let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
+    if node is .Some(n) { tree_sitter.query_cursor_exec_at(mut x.cursor, x.pieces[piece].tree, n) } else { tree_sitter.query_cursor_exec_root(mut x.cursor, x.pieces[piece].tree) }
+    // It comes first itself.
+    let is_first = true
+    while tree_sitter.query_cursor_next_match(mut x.cursor, x.every, x.pieces[piece].tree, x.lang) is .Some(m) {
+        for c in tree_sitter.query_cursor_captures(x.cursor, m) {
+            let n = c.node
+            if is_first && node is .Some(_) { is_first = false; continue }
+            if n.start_byte < n.end_byte || is_first { out.push(Part { from: from + n.start_byte.to_u64(), to: from + n.end_byte.to_u64(), is_named: n.is_named(), piece, node: .Some(n) }) }
+            is_first = false
+        }
+    }
+    out
+}
+
+/// Adds what's in `node` to `out`, but only what's in the text the piece is for. It may have been given an opening, and
+/// what comes after the piece was read again for the next one.
+priv fn Syntax.add_parts(mut x: Syntax, piece: u64, node: tree_sitter.QueryNode, mut out: Vec<Part>) {
+    let shown = x.pieces[piece].shown
+    let to = x.pieces[piece].to
+    for p in x.parts_of(piece, .Some(node)) {
+        if p.to <= shown || p.from >= to { continue }
+        if p.from < shown || p.to > to { if p.node is .Some(n) { x.add_parts(piece, n, mut out) } } else { out.push(p) }
+    }
+}
+
+/// The whole text as one part.
+priv fn Syntax.top(mut x: Syntax) -> Option<Level> {
+    if x.pieces.len() == 0 { return .None }
+    let first = x.parts_of(0, .None)
+    if first.len() == 0 { return .None }
+    let whole = first[0]
+    let parts: Vec<Part> = []
+    if x.pieces.len() == 1 && x.pieces[0].to == x.text.len() {
+        for i in 1..first.len() { parts.push(first[i]) }
+        return .Some(Level { part: whole, at: 0, parts: .Some(parts) })
+    }
+    for i in 0..x.pieces.len() {
+        let roots = x.parts_of(i, .None)
+        if roots.len() > 0 && roots[0].node is .Some(n) { x.add_parts(i, n, mut parts) }
+    }
+    whole.from = if parts.len() > 0 { parts[0].from } else { 0 }
+    whole.to = x.text.len()
+    whole.node = .None
+    .Some(Level { part: whole, at: 0, parts: .Some(parts) })
+}
+
+/// What the last of `way` consists of.
+priv fn Syntax.open(mut x: Syntax, mut way: Vec<Level>) {
+    let last = way.len() - 1
+    if way[last].parts is .Some(_) { return }
+    let part = way[last].part
+    way[last].parts = .Some(if part.node is .Some(_) { x.parts_of(part.piece, part.node) } else { [] })
+}
+
+/// Makes `way` lead from the top to the smallest part with all of `from..to` in it. Selections come in order, so most of
+/// the way is the same as for the one before.
+priv fn Syntax.go_to(mut x: Syntax, mut way: Vec<Level>, from: u64, to: u64) {
+    while way.len() > 1 && (from == to || way[way.len() - 1].part.from > from || way[way.len() - 1].part.to < to) { way.truncate(way.len() - 1) }
+    while true {
+        x.open(mut way)
+        let next: Option<Level> = .None
+        if way[way.len() - 1].parts is .Some(parts) {
+            // The first that ends after `from`.
+            let low = 0u64
+            let high = parts.len()
+            while low < high { let mid = (low + high) / 2; if parts[mid].to > from { high = mid } else { low = mid + 1 } }
+            if low < parts.len() && parts[low].from <= from && parts[low].to >= to { next = .Some(Level { part: parts[low], at: low }) }
+        }
+        let .Some(level) = move next else { return }
+        way.push(move level)
+    }
+}
+
+/// How many parts the one at `i` has.
+priv fn count_at(way: Vec<Level>, i: u64) -> u64 { if way[i].parts is .Some(parts) { parts.len() } else { 0 } }
+
+priv fn part_in(way: Vec<Level>, i: u64, at: u64) -> Option<Part> {
+    if way[i].parts is .Some(parts) { if at < parts.len() { return .Some(parts[at]) } }
+    .None
+}
+
+/// The parts with a name, so not brackets and the like, facing as `r` does. Just `r` if there are none.
+priv fn named_in(way: Vec<Level>, i: u64, r: Range) -> Vec<Range> {
+    let out: Vec<Range> = []
+    if way[i].parts is .Some(parts) { for p in parts { if p.is_named { out.push(Range.new(p.from, p.to).facing(r)) } } }
+    if out.len() == 0 { out.push(r) }
+    out
+}
+
+/// What `cmd` makes of `r`, with `way` leading to it.
+priv fn found_by(e: Editor, cmd: Cmd, r: Range, way: Vec<Level>) -> Vec<Range> {
+    let last = way.len() - 1
+    let i = last
+    match cmd {
+        .Grow => {
+            while i > 0 && way[i].part.from == r.from() && way[i].part.to == r.to() { i -= 1 }
+            [Range.new(way[i].part.from, way[i].part.to).facing(r)]
+        }
+        .Shrink => {
+            let p = part_in(way, last, 0) ?? way[last].part
+            [Range.new(p.from, p.to).facing(r)]
+        }
+        .NextSibling | .PrevSibling => {
+            // Or of the nearest thing around it that has one.
+            while i > 0 {
+                let at = way[i].at
+                let next = part_in(way, i - 1, if cmd == .NextSibling { at + 1 } else if at > 0 { at - 1 } else { std.u64.MAX })
+                if next is .Some(p) { return [if cmd == .NextSibling { Range.new(p.from, p.to) } else { Range.new(p.to, p.from) }] }
+                i -= 1
+            }
+            [Range.new(way[0].part.from, way[0].part.to).facing(if cmd == .NextSibling { Range.new(0, 1) } else { Range.new(1, 0) })]
+        }
+        .AllSiblings => {
+            while i > 0 { i -= 1; if count_at(way, i) > 1 { return named_in(way, i, r) } }
+            [r]
+        }
+        .AllChildren => named_in(way, last, r)
+        _ => {
+            while i > 0 && !way[i].part.is_named { i -= 1 }
+            let at = way[i].part.to
+            if cmd == .NodeStart {
+                at = way[i].part.from
+                if at == r.cursor(e.store, e.root) {
+                    // Already there, so on to what's around it.
+                    while i > 0 && (way[i].part.from >= at || !way[i].part.is_named) { i -= 1 }
+                    if way[i].part.from < at { at = way[i].part.from }
+                }
+            }
+            let after = e.store.next_grapheme(e.root, at)
+            // Extending past where the selection started keeps the character there, which Helix drops.
+            [if e.mode == .Select { r.put_cursor(e.store, e.root, at, true) } else if r.is_backward() { Range.new(after, at) } else { Range.new(at, after) }]
+        }
+    }
+}
+
+/// Selects by syntax. `Shrink` goes back to what was selected before `Grow`, if the text is still the same and that's in
+/// what is selected now.
+pub fn Editor.select_syntax(mut e: Editor, mut x: Syntax, cmd: Cmd) {
+    if cmd == .Shrink && e.grown.len() > 0 {
+        let was = e.grown.pop() catch { NotFound => return }
+        if e.grown_in == .Some((e.root, e.age)) && holds(e.selection, was) { e.selection = move was; return }
+        e.grown = []
+    }
+    x.update(e)
+    let .Some(top) = x.top() else { e.say(if e.store.len(e.root) > SYNTAX_MAX { "the file is too big for that" } else { "there's no syntax here" }); return }
+    let way: Vec<Level> = [move top]
+    let out: Vec<Range> = []
+    let primary = 0u64
+    for i in 0..e.selection.ranges.len() {
+        let r = e.selection.ranges[i]
+        x.go_to(mut way, r.from(), r.to())
+        // Helix may make another one the main one here, if there were several.
+        if i == e.selection.primary { primary = out.len() }
+        for f in found_by(e, cmd, r, way) { out.push(f) }
+    }
+    let was = e.selection.clone()
+    e.select(out, primary)
+    if cmd == .Grow && !is_same(was, e.selection) {
+        // What was grown elsewhere won't be gone back to.
+        if e.grown.len() > 0 && (e.grown_in != .Some((e.root, e.age)) || !holds(was, e.grown[e.grown.len() - 1])) { e.grown = [] }
+        e.grown_in = .Some((e.root, e.age))
+        e.grown.push(move was)
+    }
+}
+
+/// Whether everything selected in `b` is selected in `a` too.
+priv fn holds(a: Selection, b: Selection) -> bool {
+    let i = 0u64
+    for r in b.ranges {
+        while i < a.ranges.len() && a.ranges[i].to() < r.to() { i += 1 }
+        if i == a.ranges.len() || a.ranges[i].from() > r.from() { return false }
+    }
+    true
+}

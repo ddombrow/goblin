@@ -141,7 +141,7 @@ priv fn Editor.placed(e: Editor, place: Jump, to: u64) -> Selection {
 priv fn Editor.is_at(e: Editor, place: u64) -> bool { is_same(e.placed(e.jumps.places[place], e.at), e.selection) }
 
 /// Whether both select the same, whatever column moving up and down would go to.
-priv fn is_same(a: Selection, b: Selection) -> bool {
+pub fn is_same(a: Selection, b: Selection) -> bool {
     if a.primary != b.primary || a.ranges.len() != b.ranges.len() { return false }
     for i in 0..a.ranges.len() { if a.ranges[i].anchor != b.ranges[i].anchor || a.ranges[i].head != b.ranges[i].head { return false } }
     true
