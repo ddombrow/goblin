@@ -195,6 +195,8 @@ priv fn become(args: Vec<str>) -> str needs { Kernel } {
 /// Gives up everything but what a plugin needs and becomes the one at `path`. Only returns if it can't, with why.
 pub fn become_plugin(path: str, what: str) -> str needs { std.sys.Fs, std.os.Libc, Kernel } {
     if !std.os.linux() {
+        // sandbox-exec would only give a number for this.
+        if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return "it couldn't be opened" }
         if !closed_the_rest() { return "it can't be confined here: no /dev/fd" }
         let refused = unlimited()
         if refused != "" { return "it can't be confined here: no limit for $refused" }
