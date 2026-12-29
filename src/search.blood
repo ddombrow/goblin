@@ -97,8 +97,7 @@ priv fn Editor.seek(mut e: Editor, mut f: Finder, mut text: Vec<u8>, back: bool,
     let at = e.selection.primary
     if e.mode == .Select { at = ranges.len(); ranges.push(range) } else { ranges[at] = range }
     e.select(ranges, at)
-    let line = e.main_line()
-    if line < e.top || line >= e.top + e.height { e.run(.ViewCenter) }
+    e.show_cursor()
     true
 }
 
@@ -177,16 +176,25 @@ pub fn Editor.stop_asking(mut e: Editor) { e.asked_from = .None; e.asked_text = 
 
 priv fn Editor.act(mut e: Editor, pattern: str, tell: bool) fails { regex.Refused } {
     let f = finder(pattern)?
+    let from = e.selection.clone()
     let text = std.mem.take(mut e.asked_text)
-    match e.asking {
-        .Command => {}
-        .Search { back } => { let _ = e.seek(mut f, mut text, back, tell) }
-        .Select => if !e.pick(mut f, mut text, false) && tell { e.complain("nothing selected") }
-        .Split => { let _ = e.pick(mut f, mut text, true) }
-        .Keep => if !e.sift(mut f, mut text, true) && tell { e.complain("no selections remaining") }
-        .Remove => if !e.sift(mut f, mut text, false) && tell { e.complain("no selections remaining") }
+    let is_found = match e.asking {
+        .Command => false
+        .Search { back } => e.seek(mut f, mut text, back, tell)
+        .Select => e.pick(mut f, mut text, false)
+        .Split => e.pick(mut f, mut text, true)
+        .Keep => e.sift(mut f, mut text, true)
+        .Remove => e.sift(mut f, mut text, false)
     }
     e.asked_text = move text
+    if !tell { return }
+    if is_found {
+        // Helix saves the place even if nothing is found, which forgets those ahead for nothing.
+        let to = std.mem.replace(mut e.selection, move from)
+        let _ = e.save_jump()
+        e.selection = move to
+    } else if e.asking == .Select { e.complain("nothing selected") }
+        else if e.asking == .Keep || e.asking == .Remove { e.complain("no selections remaining") }
 }
 
 /// The pattern in a register.

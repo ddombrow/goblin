@@ -1,0 +1,185 @@
+namespace goblin
+
+priv fn at(text: str, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.keys(keys)
+    e
+}
+
+/// The text, with what is selected in brackets.
+priv fn with_marks(text: str, keys: str) -> str {
+    let e = at(text, keys)
+    let out = ""
+    let from = 0u64
+    for r in e.selection.ranges {
+        out.push("${e.store.string(e.root, from, r.from())}[${e.store.string(e.root, r.from(), r.to())}]")
+        from = r.to()
+    }
+    out.push(e.store.string(e.root, from, e.store.len(e.root)))
+    out
+}
+
+/// `spans` with the text they put in, which is in `new`.
+priv fn as_edits(s: Store, new: u32, spans: Vec<Span>) -> Vec<Edit> {
+    let out: Vec<Edit> = Vec.with_capacity<Edit>(spans.len())
+    let put = 0u64
+    let took = 0u64
+    for x in spans {
+        let at = x.from + put - took
+        out.push(Edit { from: x.from, to: x.to, text: s.slice(new, at, at + x.len) })
+        put += x.len
+        took += x.to - x.from
+    }
+    out
+}
+
+/// Which line the cursor is on, counting from 1, in a text of 60 on a screen that shows 20.
+priv fn line_after(keys: str) -> u64 {
+    let e = Editor.new(std.bytes.of_str("line\n".repeat(60)))
+    e.fit(21)
+    for k in parse_keys(keys) { e.key(k); e.fit(21) }
+    e.main_line() + 1
+}
+
+priv const THREE: str = "one two\nthree four\nfive six\n"
+
+test "going back from where a big move went" {
+    for go in ["gg", "ge", "3G", "3gg", "2g|", ":3<ret>", "/six<ret>", "?five<ret>", "%s[aeiou]<ret>", "<C-s>gg"] {
+        let want = if go.starts_with("%") { "[one two\nthree four\nfive six\n]" } else { "one two\n[three ]four\nfive six\n" }
+        assert with_marks(THREE, "jw$go<C-o>") == want
+    }
+    // Nor does anything else that moves a little, or a search that isn't one.
+    for go in ["w", "n", "G", "x", "/<esc>", "/(<ret>", "/nope<ret>", "snope<ret>", "Knope<ret>"] {
+        let e = at(THREE, "jw$go")
+        assert e.jumps.places.len() == 0
+    }
+    assert at(THREE, "<C-s>").status == "place saved"
+}
+
+test "going back and forward" {
+    let two = "wggjw3G"
+    assert with_marks(THREE, "$two<C-o>") == "one two\n[three ]four\nfive six\n"
+    assert with_marks(THREE, "$two<C-o><C-o>") == "[one ]two\nthree four\nfive six\n"
+    assert with_marks(THREE, "$two<C-o><C-o><C-o>") == "[one ]two\nthree four\nfive six\n"
+    assert with_marks(THREE, "${two}2<C-o>") == "[one ]two\nthree four\nfive six\n"
+    assert with_marks(THREE, "$two<C-o><C-o><tab>") == "one two\n[three ]four\nfive six\n"
+    assert with_marks(THREE, "${two}2<C-o>2<C-i>") == "one two\nthree four\n[f]ive six\n"
+    assert with_marks(THREE, "${two}2<C-o>/nope<ret><tab>") == "one two\n[three ]four\nfive six\n"
+    // Too far is nowhere, and saving a place forgets those ahead.
+    assert with_marks(THREE, "${two}3<C-o>") == "one two\nthree four\n[f]ive six\n"
+    assert with_marks(THREE, "${two}2<C-o>j<C-s><tab>") == "one two\nthr[e]e four\nfive six\n"
+    // Saving the same place twice is once.
+    assert at(THREE, "<C-s><C-s>").jumps.places.len() == 1
+    assert with_marks(THREE, "<C-o>") == "[o]ne two\nthree four\nfive six\n" && with_marks(THREE, "<tab>") == "[o]ne two\nthree four\nfive six\n"
+    // Where we are is no place to go.
+    assert with_marks(THREE, "<C-s>j<C-s><C-o>") == "[o]ne two\nthree four\nfive six\n"
+    assert with_marks(THREE, "<C-s>jk<C-o>") == "[o]ne two\nthree four\nfive six\n"
+}
+
+test "only so many places are kept" {
+    let many = ""
+    for n in 5..41u64 { many.push("${n}G") }
+    assert line_after("$many<C-o>") == 39
+    assert line_after("$many${"<C-o>".repeat(29)}") == 11
+    assert line_after("$many${"<C-o>".repeat(40)}") == 11
+    assert line_after("${many}29<C-o>3<tab>") == 14
+    // One that's off the screen comes back in the middle.
+    let e = Editor.new(std.bytes.of_str("line\n".repeat(60)))
+    e.height = 20
+    e.keys("50G3G<C-o>")
+    assert e.top == 39
+}
+
+test "places follow the text" {
+    let there = "jw<C-s>"
+    let want = "[three ]four\nfive six\n"
+    assert with_marks(THREE, "${there}ggxd<C-o>") == want
+    assert with_marks(THREE, "${there}ggOab<ret>c<esc><C-o>") == "ab\nc\none two\n$want"
+    assert with_marks(THREE, "${there}ggxdu<C-o>") == "one two\n$want"
+    assert with_marks(THREE, "${there}ggxduU<C-o>") == want
+    assert with_marks(THREE, "${there}ggiab<left>c<backspace><backspace>d<esc><C-o>") == "dbone two\n$want"
+    // What was there is gone, and then it isn't.
+    assert with_marks(THREE, "${there}xdgg<C-o>") == "one two\n[f]ive six\n"
+    assert with_marks(THREE, "${there}xdugg<C-o><C-o>") == "one two\n$want"
+    assert with_marks(THREE, "${there}xduiab<esc>gg<C-o><C-o>") == "one two\nab$want"
+    // Places that have become one are gone through at once, both ways.
+    assert with_marks(THREE, "gg<C-s>j<C-s>l<C-s>l<C-s>xd<C-o>") == "[o]ne two\nfive six\n"
+    assert with_marks(THREE, "gg<C-s>j<C-s>l<C-s>jl<C-s>4<C-o>jxd<tab>") == "one two\nfi[v]e six\n"
+    // Case changes and the like leave the same characters selected.
+    assert with_marks("one\nt\u{e9}te\n", "jl<C-s>k%~gg<C-o><C-o>") == "ONE\nT[\u{c9}]TE\n"
+    // Undone to before it was made, and on another way from there.
+    assert with_marks(THREE, "jj<C-s>kxd<C-s>uggix<esc><C-o><C-o><C-o>") == "xone two\nthree four\n[f]ive six\n"
+}
+
+test "going to the last change" {
+    assert with_marks(THREE, "g.") == "[o]ne two\nthree four\nfive six\n"
+    assert with_marks(THREE, "jiab<esc>ggg.") == "one two\nab[t]hree four\nfive six\n"
+    assert with_marks(THREE, "jxdggg.") == "one two\n[f]ive six\n"
+    assert with_marks(THREE, "Aab<esc>jg.") == "one twoab[\n]three four\nfive six\n"
+    // Of several, the main one.
+    assert with_marks("a b c\n", "%s\\w<ret>)rxggg.") == "x x[ ]x\n"
+    assert with_marks("a b c\n", "%s\\w<ret>)a!<esc>ggg.") == "a! b![ ]c!\n"
+    assert with_marks("a b c\n", "%s\\w<ret>y)pggg.") == "aa bb[ ]cc\n"
+    assert with_marks("ab c\n", "%s\\w<ret>)r-ggg.") == "--[ ]-\n"
+    // Typing something and deleting it again is none.
+    assert with_marks(THREE, "jix<esc>ggia<backspace><esc>jjg.") == "one two\nx[t]hree four\nfive six\n"
+    assert with_marks(THREE, "jix<esc>ggia<backspace><esc>u") == "one two\n[t]hree four\nfive six\n"
+    assert !at(THREE, "ia<backspace><esc>").is_modified()
+    // After undoing, the one before.
+    assert with_marks(THREE, "ix<esc>jjrzug.") == "x[o]ne two\nthree four\nfive six\n"
+    assert with_marks(THREE, "jiab<esc>ggvg.") == "[one two\nabt]hree four\nfive six\n"
+}
+
+test "going to a line on screen" {
+    // Those nearer to the edge would scroll.
+    assert line_after("gt") == 6 && line_after("gc") == 10 && line_after("gb") == 15
+    assert line_after("3gt") == 8 && line_after("3gb") == 13
+    assert line_after("99gt") == 15 && line_after("99gb") == 6
+    assert line_after("40Gztgt") == 40 && line_after("40Gztgb") == 49
+    // The end of the text is on screen.
+    assert line_after("gegb") == 56
+    assert with_marks(THREE, "gb") == "[o]ne two\nthree four\nfive six\n"
+    assert at("", "gtgcgb<C-s><C-o><tab>g.").selection.ranges.len() == 1
+}
+
+priv fn roll(mut r: u64, n: u64) -> u64 { r = (r * 1103515245 + 12345) % 2147483648; r / 1024 % n }
+
+test "changes put together do the same as one after another" (seed: u64) {
+    let rng = seed % 1000003 * 7919 + 12345
+    let s = Store.new()
+    let first = s.build(std.bytes.of_str("abcd\u{e9}fghijklmnop\u{20ac}rstuvwxyz".repeat(3)))
+    let root = first
+    let spans: Vec<Span> = []
+    for _ in 0..1 + roll(mut rng, 6) {
+        let edits: Vec<Edit> = []
+        let from = roll(mut rng, 9)
+        for _ in 0..next(mut rng, 7) {
+            let to = from + roll(mut rng, 5)
+            if to > s.len(root) { break }
+            edits.push(Edit { from, to, text: std.bytes.of_str("0123456789"[0..next(mut rng, 5)]) })
+            from = to + roll(mut rng, 9)
+        }
+        root = s.edit(root, edits)
+        spans = compose(spans, edits)
+    }
+    let edits = as_edits(s, root, spans)
+    let moved = shifts(edits)
+    let places: Vec<(u64, bool)> = []
+    for pos in 0..s.len(first) + 1 {
+        // Not in the middle of a character.
+        if pos < s.len(first) && (s.byte(first, pos) & 0xC0) == 0x80 { continue }
+        places.push((pos, false))
+        places.push((pos, true))
+        // Some out of order, too.
+        if pos % 7 == 3 { places.push((0, true)); places.push((pos, true)) }
+    }
+    let want: Vec<(u64, bool)> = []
+    for (pos, after) in places { want.push((map_position(s, first, edits, moved, pos, after), after)) }
+    follow(s, first, root, spans, mut places)
+    assert places == want
+    for i in 1..spans.len() { assert spans[i].from > spans[i - 1].to }
+    let there = s.edit(first, edits)
+    assert s.string(there, 0, 999) == s.string(root, 0, 999)
+    let back = s.edit(root, as_edits(s, first, inverse(spans)))
+    assert s.string(back, 0, 999) == s.string(first, 0, 999)
+}

@@ -6,8 +6,8 @@ namespace goblin
 @derive(Eq, Show)
 pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str }, Recover { discard: bool } }
 
-/// One undo step: the text after it, and the selections to go back to on either side.
-priv struct Revision { root: u32, before: Selection, after: Selection }
+/// One undo step: the text after it, the selections to go back to on either side, and what it changed.
+priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span> }
 
 /// What the next key is for.
 @derive(Copy, Eq) priv enum Wait { None, Find { back: bool, till: bool }, Replace, Register, InsertRegister, Object { whole: bool }, Surround, SurroundDelete, SurroundFrom, SurroundTo }
@@ -45,6 +45,9 @@ pub struct Editor {
     priv at: u64 = 0
     /// The text and selection when the current undo step began.
     priv pending: Option<(u32, Selection)> = .None
+    /// What it has changed so far.
+    priv changed: Vec<Span> = []
+    priv jumps: Jumps = Jumps {}
     priv wait: Wait = .None
     /// What was selected, and the pairs to replace once there's a key for the new ones.
     priv replacing: Option<(Selection, Vec<u64>)> = .None
@@ -70,7 +73,7 @@ pub fn Editor.new(text: [u8]) -> Editor {
     let root = store.build(text)
     let start = Selection.single(Range.new(0, store.next_grapheme(root, 0)))
     let e = Editor { store: move store, root, selection: start.clone(), saved: root }
-    e.history.push(Revision { root, before: start.clone(), after: move start })
+    e.history.push(Revision { root, before: start.clone(), after: move start, spans: [] })
     e.indent = detect_indent(text)
     if e.store.lines(root) > 1 {
         let end = e.store.line_end(root, 0)
@@ -128,6 +131,7 @@ pub fn Editor.apply(mut e: Editor, edits: Vec<Edit>, select: Option<Vec<Range>>)
     if e.pending is .None { e.pending = .Some((e.root, e.selection.clone())) }
     let old = e.root
     e.root = e.store.edit(old, edits)
+    e.changed = compose(e.changed, edits)
     let primary = e.selection.primary
     let ranges: Vec<Range> = []
     match select {
@@ -144,9 +148,12 @@ pub fn Editor.apply(mut e: Editor, edits: Vec<Edit>, select: Option<Vec<Range>>)
 pub fn Editor.commit(mut e: Editor) {
     let pending = std.mem.replace(mut e.pending, .None)
     let .Some((root, before)) = move pending else { return }
-    if root == e.root { return }
+    let spans = std.mem.replace(mut e.changed, [])
+    // What was typed may have been deleted again.
+    if spans.len() == 0 { e.root = root; return }
+    e.keep_jumps(e.at)
     e.history.truncate(e.at + 1)
-    e.history.push(Revision { root: e.root, before: move before, after: e.selection.clone() })
+    e.history.push(Revision { root: e.root, before: move before, after: e.selection.clone(), spans: move spans })
     e.at += 1
     e.tidy()
 }
@@ -265,14 +272,27 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
             let at = first_nonblank(s, t, r.cursor_line(s, t))
             if at is .Some(p) { r.put_cursor(s, t, p, extend) } else { r }
         }
-        .Column => e.each { s, t, r =>
-            let line = r.cursor_line(s, t)
-            let at = s.skip_graphemes(t, s.line_start(t, line), n - 1)
-            r.put_cursor(s, t, std.num.min(at, s.line_end(t, line)), extend)
+        .Column => {
+            let _ = e.save_jump()
+            e.each { s, t, r =>
+                let line = r.cursor_line(s, t)
+                let at = s.skip_graphemes(t, s.line_start(t, line), n - 1)
+                r.put_cursor(s, t, std.num.min(at, s.line_end(t, line)), extend)
+            }
         }
-        .FileStart => if e.count > 0 { e.goto_line(n - 1, extend) } else { e.each { s, t, r => r.put_cursor(s, t, 0, extend) } }
-        .GotoLine => if e.count > 0 { e.goto_line(n - 1, false) }
-        .LastLine => e.goto_line(std.u64.MAX, extend)
+        .FileStart => { let _ = e.save_jump(); if e.count > 0 { e.goto_line(n - 1, extend) } else { e.each { s, t, r => r.put_cursor(s, t, 0, extend) } } }
+        .GotoLine => if e.count > 0 { let _ = e.save_jump(); e.goto_line(n - 1, false) }
+        .LastLine => { let _ = e.save_jump(); e.goto_line(std.u64.MAX, extend) }
+        .LastChange => if last_change(e.history[e.at].spans, e.history[e.at].before) is .Some(at) {
+            let _ = e.save_jump()
+            e.each { s, t, r => r.put_cursor(s, t, at, extend) }
+        }
+        .WindowTop => e.go_on_screen(.Top, n)
+        .WindowMiddle => e.go_on_screen(.Middle, n)
+        .WindowBottom => e.go_on_screen(.Bottom, n)
+        .SaveJump => { let _ = e.save_jump(); e.say("place saved") }
+        .JumpBack => e.jump_back(n)
+        .JumpForward => e.jump_forward(n)
         .NextParagraph => e.each { s, t, r => next_paragraph(s, t, r, n, extend) }
         .PrevParagraph => e.each { s, t, r => prev_paragraph(s, t, r, n, extend) }
         .WordNext => e.word(.NextStart, false)
@@ -1050,7 +1070,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {
             let number = std.num.parse_u64(name) ?? 0
-            if number > 0 { e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg }) }
+            if number > 0 { let _ = e.save_jump(); e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg }) }
         }
     }
 }

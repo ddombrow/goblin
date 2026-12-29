@@ -11,7 +11,7 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -120,6 +120,10 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "C-c" => .ToggleComments
         "C-u" => .HalfUp
         "C-d" => .HalfDown
+        "C-s" => .SaveJump
+        "C-o" => .JumpBack
+        // Most terminals send the same for both.
+        "C-i" | "tab" => .JumpForward
         _ => .Nothing
     }
 }
@@ -133,6 +137,10 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "l" => .LineEnd
             "s" => .FirstNonblank
             "|" => .Column
+            "." => .LastChange
+            "t" => .WindowTop
+            "c" => .WindowMiddle
+            "b" => .WindowBottom
             _ => .Nothing
         }
         "m" => match key {
