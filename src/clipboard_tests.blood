@@ -1,0 +1,182 @@
+namespace goblin
+
+/// A clipboard that's a file. Like `wl-copy`, what copies leaves something running that keeps its output open.
+priv fn in_file(path: str) -> Clipboard {
+    Clipboard { copy: ["/bin/sh", "-c", "cat > $path; sleep 3 &"], paste: ["/bin/cat", path.clone()] }
+}
+
+/// Presses `keys` as the main loop does.
+priv fn press_all(mut e: Editor, mut c: Clipboard, keys: str) needs { std.sys.Process, std.sys.Fs } {
+    let d = Disk {}
+    let plugins = Plugins.new("/nothing")
+    for k in parse_keys(keys) {
+        e.key(k)
+        let _ = serve(mut e, mut d, mut plugins, mut c)
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut c) }
+    }
+}
+
+priv fn result(text: str, mut c: Clipboard, keys: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let e = Editor.new(std.bytes.of_str(text))
+    press_all(mut e, mut c, keys)
+    lossy(e.text())
+}
+
+test "copying to the clipboard and pasting from it" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-a"
+        let c = in_file(path)
+        let started = std.perf.now_ns()
+        assert result("one two\n", mut c, "e<space>y") == "one two\n" && std.sys.Fs.read_text(path)? == "one"
+        // It doesn't wait for what stays behind.
+        assert std.perf.now_ns() - started < 1500000000
+        assert result("a b\n", mut c, "<space>p") == "aone b\n"
+        assert result("a b\n", mut c, "2<space>P") == "oneonea b\n"
+        assert result("a b\n", mut c, "<space>R") == "one b\n"
+        assert result("a b\n", mut c, "\"+p") == "aone b\n"
+        assert result("a b\n", mut c, "i<C-r>+-<esc>") == "one-a b\n"
+        // One undo step, and nothing else is changed by it.
+        assert result("a b\n", mut c, "<space>pu") == "a b\n"
+        // Several go there as lines, the main one alone.
+        assert result("a b\n", mut c, "%s\\w<ret><space>y") == "a b\n" && std.sys.Fs.read_text(path)? == "a\nb"
+        assert result("a b\n", mut c, "%s\\w<ret>)<space>Y") == "a b\n" && std.sys.Fs.read_text(path)? == "b"
+        std.sys.Fs.remove(path)?
+    }
+}
+
+test "what we copied stays as many texts as it was" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-b"
+        let c = in_file(path)
+        assert result("a b\n", mut c, "%s\\w<ret><space>y<space>p") == "aa bb\n"
+        // But not once something else is there.
+        let e = Editor.new(std.bytes.of_str("a b\n"))
+        press_all(mut e, mut c, "%s\\w<ret><space>y")
+        std.sys.Fs.write(path, std.bytes.of_str("x"))?
+        press_all(mut e, mut c, "<space>p")
+        assert lossy(e.text()) == "ax bx\n"
+        // Line endings become those of the text.
+        std.sys.Fs.write(path, std.bytes.of_str("x\r\ny\r\n"))?
+        assert result("a\n", mut c, "<space>p") == "a\nx\ny\n"
+        std.sys.Fs.write(path, std.bytes.of_str("x\ny\n"))?
+        assert result("a\r\n", mut c, "<space>p") == "a\r\nx\r\ny\r\n"
+        std.sys.Fs.remove(path)?
+    }
+}
+
+test "the clipboard in macros and with ." {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-c"
+        let c = in_file(path)
+        std.sys.Fs.write(path, std.bytes.of_str("x"))?
+        // The next keys wait for it.
+        assert result("a\nb\nc\n", mut c, "Q<space>pi-<esc>jghQqq") == "a-x\nb-x\nc-x\n"
+        // `.` puts in what it was then.
+        let e = Editor.new(std.bytes.of_str("a\nb\n"))
+        press_all(mut e, mut c, "I<C-r>+-<esc>")
+        std.sys.Fs.write(path, std.bytes.of_str("y"))?
+        press_all(mut e, mut c, "j.")
+        assert lossy(e.text()) == "x-a\nx-b\n"
+        // A macro can be on there.
+        std.sys.Fs.write(path, std.bytes.of_str("Az<esc>"))?
+        assert result("a\n", mut c, "\"+q") == "az\n"
+        std.sys.Fs.remove(path)?
+    }
+}
+
+test "a clipboard with nothing to paste" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-d"
+        let png: Vec<u8> = [137, 80, 78, 71]
+        let nothing: Vec<u8> = []
+        for (raw, want) in [(png, "what's on the clipboard isn't text"), (nothing, "there's no text on the clipboard")] {
+            std.sys.Fs.write(path, raw)?
+            let c = in_file(path)
+            let e = Editor.new(std.bytes.of_str("a\n"))
+            press_all(mut e, mut c, "<space>p")
+            assert e.status == want && e.is_error && lossy(e.text()) == "a\n"
+        }
+        std.sys.Fs.remove(path)?
+        let c = Clipboard { copy: ["/nothing"], paste: ["/bin/sh", "-c", "exit 1"] }
+        let e = Editor.new(std.bytes.of_str("a\n"))
+        press_all(mut e, mut c, "<space>p")
+        assert e.status == "couldn't read the clipboard: it stopped with code 1"
+        press_all(mut e, mut c, "<space>y")
+        assert e.status.starts_with("couldn't copy to the clipboard: ") && e.is_error
+    }
+}
+
+test "copying to where the screen is, too" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-e"
+        let c = in_file(path)
+        c.far = true
+        assert result("hi\n", mut c, "e<space>y<space>p") == "hihi\n"
+        assert std.sys.Fs.read_text(path)? == "hi" && c.to_terminal == "\u{1b}]52;c;aGk=\u{7}"
+        std.sys.Fs.remove(path)?
+    }
+}
+
+test "copying through the terminal" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let c = Clipboard {}
+        assert result("hi\n", mut c, "e<space>y<space>p") == "hihi\n"
+        assert c.to_terminal == "\u{1b}]52;c;aGk=\u{7}"
+        assert result("hi\n", mut c, "e\"*y") == "hi\n" && c.to_terminal == "\u{1b}]52;p;aGk=\u{7}"
+    }
+}
+
+test "searching for what's on the clipboard" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-f"
+        let c = in_file(path)
+        std.sys.Fs.write(path, std.bytes.of_str("tw."))?
+        for keys in ["\"+/<ret>", "\"+n", "%\"+s<ret>", "\"+/on<esc>\"+/<ret>"] {
+            let e = Editor.new(std.bytes.of_str("one two\n"))
+            press_all(mut e, mut c, keys)
+            assert (e.selection.main().from(), e.selection.main().to()) == (4, 7) && e.prompt is .None
+        }
+        // It stays what it was, and with nothing there we're back where we were.
+        assert std.sys.Fs.read_text(path)? == "tw."
+        std.sys.Fs.write(path, std.bytes.of_str(""))?
+        let e = Editor.new(std.bytes.of_str("one two\n"))
+        press_all(mut e, mut c, "w\"+/<ret>")
+        assert e.selection.main().from() == 0 && e.status == "there's no text on the clipboard" && e.prompt is .None && e.asked_from is .None
+        std.sys.Fs.remove(path)?
+    }
+}
+
+test "when the clipboard has nothing, neither does ." {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-g"
+        let c = in_file(path)
+        let e = Editor.new(std.bytes.of_str("a\nb\n"))
+        press_all(mut e, mut c, "<space>y")
+        std.sys.Fs.write(path, std.bytes.of_str(""))?
+        press_all(mut e, mut c, "i<C-r>+-<esc>j.")
+        assert lossy(e.text()) == "-a\nb-\n"
+        std.sys.Fs.remove(path)?
+        // A terminal that can't tell.
+        let none = Clipboard {}
+        let e = Editor.new(std.bytes.of_str("a\n"))
+        press_all(mut e, mut none, "<space>p")
+        assert e.status == "goblin can't see the clipboard here, but the terminal can paste it"
+    }
+}
+
+test "copying too much for the terminal" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs } {
+        let path = "plugins/build/test-clipboard-h"
+        let much: Vec<u8> = Vec.filled<u8>(terminal.CLIPBOARD_MAX_BYTES + 1, 'a')
+        let e = Editor.new(much)
+        let c = in_file(path)
+        c.far = true
+        press_all(mut e, mut c, "%<space>y")
+        assert std.sys.Fs.read(path)?.len() == much.len() && c.to_terminal == ""
+        assert e.is_error && e.status.contains("only this machine's has it")
+        std.sys.Fs.remove(path)?
+        let none = Clipboard {}
+        press_all(mut e, mut none, "<space>y")
+        assert e.status == "couldn't copy to the clipboard: it's too much for the terminal"
+    }
+}

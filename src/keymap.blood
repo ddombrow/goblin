@@ -22,7 +22,9 @@ pub enum Cmd {
     ContentsNext, ContentsPrev, Trim, Align, Indent, Unindent, Join, JoinSpace,
     Undo, Redo, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewTop, ViewBottom, CommandLine,
-    ToggleComments,
+    ToggleComments, ClipboardYank, ClipboardYankMain, ClipboardPasteAfter, ClipboardPasteBefore, ClipboardReplace,
+    /// Enter on an empty search, once its register is known.
+    AnswerAgain,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
     MatchBracket, SelectInside, SelectAround, SurroundAdd, SurroundReplace, SurroundDelete,
     RepeatInsert, Record, Play,
@@ -153,7 +155,15 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             _ => .Nothing
         }
         "z" => match key { "z" | "c" => .ViewCenter, "t" => .ViewTop, "b" => .ViewBottom, _ => .Nothing }
-        "space" => match key { "c" => .ToggleComments, _ => .Nothing }
+        "space" => match key {
+            "c" => .ToggleComments
+            "y" => .ClipboardYank
+            "Y" => .ClipboardYankMain
+            "p" => .ClipboardPasteAfter
+            "P" => .ClipboardPasteBefore
+            "R" => .ClipboardReplace
+            _ => .Nothing
+        }
         "]" => match key { "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
         "[" => match key { "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
         _ => .Nothing

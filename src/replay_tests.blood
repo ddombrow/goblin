@@ -149,9 +149,10 @@ test "a macro goes on in the next file" {
         std.sys.Fs.write(b, std.bytes.of_str("two\n"))?
         let (e, d) = open_file(a)?
         let plugins = Plugins.new("/nothing")
+        let clipboard = Clipboard {}
         e.registers.insert("@", [std.bytes.of_str("A1<esc>:w<ret>:o $b<ret>.:w<ret>")])
         e.key(named_key("q"))
-        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins) }
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard) }
         let first = lossy(std.sys.Fs.read(a)?)
         let second = lossy(std.sys.Fs.read(b)?)
         std.sys.Fs.remove(a)?

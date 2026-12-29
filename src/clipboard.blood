@@ -1,0 +1,131 @@
+/// The system clipboard, which is the register `+`, and the text last selected with the mouse on Linux, which is `*`.
+/// As in Helix, programs that are already there do the work, or else the terminal does.
+namespace goblin
+
+/// How long such a program gets.
+priv const CLIPBOARD_TIMEOUT_NS: u64 = 2000000000
+
+/// The programs that put text there and get it, with their arguments. None if there aren't any.
+pub struct Clipboard {
+    pub copy: Vec<str> = []
+    pub paste: Vec<str> = []
+    /// The same for `*`.
+    pub copy_selected: Vec<str> = []
+    pub paste_selected: Vec<str> = []
+    /// Ask the terminal as well. The screen may be on another machine than the one these programs are on.
+    pub far: bool = false
+    /// What the terminal is between it and us.
+    pub mux: terminal.Mux = .None
+    /// What to send to the terminal, which then has the text.
+    pub to_terminal: str = ""
+}
+
+pub fn is_clipboard(register: str) -> bool { register == "+" || register == "*" }
+
+pub fn find_clipboard() -> Clipboard needs { std.sys.Env, std.sys.Fs } {
+    let c = find_programs()
+    // Rex passes on what it's asked to copy to where its client is.
+    c.far = std.sys.Env.var_non_empty("TERM_PROGRAM") == .Some("rex")
+    c.mux = terminal.caps_from_env().mux
+    c
+}
+
+priv fn find_programs() -> Clipboard needs { std.sys.Env, std.sys.Fs } {
+    let wayland = std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(_)
+    let x11 = std.sys.Env.var_non_empty("DISPLAY") is .Some(_)
+    let in_tmux = std.sys.Env.var_non_empty("TMUX") is .Some(_)
+    if has_program("pbcopy") && has_program("pbpaste") { return Clipboard { copy: ["pbcopy"], paste: ["pbpaste"] } }
+    if has_program("termux-clipboard-set") && has_program("termux-clipboard-get") { return Clipboard { copy: ["termux-clipboard-set"], paste: ["termux-clipboard-get"] } }
+    if wayland && has_program("wl-copy") && has_program("wl-paste") {
+        return Clipboard {
+            copy: ["wl-copy", "--type", "text/plain"], paste: ["wl-paste", "--no-newline"],
+            copy_selected: ["wl-copy", "-p", "--type", "text/plain"], paste_selected: ["wl-paste", "-p", "--no-newline"],
+        }
+    }
+    if x11 && has_program("xclip") {
+        return Clipboard {
+            copy: ["xclip", "-i", "-selection", "clipboard"], paste: ["xclip", "-o", "-selection", "clipboard"],
+            copy_selected: ["xclip", "-i"], paste_selected: ["xclip", "-o"],
+        }
+    }
+    if x11 && has_program("xsel") {
+        return Clipboard { copy: ["xsel", "-i", "-b"], paste: ["xsel", "-o", "-b"], copy_selected: ["xsel", "-i"], paste_selected: ["xsel", "-o"] }
+    }
+    // Helix prefers this to the ones above, but then what other programs have copied can't be pasted.
+    if in_tmux && has_program("tmux") { return Clipboard { copy: ["tmux", "load-buffer", "-w", "-"], paste: ["tmux", "save-buffer", "-"] } }
+    Clipboard {}
+}
+
+priv fn has_program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.which(name, .BinaryOnly) is .Some(_) }
+
+/// Puts `text` there.
+pub fn Clipboard.put(mut c: Clipboard, register: str, text: [u8]) needs { std.sys.Process } fails { PluginFault } {
+    let program = if register == "*" { c.copy_selected.clone() } else { c.copy.clone() }
+    let is_too_much = false
+    if c.copy.len() == 0 || c.far {
+        let sent = terminal.clip_seq_for(lossy(text), c.mux)
+        is_too_much = sent == ""
+        c.to_terminal = if register == "*" { sent.replace("]52;c;", "]52;p;") } else { move sent }
+    }
+    if program.len() > 0 {
+        // It may go on in the background, to hand the text out, so there's no waiting for the end of what it says.
+        let _ = ask(program, text, CLIPBOARD_TIMEOUT_NS, false)?
+    }
+    if is_too_much { fail PluginFault { why: if program.len() > 0 { "only this machine's has it, it's too much for the terminal" } else { "it's too much for the terminal" } } }
+}
+
+/// What's there, or `None` if there's no way to tell. Terminals don't say, or only after asking.
+pub fn Clipboard.get(c: Clipboard, register: str) -> Option<Vec<u8>> needs { std.sys.Process } fails { PluginFault } {
+    let program = if register == "*" { c.paste_selected.clone() } else { c.paste.clone() }
+    if program.len() == 0 { return .None }
+    .Some(ask(program, [], CLIPBOARD_TIMEOUT_NS, true)?)
+}
+
+/// Whether `cmd` has to wait for what's on the clipboard. It then goes on in `with_clipboard`.
+pub fn Editor.awaits_clipboard(mut e: Editor, cmd: Cmd) -> bool {
+    if e.has_clipboard || !is_clipboard(e.register) { return false }
+    e.requests.push(.Paste { register: e.register.clone(), cmd, count: e.count })
+    true
+}
+
+/// What a register has as one text.
+priv fn Editor.joined(e: Editor, register: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let values = e.registers.lookup(register) ?? []
+    for i in 0..values.len() {
+        if i > 0 { out.push('\n') }
+        out.append_copy(values[i])
+    }
+    out
+}
+
+/// Puts what was copied to a register on the clipboard.
+pub fn Editor.send_clipboard(mut e: Editor, mut c: Clipboard, register: str) needs { std.sys.Process } {
+    try { c.put(register, e.joined(register))? } catch { PluginFault { why } => e.complain("couldn't copy to the clipboard: $why") }
+}
+
+/// Does `cmd` with what's on the clipboard. If that's what we put there, it still is as many texts as it was.
+pub fn Editor.with_clipboard(mut e: Editor, c: Clipboard, register: str, cmd: Cmd, count: u64) needs { std.sys.Process } {
+    let trouble = ""
+    let got = try { c.get(register)? } catch { PluginFault { why } => { trouble = "couldn't read the clipboard: $why"; .None } }
+    if trouble != "" {} else if got is .Some(text) {
+        if text.len() == 0 { trouble = "there's no text on the clipboard" } else if text != e.joined(register) {
+            if std.bytes.of_str(lossy(text)) != text { trouble = "what's on the clipboard isn't text" } else { e.registers.insert(register.clone(), [text.clone()]) }
+        }
+    } else if !e.registers.contains(register) { trouble = "goblin can't see the clipboard here, but the terminal can paste it" }
+    if trouble != "" {
+        // What was there before isn't any more, so `.` mustn't put that in either.
+        let _ = e.registers.remove(register)
+        if cmd == .AnswerAgain { e.go_back(); e.stop_asking() }
+        e.complain(move trouble)
+        return
+    }
+    e.has_clipboard = true
+    e.register = register.clone()
+    e.count = count
+    if cmd == .InsertRegister { e.paste_at_cursor() } else if cmd == .AnswerAgain { e.answer("") } else { e.run(cmd) }
+    e.has_clipboard = false
+    e.register = "\""
+    e.count = 0
+    if e.mode != .Insert { e.commit() }
+}

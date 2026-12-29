@@ -166,7 +166,7 @@ pub fn Editor.answer(mut e: Editor, line: str) {
     let pattern = if line == "" { e.pattern_in(e.asked_register) ?? "" } else { line.clone() }
     if pattern != "" {
         e.last_search = e.asked_register.clone()
-        e.keep(e.asked_register.clone(), [std.bytes.of_str(pattern)])
+        if line != "" { e.keep(e.asked_register.clone(), [std.bytes.of_str(pattern)]) }
         try { e.act(pattern, true)? } catch { regex.Refused { why, .. } => e.complain("bad pattern: $why") }
     }
     e.stop_asking()

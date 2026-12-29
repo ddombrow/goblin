@@ -58,17 +58,17 @@ test "commands" {
 
 /// Stands in for a plugin.
 priv fn script(text: str) -> str needs { std.sys.Process } {
-    try { lossy(ask("/bin/sh", text, [], PLUGIN_TIMEOUT_NS)?) } catch { PluginFault { why } => "fault: $why" }
+    try { lossy(ask_plugin("/bin/sh", text, [], PLUGIN_TIMEOUT_NS)?) } catch { PluginFault { why } => "fault: $why" }
 }
 
 test "starting a plugin that isn't one" {
     provide { std.sys.SystemProcess } {
         // `sh nothing-here` stops with a code of its own.
         assert script("nothing-here").starts_with("fault: it stopped with code")
-        assert (try { let _ = ask("/nothing/here", "run", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
+        assert (try { let _ = ask_plugin("/nothing/here", "run", [], PLUGIN_TIMEOUT_NS)?; false } catch { PluginFault { why } => why.starts_with("it couldn't be started") })
         // One that never reads what it is given.
         let much: Vec<u8> = Vec.filled<u8>(1000000, 'x')
-        assert (try { ask("/bin/echo", "hi", much, PLUGIN_TIMEOUT_NS)?.len() == 3 } catch { PluginFault { .. } => false })
+        assert (try { ask_plugin("/bin/echo", "hi", much, PLUGIN_TIMEOUT_NS)?.len() == 3 } catch { PluginFault { .. } => false })
     }
 }
 
@@ -109,10 +109,10 @@ test "a plugin that can't be read doesn't hide the others" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
         let dir = "plugins/build/test-dir"
-        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS)?
+        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS)?
         let all = Plugins.new(dir)
         all.refresh()
-        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
+        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
         assert all.loaded.len() == 2 && all.loaded[0].path.ends_with("b.plugin")
     }
 }
@@ -134,7 +134,7 @@ test "running a command that two plugins have says so" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
         let dir = "plugins/build/test-shared"
-        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS)?
+        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS)?
         let all = Plugins.new(dir)
         let e = Editor.new(std.bytes.of_str("b\na\n"))
         e.select([Range.new(0, 4)], 0)
@@ -143,7 +143,7 @@ test "running a command that two plugins have says so" {
         // As every key does.
         e.keys("<esc>")
         e.run_plugin(mut all, "shout", "")
-        let _ = ask("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
+        let _ = ask_plugin("/bin/sh", "-s", std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS)?
         assert lossy(e.text()) == "A\nB\n"
         assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"
         assert e.status == "shout is from a.plugin, but also in b.plugin" && !e.is_error

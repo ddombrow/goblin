@@ -34,6 +34,14 @@ Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, an
 
 Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing.
 
+## The clipboard
+
+`Space y` copies to the system clipboard and `Space p` pastes from it (`Space Y`, `Space P` and `Space R` as in Helix). It
+is also the register `+`, so `"+d` cuts. What does the work is `pbcopy`, `wl-copy`, `xclip`, `xsel` or `tmux`, whichever
+is there. Without any, as over SSH, goblin asks the terminal to copy, which many can do; what other programs have copied
+can then only be pasted with the terminal's own key.
+Inside rex it does both, as the screen may be on another machine.
+
 ## Plugins
 
 A plugin is a Roc app that lists its `commands` and has a `run` function from some text to a list of actions. An
