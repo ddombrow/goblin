@@ -4,6 +4,6 @@ Package {
     src: "src"
     deps: [Dep { name: "ui.tokens", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "tree_sitter", source: .Path { path: "vendor/tree_sitter" }, caps: [.Random] }, Dep { name: "regex", source: .Blood }]
     entry: "goblin.main"
-    // For the terminal and for starting plugins, through libc.
-    ffi: Ffi {}
+    // For the terminal, for starting plugins, and for confining them (src/confine.blood).
+    ffi: Ffi { symbols: ["syscall", "getrlimit", "setrlimit", "close", "uname", "malloc", "memcpy", "execve"] }
 }

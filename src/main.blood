@@ -26,6 +26,12 @@ priv fn program_dir() -> str needs { std.os.Libc } {
     exe[0..exe.rfind("/") ?? 0].clone()
 }
 
+/// What to start to start goblin again. On Linux this works even when a new one has been put in its place.
+priv fn own_program() -> str needs { std.os.Libc } {
+    if std.os.linux() { return "/proc/self/exe" }
+    std.os.self_path() catch { std.os.Errno { .. } => "" }
+}
+
 /// Where the grammars are: next to the program unless told otherwise.
 priv fn grammar_dir() -> str needs { std.sys.Env, std.os.Libc } {
     if std.sys.Env.var_non_empty("GOBLIN_RUNTIME") is .Some(d) { return "$d/grammars" }
@@ -49,24 +55,28 @@ pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel,
     } {
         try { start()? } catch { std.sys.IoError { .. } => 1 }
     }
 }
 
 priv fn start() -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel }
     fails { std.sys.IoError }
 {
     let args = std.os.args()
+    if args.len() == 3 && args[0] == CONFINE {
+        std.sys.Stdio.write_err_bytes(become_plugin(args[1], args[2]))?
+        return EXPLAINED
+    }
     let path = if args.len() > 0 { args[0].clone() } else { "" }
     if args.len() > 1 || path == "--help" || path == "-h" { std.sys.Stdio.write_out(USAGE)?; return if args.len() > 1 { 2 } else { 0 } }
     if path == "--version" { std.sys.Stdio.write_out("goblin $VERSION\n")?; return 0 }
     let (e, d) = if path == "" { (Editor.new([]), Disk {}) } else {
         try { open_file(path)? } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: $path: ${why(kind)}\n")?; return 1 } }
     }
-    let plugins = Plugins.new(plugin_dir())
+    let plugins = Plugins.new(plugin_dir(), own_program())
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
     if !host.is_tty() {
         let _ = terminal.Host.close(move host)

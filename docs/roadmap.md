@@ -60,9 +60,11 @@ who only use goblin should need neither Roc nor Blood.
 
 - [x] **See more and do more:** where the selections are, the count, and the whole text for commands that ask; changes by
       place, and setting the selections. With increment (`C-a` `C-x`) and `:reflow`.
-- [ ] **Confinement:** Landlock on Linux and Seatbelt on macOS, as malachi does. goblin confines a plugin before it
+- [x] **Confinement:** seccomp and Landlock on Linux, and Seatbelt on macOS, as malachi does. goblin confines a plugin before it
       starts, so that it doesn't matter who built it. It's also what makes permissions mean something.
-- [ ] **No compilers needed:** releases with our plugins built in, and building a plugin with only Roc
+- [ ] **No compilers needed:** releases with our plugins built in, and building a plugin with only Roc.
+      If plugins then need no system libraries, they can lose opening files and `stat` too, which still shows whether a
+      file is there.
 - [ ] **Settings:** a file for key bindings, including to plugin commands and by language, and per-language settings. 30
       skipped Helix tests wait for the latter. `:plugin-build` for the plugin you're editing.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the

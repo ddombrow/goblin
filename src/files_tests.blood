@@ -72,7 +72,7 @@ test "opening again" {
         let path = "plugins/build/test-open.c"
         std.sys.Fs.write(path, std.bytes.of_str("int a;"))?
         let (e, d) = open_file(path)?
-        let plugins = Plugins.new("/nothing")
+        let plugins = Plugins.new("/nothing", "")
         let grammar = Grammar { dir: "" }
         let clipboard = Clipboard {}
         let .Some(x) = load_syntax("runtime/grammars", path)? else { return }

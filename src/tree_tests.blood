@@ -13,7 +13,7 @@ priv fn selected_in(name: str, text: str, keys: str) -> str needs { std.sys.Fs, 
 
 priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process } {
     let d = Disk {}
-    let plugins = Plugins.new("plugins/build")
+    let plugins = Plugins.new("plugins/build", built_goblin())
     let clipboard = Clipboard {}
     let grammar = Grammar { dir: "runtime/grammars" }
     for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }

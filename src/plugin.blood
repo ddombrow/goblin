@@ -18,7 +18,7 @@ priv const MAX_ANSWER: u64 = 268435456
 /// The same for why it failed.
 priv const MAX_REASON: u64 = 65536
 /// The exit code that means stderr says why.
-priv const EXPLAINED: u8 = 3
+pub const EXPLAINED: u8 = 3
 
 /// The text a command gets: each selection, every line they touch, or the whole file.
 @derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything }
@@ -41,6 +41,8 @@ pub struct Plugin {
 
 pub struct Plugins {
     pub dir: str
+    /// goblin itself, which is what confines plugins.
+    pub helper: str
     pub loaded: Vec<Plugin> = []
     /// The last colours asked for, and what they were for.
     priv tones: Vec<Tone> = []
@@ -62,21 +64,28 @@ pub enum Action {
     Select { list: Vec<(u64, u64, bool)> },
 }
 
-pub fn Plugins.new(dir: str) -> Plugins { Plugins { dir: dir.clone() } }
+pub fn Plugins.new(dir: str, helper: str) -> Plugins { Plugins { dir: dir.clone(), helper: helper.clone() } }
 
-/// Runs a plugin for `what`, gives it `input`, and returns what it writes.
-///
-/// Every plugin is started here, so this is the place to confine them: run goblin itself as a
-/// helper that gives up its rights (Landlock, or Seatbelt on macOS) and then becomes the plugin.
-priv fn ask_plugin(path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
-    ask([path.clone(), what.clone()], input, timeout_ns, true)?
+/// Runs the plugin at `path`, confined, and returns what it writes. `helper` is goblin itself.
+priv fn ask_plugin(helper: str, path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
+    // Links are followed first, as the rules are for the file itself.
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
+    let cmd = std.sys.command(helper)
+    for a in [CONFINE.clone(), move real, what.clone()] { cmd.args.push(a.clone()) }
+    cmd.env = .Some([])
+    cmd.cwd = "/"
+    run_program(mut cmd, input, timeout_ns, true)?
 }
 
 /// Runs a program with its arguments, gives it `input`, and returns what it writes if that's `wanted`.
 pub fn ask(program: Vec<str>, input: [u8], timeout_ns: u64, wanted: bool) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
-    let path = program[0]
-    let cmd = std.sys.command(path)
+    let cmd = std.sys.command(program[0])
     for i in 1..program.len() { cmd.args.push(program[i].clone()) }
+    run_program(mut cmd, input, timeout_ns, wanted)?
+}
+
+priv fn run_program(mut cmd: std.sys.Command, input: [u8], timeout_ns: u64, wanted: bool) -> Vec<u8> needs { std.sys.Process } fails { PluginFault } {
+    let path = cmd.program.clone()
     cmd.timeout_ns = timeout_ns
     // Its own group, so that keys meant for goblin's terminal never reach it.
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: if wanted { .Capture } else { .Null }, stderr: if wanted { .Capture } else { .Null }, own_group: true, reset_sigpipe: true }
@@ -208,14 +217,14 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
         let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
         let known: Option<Plugin> = .None
         for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
-        found.push(known ?? inspect(path, modified))
+        found.push(known ?? inspect(all.helper, path, modified))
     }
     all.loaded = move found
 }
 
-priv fn inspect(path: str, modified: i64) -> Plugin needs { std.sys.Process } {
+priv fn inspect(helper: str, path: str, modified: i64) -> Plugin needs { std.sys.Process, std.sys.Fs } {
     let p = Plugin { path: path.clone(), modified, commands: [] }
-    try { p.commands = decode_commands(unpack(ask_plugin(path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes, mut p.trees)? } catch { PluginFault { why } => p.problem = why }
+    try { p.commands = decode_commands(unpack(ask_plugin(helper, path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes, mut p.trees)? } catch { PluginFault { why } => p.problem = why }
     p
 }
 
@@ -237,13 +246,13 @@ pub fn Plugins.shared(all: Plugins, name: str) -> str {
 
 /// Runs `command` in the plugin that has it, the first if several do. `input` is what to tell it. `None` if no plugin does.
 pub fn Plugins.run(all: Plugins, command: str, input: Vec<str>) -> Option<Vec<Action>>
-    needs { std.sys.Process } fails { PluginFault }
+    needs { std.sys.Process, std.sys.Fs } fails { PluginFault }
 {
     for i in 0..all.loaded.len() {
         let has = false
         for c in all.loaded[i].commands { if c.name == command { has = true } }
         if !has { continue }
-        return .Some(decode_actions(unpack(ask_plugin(all.loaded[i].path, "run", pack(input), PLUGIN_TIMEOUT_NS)?)?)?)
+        return .Some(decode_actions(unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), PLUGIN_TIMEOUT_NS)?)?)?)
     }
     .None
 }
@@ -329,7 +338,7 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
         for l in text.split("\n") { lines.push("$l"); input.push("$l") }
         let out: Vec<Tone> = []
         try {
-            let answers = unpack(ask_plugin(all.loaded[i].path, "run", pack(input), TONES_TIMEOUT_NS)?)?
+            let answers = unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), TONES_TIMEOUT_NS)?)?
             if answers.len() != lines.len() { fail PluginFault { why: "it returned ${answers.len()} lines for ${lines.len()}" } }
             for k in 0..lines.len() {
                 let given = std.bytes.of_str(answers[k])
@@ -387,7 +396,7 @@ pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.P
         let raw = e.text()
         let text = lossy(raw)
         let found: Vec<(u64, u64, str)> = []
-        for line in unpack(ask_plugin(p.path, "run", pack(["parts", text.clone()]), PLUGIN_TIMEOUT_NS)?)? { found.push(decode_part(line, text)?) }
+        for line in unpack(ask_plugin(all.helper, p.path, "run", pack(["parts", text.clone()]), PLUGIN_TIMEOUT_NS)?)? { found.push(decode_part(line, text)?) }
         if text.len() != raw.len() {
             // Where each byte of the text is in the file, as one that isn't UTF-8 became three.
             let own: Vec<u64> = []

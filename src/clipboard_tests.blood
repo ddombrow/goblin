@@ -8,7 +8,7 @@ priv fn in_file(path: str) -> Clipboard {
 /// Presses `keys` as the main loop does.
 priv fn press_all(mut e: Editor, mut c: Clipboard, keys: str) needs { std.sys.Process, std.sys.Fs } {
     let d = Disk {}
-    let plugins = Plugins.new("/nothing")
+    let plugins = Plugins.new("/nothing", "")
     let grammar = Grammar { dir: "" }
     for k in parse_keys(keys) {
         e.key(k)
