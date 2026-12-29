@@ -10,6 +10,7 @@ priv fn drawn(text: str, ranges: Vec<Range>, cols: u64, rows: u64) -> terminal.G
 priv fn shown(mut e: Editor, cols: u64, rows: u64, tones: Vec<Tone>) -> terminal.Grid {
     let g = terminal.new_grid(cols, rows)
     e.fit(rows)
+    e.fit_columns(cols)
     draw(mut g, e, tones, sixteen())
     g
 }
@@ -81,10 +82,10 @@ test "drawing tabs, wide and control characters" {
 test "scrolling sideways to the cursor" {
     // Room for ten cells of text.
     let g = drawn("0123456789abcdef\n", [Range.new(12, 13)], 15, 3)
-    assert row_of(g, 0) == "   1 3456789abc" && g.cursor_col == 14
+    assert row_of(g, 0) == "   1 89abcdef" && g.cursor_col == 9
     // Starting in the middle of a wide character, and of a tab.
-    assert row_of(drawn("\u{65e5}23456789a\n", [Range.new(11, 12)], 15, 3), 0) == "   1  23456789a"
-    assert row_of(drawn("\t456789abc\n", [Range.new(7, 8)], 15, 3), 0) == "   1    456789a"
+    assert row_of(drawn("\u{65e5}23456789a\n", [Range.new(6, 7)], 15, 3), 0) == "   1  23456789a"
+    assert row_of(drawn("\t456789abc\n", [Range.new(2, 3)], 15, 3), 0) == "   1    456789a"
 }
 
 test "scrolling keeps lines around the cursor" {
@@ -198,4 +199,25 @@ test "picking a theme, which is there next time" {
         std.sys.Fs.write("/c/goblin/theme", std.bytes.of_str("purple"))?
         assert read_theme("/c/goblin/theme") == "forest"
     }
+}
+
+test "long lines slide, and zm puts the cursor in the middle" {
+    // 20 columns for the text, of which 5 are kept on either side.
+    let text = "0123456789".repeat(10)
+    let e = Editor.new(std.bytes.of_str("$text\nab\n"))
+    for (keys, left) in [("", 0u64), ("14l", 0), ("l", 1), ("9l", 10), ("9h", 10), ("h", 9), ("zm", 4), ("31l", 31), ("zm", 35), ("zm", 35), ("/45<ret>", 41), ("j", 0), ("zm", 0), ("k", 41)] {
+        e.keys(keys)
+        let g = shown(mut e, 25, 5, [])
+        assert "$keys ${e.left}" == "$keys $left"
+        if e.main_line() == 0 { assert g.cursor_col == 5 + e.main_column() - e.left }
+    }
+    // Too narrow for that much, and going back after a search that was given up.
+    let _ = shown(mut e, 8, 5, [])
+    assert e.main_column() - e.left == 1
+    let was = e.left
+    e.keys("/9012")
+    let _ = shown(mut e, 8, 5, [])
+    assert e.left != was
+    e.keys("<esc>")
+    assert e.left == was
 }

@@ -12,6 +12,21 @@ pub fn Editor.fit(mut e: Editor, rows: u64) {
     if line + margin + 1 > e.top + e.height { e.top = line + margin + 1 - e.height }
 }
 
+/// The same sideways, for a screen of `cols`.
+pub fn Editor.fit_columns(mut e: Editor, cols: u64) {
+    let all = std.num.max(cols, 2)
+    e.width = all - std.num.min(e.gutter(), all - 1)
+    let col = e.main_column()
+    // One less on the left, so there's always a column between the two.
+    let before = std.num.min(MARGIN, (e.width - 1) / 2)
+    let after = std.num.min(MARGIN, e.width / 2)
+    if col + after + 1 > e.left + e.width { e.left = col + after + 1 - e.width }
+        else if col < e.left + before { e.left = if col > before { col - before } else { 0 } }
+}
+
+/// The column of the main cursor, counting from 0.
+pub fn Editor.main_column(e: Editor) -> u64 { column_of(e.store, e.root, e.selection.main().cursor(e.store, e.root), e.tab) }
+
 /// How many lines to keep on screen above and below the cursor.
 pub fn Editor.margin(e: Editor) -> u64 { std.num.min(MARGIN, if e.height > 0 { (e.height - 1) / 2 } else { 0 }) }
 
@@ -26,7 +41,7 @@ pub fn Editor.gutter(e: Editor) -> u64 { std.num.max("${e.store.lines(e.root)}".
 /// Which bytes of the text are on screen.
 pub fn Editor.visible(e: Editor) -> (u64, u64) { (e.store.line_start(e.root, e.top), e.store.line_start(e.root, e.top + e.height)) }
 
-/// Draws what `fit` put on screen. `tones` is for the bytes that `visible` gives.
+/// Draws what `fit` and `fit_columns` put on screen. `tones` is for the bytes that `visible` gives.
 pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
     let cols = g.cols
     let rows = g.rows
@@ -35,10 +50,8 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
     if rows < 2 || cols < 4 { return }
     let gutter = std.num.min(e.gutter(), cols - 1)
     let width = cols - gutter
-    let main = e.selection.main()
-    let cursor = main.cursor(e.store, e.root)
-    let cursor_col = column_of(e.store, e.root, cursor, e.tab)
-    let left = if cursor_col >= width { cursor_col + 1 - width } else { 0 }
+    let cursor_col = e.main_column()
+    let left = e.left
     let main_line = e.main_line()
     let next_range = 0u64
     let (seen_from, _) = e.visible()

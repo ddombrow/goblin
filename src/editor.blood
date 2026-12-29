@@ -26,9 +26,9 @@ pub struct Editor {
     /// The command or pattern being typed, and what it's for.
     pub prompt: Option<str> = .None
     pub asking: Ask = .Command
-    /// While a pattern is typed: the register for it, the selections and first line to go back to, and the text.
+    /// While a pattern is typed: the register for it, the selections, first line and first column to go back to, and the text.
     priv asked_register: str = ""
-    priv asked_from: Option<(Selection, u64)> = .None
+    priv asked_from: Option<(Selection, u64, u64)> = .None
     priv asked_text: Vec<u8> = []
     /// The register with the last pattern.
     priv last_search: str = "/"
@@ -40,6 +40,9 @@ pub struct Editor {
     /// The first line on screen, and how many fit.
     pub top: u64 = 0
     pub height: u64 = 24
+    /// The first column on screen, and how many fit.
+    pub left: u64 = 0
+    pub width: u64 = 80
     pub count: u64 = 0
     pub prefix: str = ""
     /// After `Z`, keys are for the view until Esc.
@@ -423,6 +426,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .HalfUp => e.scroll(std.num.max(e.height / 2, 1) * n, true)
         .HalfDown => e.scroll(std.num.max(e.height / 2, 1) * n, false)
         .ViewTop => e.top = e.main_line()
+        .ViewMiddle => { let c = e.main_column(); e.left = if c > e.width / 2 { c - e.width / 2 } else { 0 } }
         .ViewCenter => { let l = e.main_line(); e.top = if l > e.height / 2 { l - e.height / 2 } else { 0 } }
         .ViewBottom => { let l = e.main_line(); e.top = if l + 1 > e.height { l + 1 - e.height } else { 0 } }
         .CommandLine => e.ask_for(.Command)
