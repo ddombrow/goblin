@@ -180,25 +180,17 @@ test "drawing in goblin's own colours" {
     assert theme_for("terminal", .Truecolor).text.bg == terminal.Color.Default
 }
 
-test "picking a theme, which is there next time" {
-    provide { std.sys.MemFs } {
-        assert read_theme("/c/goblin/theme") == "forest"
-        let e = Editor.new([])
-        e.command("theme terminal")
-        assert e.theme == "terminal" && e.status == "theme: terminal"
-        e.keep_theme("/c/goblin/theme")
-        assert read_theme("/c/goblin/theme") == "terminal"
-        e.command("theme purple")
-        assert e.theme == "terminal" && e.is_error && e.status == "no theme 'purple'; there are forest and terminal"
-        e.command("theme")
-        assert e.status == "the theme is terminal; there are forest and terminal"
-        let other = Editor.new([])
-        e.hand_over(mut other)
-        assert other.theme == "terminal"
-        // Whatever else may be in there.
-        std.sys.Fs.write("/c/goblin/theme", std.bytes.of_str("purple"))?
-        assert read_theme("/c/goblin/theme") == "forest"
-    }
+test "picking a theme" {
+    let e = Editor.new([])
+    e.command("theme terminal")
+    assert e.theme == "terminal" && e.status == "theme: terminal" && e.requests == [Request.KeepTheme]
+    e.command("theme purple")
+    assert e.theme == "terminal" && e.is_error && e.status == "no theme 'purple'; there are forest and terminal"
+    e.command("theme")
+    assert e.status == "the theme is terminal; there are forest and terminal"
+    let other = Editor.new([])
+    e.hand_over(mut other)
+    assert other.theme == "terminal"
 }
 
 test "long lines slide, and zm puts the cursor in the middle" {

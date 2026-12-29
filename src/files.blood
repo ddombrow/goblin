@@ -70,6 +70,8 @@ pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool nee
         if path != e.path {
             // The new name may have unsaved work of its own, and the old one's stays with it.
             e.path = path.clone()
+            e.chosen_language = .None
+            e.fit_language()
             d.leftover = std.sys.Fs.exists(recovery_path(path)) catch { std.sys.IoError { .. } => false }
         }
         e.saved = e.root

@@ -14,10 +14,25 @@ FILES = ["movement.rs", "commands.rs", "commands/insert.rs", "commands/movement.
          "commands/reverse_selection_contents.rs", "commands/rotate_selection_contents.rs"]
 # Cases whose keys match need a feature that isn't here yet.
 SKIP = [
-    (r"^:lang|^<C-c>", "needs per-language settings"),
-    (r"^:(?!indent)", "needs that typed command"),
+    (r"<C-c>$", "needs a plugin"),
+    (r"^:lang \w+<ret>J$", "needs comments to go on"),
+    (r"^:(?!indent|lang)", "needs that typed command"),
     (r"^[|!]|^<A-!>", "needs shell commands"),
 ]
+
+# And those where the keys don't tell, by where they are.
+SKIP_AT = {
+    "commands.rs:590": "needs to know what ends a block",
+    "commands/insert.rs:190": "needs comments to go on",
+    "commands/insert.rs:206": "needs comments to go on",
+    "commands/insert.rs:220": "needs comments to go on",
+    "commands/insert.rs:250": "needs comments to go on",
+    "commands/insert.rs:438": "needs comments to go on",
+    "commands/insert.rs:498": "needs comments to go on",
+    "commands/insert.rs:515": "needs comments to go on",
+    "commands/insert.rs:540": "needs comments to go on",
+    "commands/insert.rs:563": "needs comments to go on",
+}
 
 def unescape(s):
     out, i = [], 0
@@ -67,6 +82,6 @@ for f in FILES:
     src = open(os.path.join(base, f)).read()
     for line, (a, keys, b) in triples(src):
         name = f"{f}:{line}"
-        why = next((w for pat, w in SKIP if re.search(pat, keys)), None)
+        why = SKIP_AT.get(name) or next((w for pat, w in SKIP if re.search(pat, keys)), None)
         if why: print(f"@skip({lit(why)})")
         print(f'test "helix {name} {lit(keys)[1:-1]}" {{ helix_case({lit(a)}, {lit(keys)}, {lit(b)}) }}')

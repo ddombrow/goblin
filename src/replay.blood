@@ -12,12 +12,14 @@ pub struct Insertion { cmd: Cmd, typed: Vec<Input> }
 /// A macro being recorded: the register it's for, and what has been typed.
 pub struct Recording { pub register: str, typed: Vec<Input> }
 
-/// A macro being played, `left` more times after this one.
-pub struct Playing { register: str, typed: Vec<Input>, at: u64, left: u64 }
+/// A macro being played, `left` more times after this one, and the steps to do after it.
+pub struct Playing { register: str, typed: Vec<Input>, at: u64, left: u64, then: Vec<Step> }
 
 /// Around pasted text in a macro, where Helix has no way to say it.
 priv const PASTE: str = "paste"
 priv const PASTED: str = "/paste"
+/// In place of a register, for keys that a key in the settings presses.
+priv const FOR_KEY: str = "the settings"
 
 /// Something typed.
 pub fn Editor.input(mut e: Editor, x: Input) {
@@ -31,11 +33,12 @@ pub fn Editor.paste_text(mut e: Editor, text: str) { e.input(.Paste { text: text
 /// Does what `x` is for, whether it was typed or is played.
 priv fn Editor.take(mut e: Editor, x: Input) {
     let inserting = e.mode == .Insert && e.prompt is .None
+    e.is_new_insert = false
     match x {
         .Key { key } => e.press(key)
         .Paste { text } => e.put_text(text)
     }
-    if inserting { e.last_insert.typed.push(x.clone()) }
+    if inserting && !e.is_new_insert { e.last_insert.typed.push(x.clone()) }
 }
 
 /// Presses `s`, in Helix's notation, playing any macros it starts.
@@ -53,6 +56,8 @@ pub fn Editor.repeat_insert(mut e: Editor, n: u64) {
     if cmd == .Nothing { return }
     // It puts in what was pasted before, not what has been copied since.
     e.has_clipboard = true
+    // What's left to do after this isn't for the keys in it.
+    let after = std.mem.replace(mut e.steps, [])
     for _ in 0..n {
         // The count and register were for this command, not that one.
         e.count = 0
@@ -64,8 +69,11 @@ pub fn Editor.repeat_insert(mut e: Editor, n: u64) {
                 .Paste { text } => e.put_text(text)
             }
         }
+        // It may have been stopped without a key.
+        if e.mode == .Insert { e.leave_all() }
     }
     e.has_clipboard = false
+    e.steps = move after
 }
 
 priv fn Editor.macro_register(e: Editor) -> str { if e.register == "\"" { "@" } else { e.register.clone() } }
@@ -80,7 +88,7 @@ pub fn Editor.record(mut e: Editor) {
     }
     let done = std.mem.replace(mut e.recording, [])
     // All but the key that ends it, which isn't there if a macro did.
-    if !e.is_playing() { done[0].typed.truncate(std.num.max(done[0].typed.len(), 1) - 1) }
+    if e.playing.len() == 0 { done[0].typed.truncate(std.num.max(done[0].typed.len(), 1) - 1) }
     e.keep(done[0].register.clone(), [std.bytes.of_str(write_macro(done[0].typed))])
     e.say("recorded to register '${done[0].register}'")
 }
@@ -92,15 +100,24 @@ pub fn Editor.start_macro(mut e: Editor) {
     let values = (e.registers.get(register) ?? { e.complain("there's no macro in register '$register'"); return }).clone()
     if values.len() != 1 { e.complain("register '$register' has ${values.len()} texts in it, not a macro"); return }
     let typed = read_macro(lossy(values[0])) ?? { e.complain("what's in register '$register' isn't a macro"); return }
-    e.playing.push(Playing { register: move register, typed: move typed, at: 0, left: std.num.max(e.count, 1) - 1 })
+    e.playing.push(Playing { register: move register, typed: move typed, at: 0, left: std.num.max(e.count, 1) - 1, then: std.mem.replace(mut e.steps, []) })
 }
 
-pub fn Editor.is_playing(e: Editor) -> bool { e.playing.len() > 0 }
+/// Plays what a key in the settings stands for, as many times as the count says. Helix leaves the count out.
+pub fn Editor.press_for(mut e: Editor, typed: Vec<Input>) {
+    for p in e.playing { if p.register == FOR_KEY { e.complain("a key that presses other keys can't be pressed by one"); return } }
+    e.playing.push(Playing { register: FOR_KEY.clone(), typed: typed.clone(), at: 0, left: std.num.max(e.count, 1) - 1, then: [] })
+}
+
+/// Whether there's more to do before the next key: a macro, or the rest of what a key stands for.
+pub fn Editor.is_playing(e: Editor) -> bool { e.playing.len() > 0 || (e.steps.len() > 0 && !e.is_waiting()) }
+/// Whether it's a macro, which can go on for long, so that `Ctrl-c` should stop it.
+pub fn Editor.is_in_macro(e: Editor) -> bool { e.playing.len() > 0 }
 
 /// Stops playing, and leaves whatever the macro was in the middle of.
 pub fn Editor.stop_playing(mut e: Editor) {
     e.playing = []
-    while e.prompt is .Some(_) || e.wait != .None || e.prefix != "" || e.is_sticky || e.mode == .Insert { e.take(.Key { key: named_key("esc") }) }
+    e.leave_all()
     e.count = 0
     e.register = "\""
     e.complain("stopped the macro")
@@ -115,9 +132,18 @@ pub fn interruption(ahead: Vec<Input>, at: u64) -> Option<u64> {
 /// Does the next thing in the macro that's playing. One only ends after its last key has done its work, so that key
 /// can't start it again.
 pub fn Editor.play(mut e: Editor) {
+    if e.steps.len() > 0 && !e.is_waiting() {
+        e.do_steps()
+        if e.mode != .Insert && e.steps.len() == 0 { e.commit() }
+        return
+    }
     let top = e.playing.len() - 1
     if e.playing[top].at == e.playing[top].typed.len() {
-        if e.playing[top].left == 0 || e.playing[top].at == 0 { e.playing.truncate(top); return }
+        if e.playing[top].left == 0 || e.playing[top].at == 0 {
+            for x in std.mem.replace(mut e.playing[top].then, []) { e.steps.push(x.clone()) }
+            e.playing.truncate(top)
+            return
+        }
         e.playing[top].left -= 1
         e.playing[top].at = 0
     }
@@ -132,6 +158,9 @@ pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
     to.last_search = e.last_search.clone()
     to.last_find = e.last_find
     to.theme = e.theme.clone()
+    to.settings = std.mem.replace(mut e.settings, Settings {})
+    to.fit_language()
+    to.steps = std.mem.replace(mut e.steps, [])
     to.last_insert = Insertion { cmd: e.last_insert.cmd, typed: std.mem.replace(mut e.last_insert.typed, []) }
     to.recording = std.mem.replace(mut e.recording, [])
     to.playing = std.mem.replace(mut e.playing, [])
@@ -190,7 +219,7 @@ pub fn read_macro(text: str) -> Option<Vec<Input>> {
 }
 
 /// The key called `name`, which may have its modifiers in any order. `None` if there's none.
-priv fn full_key(name: str) -> Option<Key> {
+pub fn full_key(name: str) -> Option<Key> {
     let cut = 0u64
     let ctrl = false
     let alt = false
@@ -201,15 +230,18 @@ priv fn full_key(name: str) -> Option<Key> {
     }
     let base = named_key(name[cut..name.len()].clone())
     if name.len() == cut || (base.text == "" && !is_special(base.name)) || (base.name != "space" && !is_special(base.name) && char_count(std.bytes.of_str(base.name)) > 1) { return .None }
-    // A character has any shift in it already.
-    if !is_special(base.name) { shift = false }
+    // A character has any shift in it already, though Helix also takes `S-r` for `R`. With Ctrl it's lost on the way.
+    if !is_special(base.name) {
+        if shift && !ctrl && base.name.len() == 1 && base.name.byte(0) >= 'a' && base.name.byte(0) <= 'z' { base = named_key(base.name.upper()) }
+        shift = false
+    }
     let prefix = "${if ctrl { "C-" } else { "" }}${if alt { "A-" } else { "" }}${if shift { "S-" } else { "" }}"
     .Some(Key { name: "$prefix${base.name}", text: if ctrl || alt { "" } else { base.text } })
 }
 
 priv fn is_special(name: str) -> bool {
     match name {
-        "ret" | "esc" | "tab" | "del" | "up" | "down" | "left" | "right" | "home" | "end" | "backspace" | "pageup" | "pagedown" => true
-        _ => false
+        "ret" | "esc" | "tab" | "del" | "up" | "down" | "left" | "right" | "home" | "end" | "backspace" | "pageup" | "pagedown" | "ins" => true
+        _ => name.len() > 1 && name.byte(0) == 'F' && (std.num.parse_u64(name[1..name.len()]) ?? 0) > 0
     }
 }

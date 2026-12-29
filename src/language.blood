@@ -1,0 +1,121 @@
+/// Which language a file is in, and how that's indented.
+namespace goblin
+
+/// `indent` is what one level of indentation inserts.
+@derive(Eq, Show)
+pub struct Language { pub name: str, pub indent: str, pub tab: u64 }
+
+/// From Helix's `languages.toml`: the name, spaces to a level (0 for a tab), how wide a tab is, and then endings, and
+/// whole file names after a `=`. Where it differs: `.h` is C, as goblin has a grammar for that, and Blood and Roc are ours.
+priv const LANGUAGES: [str; 63] = [
+    "blood 4 4 blood",
+    "roc 0 4 roc",
+    "c 2 2 c h",
+    "cpp 2 2 cc hh c++ cpp hpp ipp tpp cxx hxx ixx txx ino C H cu cuh cppm h++ ii inl",
+    "go 0 4 go",
+    "json 2 2 json arb ipynb geojson gltf webmanifest =flake.lock =.babelrc =.bowerrc =.jscrc js.map ts.map css.map =.jslintrc jsonl =.vuerc =composer.lock =.watchmanconfig avsc ldtk ldtkl =.swift-format sublime-build sublime-color-scheme sublime-commands sublime-completions sublime-keymap sublime-macro sublime-menu sublime-mousemap sublime-project sublime-settings sublime-theme sublime-workspace code-workspace =devenv.lock =devbox.lock =manifest.lock =deno.lock tfstate",
+    "javascript 2 2 js mjs cjs rules es6 pac gs =.node_repl_history =jakefile",
+    "jsx 2 2 jsx",
+    "typescript 2 2 ts mts cts",
+    "tsx 2 2 tsx",
+    "python 4 4 py pyi py3 pyw ptl rpy cpy ipy pyt =.python_history =.pythonstartup =.pythonrc",
+    "rust 4 4 rs",
+    "ruby 2 2 rb rake irb gemspec rabl jbuilder jb podspec rjs rbi rbs =rakefile =gemfile =Rakefile =Gemfile =Podfile =Vagrantfile =Brewfile =Guardfile =Capfile =Cheffile =Hobofile =Appraisals =Rantfile =Berksfile =Berksfile.lock =Thorfile =Puppetfile =Fastfile =Appfile =Deliverfile =Matchfile =Scanfile =Snapfile =Gymfile =.irbrc =.simplecov",
+    "java 2 2 java jav pde",
+    "kotlin 4 4 kt kts",
+    "c-sharp 0 4 cs csx cake",
+    "swift 2 2 swift swiftinterface",
+    "zig 4 4 zig zon",
+    "lua 2 2 lua rockspec",
+    "bash 2 2 sh bash ash dash ksh mksh zsh zshenv zlogin zlogout zprofile zshrc eclass ebuild bazelrc Renviron zsh-theme cshrc tcshrc bashrc_Apple_Terminal zshrc_Apple_Terminal =.tmux.conf =tmux.conf =.sh_history =.bash_history =.bash_login =.bash_logout =.bash_profile =.bashrc =.profile =.zshenv =.zlogin =.zlogout =.zprofile =.zshrc =.zimrc =APKBUILD =.bash_aliases =bash_completion =.Renviron =.xprofile =.xsession =.xsessionrc =.yashrc =.yash_profile =.hushlogin =.xinitrc =xinitrc =.xserverrc =xserverrc =direnvrc",
+    "fish 4 4 fish",
+    "toml 2 2 toml =pdm.lock =poetry.lock =Cargo.lock =uv.lock =containers.conf =mounts.conf =policy.conf =registries.conf =storage.conf =staticcheck.conf",
+    "yaml 2 2 yml yaml =.prettierrc =.clangd =.clang-format =.clang-tidy =yarn.lock sublime-syntax bu =.stylelintrc =.puppeteerrc",
+    "html 2 2 html htm shtml xhtml xht jsp asp aspx jshtm volt rhtml cshtml",
+    "css 2 2 css",
+    "scss 2 2 scss",
+    "xml 2 2 xml svg plist xsd xsl rng rss atom xaml csproj.user storyboard xib ui",
+    "svelte 2 2 svelte",
+    "vue 2 2 vue",
+    "markdown 2 2 md livemd markdown mdx mkd mkdn mdwn mdown markdn mdtxt mdtext workbook =PULLREQ_EDITMSG",
+    "latex 0 4 tex dtx ins sty cls Rd bbx cbx",
+    "typst 2 2 typst typ",
+    "make 0 4 =Makefile =makefile make mk mak =GNUmakefile =OCamlMakefile",
+    "cmake 2 2 cmake =CMakeLists.txt",
+    "just 4 4 just =justfile =Justfile =.justfile =.Justfile",
+    "dockerfile 2 4 Dockerfile dockerfile Containerfile containerfile =Dockerfile =dockerfile =Containerfile =containerfile",
+    "hcl 2 2 hcl tf nomad",
+    "nix 2 2 nix",
+    "sql 4 4 sql dsql",
+    "haskell 2 2 hs hs-boot hsc",
+    "ocaml 2 2 ml",
+    "elm 4 4 elm",
+    "elixir 2 2 ex exs =mix.lock",
+    "erlang 4 4 erl hrl app =rebar.config =rebar.lock",
+    "gleam 2 2 gleam",
+    "clojure 2 2 clj cljs cljc clje cljr cljx edn boot",
+    "scheme 2 2 ss scm sld",
+    "scala 2 2 scala sbt sc",
+    "dart 2 2 dart",
+    "julia 4 4 jl",
+    "r 2 2 r R =.Rprofile =Rprofile.site =.RHistory =.radian_profile",
+    "perl 2 2 pl pm t psgi raku rakumod rakutest rakudoc nqp p6 pl6 pm6 =latexmkrc =.latexmkrc",
+    "php 4 4 php inc php4 php5 phtml ctp",
+    "nim 2 2 nim nims nimble",
+    "odin 0 4 odin",
+    "d 4 4 d dd",
+    "crystal 2 2 cr",
+    "fortran 4 4 f for f90 f95 f03 F F90 F95 F03",
+    "vim 0 4 vim =.vimrc =.nvimrc =.exrc",
+    "ini 0 4 ini desktop =mimeapps.list =.editorconfig =.npmrc =hgrc =npmrc =rclone.conf properties cfg directory =.wslconfig =.buckconfig =.buckconfig.local",
+    "protobuf 2 2 proto",
+    "diff 2 2 diff patch rej",
+    "git-commit 4 4 =COMMIT_EDITMSG =MERGE_MSG =TAG_EDITMSG",
+]
+
+pub fn language_named(name: str) -> Option<Language> {
+    for line in LANGUAGES {
+        if !line.starts_with("$name ") { continue }
+        let parts: Vec<str> = []
+        for p in line.split(" ") { parts.push("$p") }
+        let spaces = std.num.parse_u64(parts[1]) ?? 0
+        return .Some(Language { name: name.clone(), indent: if spaces == 0 { "\t" } else { " ".repeat(spaces) }, tab: std.num.parse_u64(parts[2]) ?? 4 })
+    }
+    .None
+}
+
+priv fn file_name(path: str) -> str {
+    let start = try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 }
+    path[start..path.len()].clone()
+}
+
+/// Whether the file called `name` is what `pattern` is for: an ending, or a whole name after a `=`.
+priv fn is_for(name: str, pattern: str) -> bool {
+    if pattern.len() > 0 && pattern.byte(0) == '=' { return name == pattern[1..pattern.len()] }
+    name.len() > pattern.len() && name.byte(name.len() - pattern.len() - 1) == '.' && name.ends_with(pattern)
+}
+
+pub fn is_one_of(path: str, patterns: Vec<str>) -> bool {
+    let name = file_name(path)
+    for p in patterns { if is_for(name, p) { return true } }
+    false
+}
+
+/// The name of the language of the file at `path`, going by its name. "" if goblin doesn't know.
+pub fn language_of(path: str) -> str {
+    let name = file_name(path)
+    if name == "" { return "" }
+    for line in LANGUAGES {
+        let at = 0u64
+        for p in line.split(" ") {
+            if at > 2 && is_for(name, p) { return line[0..line.find(" ") ?? 0].clone() }
+            at += 1
+        }
+    }
+    ""
+}
+
+/// The grammar for a language, "" if goblin doesn't come with one.
+pub fn grammar_of(language: str) -> str {
+    match language { "blood" | "c" | "go" | "json" | "javascript" => language.clone(), "jsx" => "javascript", _ => "" }
+}

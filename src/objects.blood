@@ -207,4 +207,4 @@ pub fn Known.only_code(k: Known, text: [u8]) -> Vec<u8> {
     out
 }
 
-pub fn Editor.is_code(e: Editor) -> bool { language_of(e.path) != "" || e.known.has_tree }
+pub fn Editor.is_code(e: Editor) -> bool { grammar_of(e.language()) != "" || e.known.has_tree }

@@ -75,7 +75,7 @@ test "opening again" {
         let plugins = Plugins.new("/nothing", "")
         let grammar = Grammar { dir: "" }
         let clipboard = Clipboard {}
-        let .Some(x) = load_syntax("runtime/grammars", path)? else { return }
+        let .Some(x) = load_syntax("runtime/grammars", language_of(path))? else { return }
         x.update(e)
         assert letters(x.tones(0, 6)) == "ttt..."
         e.keys("xy")

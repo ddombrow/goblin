@@ -66,19 +66,6 @@ pub struct Syntax {
     priv shown_of: Option<(u64, u64)> = .None
 }
 
-/// The grammar for a file, by its name.
-pub fn language_of(path: str) -> str {
-    let dot = path.rfind(".") ?? path.len()
-    match path[dot..path.len()] {
-        ".blood" => "blood"
-        ".c" | ".h" => "c"
-        ".go" => "go"
-        ".json" => "json"
-        ".js" | ".mjs" | ".cjs" | ".jsx" => "javascript"
-        _ => ""
-    }
-}
-
 priv fn is_a(capture: str, kind: str) -> bool { capture == kind || capture.starts_with("$kind.") }
 
 /// A query's name for a piece of syntax, such as `keyword.control.return`, as one of our few colours.
@@ -97,9 +84,9 @@ pub fn tone_of(capture: str) -> Tone {
 
 priv fn key() -> std.crypto.SipKey { let zero: [u8; 16] = [0; 16]; std.crypto.SipKey.from_bytes(zero) }
 
-/// Loads the grammar for `path` from `dir`. `None` if there isn't one; fails with why if it's bad.
-pub fn load_syntax(dir: str, path: str) -> Option<Syntax> needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
-    let name = language_of(path)
+/// Loads the grammar for `language` from `dir`. `None` if there isn't one; fails with why if it's bad.
+pub fn load_syntax(dir: str, language: str) -> Option<Syntax> needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
+    let name = grammar_of(language)
     if name == "" || !std.sys.Fs.exists("$dir/$name.bstb")? { return .None }
     let lang = tree_sitter.load_language(std.sys.Fs.read("$dir/$name.bstb")?)?
     let parser = tree_sitter.parser_new()

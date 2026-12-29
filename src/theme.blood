@@ -83,28 +83,14 @@ pub fn theme_for(name: str, depth: terminal.ColorDepth) -> Theme {
     if name != "terminal" && (depth == .Truecolor || depth == .C256) { forest() } else { sixteen() }
 }
 
+pub fn is_theme(name: str) -> bool { THEMES[0] == name || THEMES[1] == name }
+pub fn theme_names() -> str { "${THEMES[0]} and ${THEMES[1]}" }
+
 /// Changes to the theme `name`, or says which there are.
 pub fn Editor.pick_theme(mut e: Editor, name: str) {
-    let known = false
-    for t in THEMES { if t == name { known = true } }
-    if known { e.theme = name.clone(); e.say("theme: $name") }
-        else if name == "" { e.say("the theme is ${e.theme}; there are ${THEMES[0]} and ${THEMES[1]}") }
-        else { e.complain("no theme '$name'; there are ${THEMES[0]} and ${THEMES[1]}") }
-}
-
-/// The theme that was picked last, which is all there is in the file at `path`.
-pub fn read_theme(path: str) -> str needs { std.sys.Fs } {
-    let name = try { lossy(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => "" }
-    for t in THEMES { if t == name.trim() { return t.clone() } }
-    THEMES[0].clone()
-}
-
-/// Keeps it for next time.
-pub fn Editor.keep_theme(mut e: Editor, path: str) needs { std.sys.Fs } {
-    try {
-        std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
-        std.sys.Fs.write(path, std.bytes.of_str("${e.theme}\n"))?
-    } catch { std.sys.IoError { kind, .. } => e.complain("theme: ${e.theme}, but it couldn't be kept in $path: ${why(kind)}") }
+    if is_theme(name) { e.theme = name.clone(); e.say("theme: $name"); e.requests.push(.KeepTheme) }
+        else if name == "" { e.say("the theme is ${e.theme}; there are ${theme_names()}") }
+        else { e.complain("no theme '$name'; there are ${theme_names()}") }
 }
 
 pub fn Theme.ink(t: Theme, tone: Tone) -> terminal.Color {

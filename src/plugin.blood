@@ -334,12 +334,10 @@ priv fn tone_letter(c: u8) -> Tone {
 /// The tone of each byte of `raw`, which is whole lines of the file, if a plugin has colours for
 /// it. Asks again only when the text or the plugin has changed.
 pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<Tone> needs { std.sys.Process, std.sys.Fs } {
-    let dot = e.path.rfind(".") ?? return []
-    let ending = e.path[dot + 1..e.path.len()].clone()
     all.refresh()
     let text = lossy(raw)
     for i in 0..all.loaded.len() {
-        if all.loaded[i].problem != "" || !all.loaded[i].syntaxes.contains(ending) { continue }
+        if all.loaded[i].problem != "" || !e.is_for_plugin(all.loaded[i].syntaxes) { continue }
         let wanted = "${all.loaded[i].path} ${all.loaded[i].modified} $text"
         if all.tones_of == wanted { return all.tones.clone() }
         let lines: Vec<str> = []
@@ -396,11 +394,9 @@ priv fn decode_part(line: str, text: str) -> (u64, u64, str) fails { PluginFault
 
 /// Makes `given` what the open file consists of, unless it already is. False if there's no plugin for files like it.
 pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
-    let dot = e.path.rfind(".") ?? return false
-    let ending = e.path[dot + 1..e.path.len()].clone()
     all.refresh()
     for p in all.loaded {
-        if !p.trees.contains(ending) { continue }
+        if !e.is_for_plugin(p.trees) { continue }
         let wanted = (p.path.clone(), p.modified, e.root, e.age)
         if all.given_of == .Some(wanted.clone()) { return true }
         let raw = e.text()

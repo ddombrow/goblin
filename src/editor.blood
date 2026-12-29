@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 } }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -77,6 +77,17 @@ pub struct Editor {
     /// The indent on this line was put there by us and nothing has been typed since.
     priv auto_indent: bool = false
     priv live: u64 = 0
+    pub settings: Settings = Settings {}
+    /// The language picked with `:lang`, "" for none. Otherwise it goes by the file's name.
+    pub chosen_language: Option<str> = .None
+    /// What's left to do of what a key in the settings stands for.
+    priv steps: Vec<Step> = []
+    /// The keys before this one in insert mode that may turn out to be the start of one in the settings.
+    priv held: Vec<Key> = []
+    /// Whether the character to find is for extending the selection, if that doesn't go by the mode.
+    priv find_extends: Option<bool> = .None
+    /// Whether the last key started an insert, which it then isn't part of.
+    priv is_new_insert: bool = false
     /// The name of the theme.
     pub theme: str = "forest"
     /// Goes up when text versions are renumbered, which makes numbers kept elsewhere stale.
@@ -89,7 +100,7 @@ pub fn Editor.new(text: [u8]) -> Editor {
     let start = Selection.single(Range.new(0, store.next_grapheme(root, 0)))
     let e = Editor { store: move store, root, selection: start.clone(), saved: root }
     e.history.push(Revision { root, before: start.clone(), after: move start, spans: [] })
-    e.indent = detect_indent(text)
+    e.indent = detect_indent(text) ?? "\t"
     if e.store.lines(root) > 1 {
         let end = e.store.line_end(root, 0)
         e.crlf = e.store.byte(root, end) == '\r'
@@ -97,26 +108,26 @@ pub fn Editor.new(text: [u8]) -> Editor {
     e
 }
 
-/// The indent the first indented line after an unindented one uses, else a tab.
-priv fn detect_indent(text: [u8]) -> str {
+/// The indent the first indented line after an unindented one uses.
+pub fn detect_indent(text: [u8]) -> Option<str> {
     let start = true
     let was_flush = false
     let i = 0u64
     while i < text.len() && i < 200000 {
         if start {
-            if text[i] == '\t' && was_flush { return "\t" }
+            if text[i] == '\t' && was_flush { return .Some("\t") }
             let n = 0u64
             while i + n < text.len() && text[i + n] == ' ' { n += 1 }
             let blank = i + n >= text.len() || text[i + n] == '\n' || text[i + n] == '\r'
             if !blank {
-                if was_flush && (n == 2 || n == 3 || n == 4 || n == 8) { return " ".repeat(n) }
+                if was_flush && (n == 2 || n == 3 || n == 4 || n == 8) { return .Some(" ".repeat(n)) }
                 was_flush = n == 0 && text[i] != '\t'
             }
         }
         start = text[i] == '\n'
         i += 1
     }
-    "\t"
+    .None
 }
 
 pub fn Editor.text(e: Editor) -> Vec<u8> { e.store.slice(e.root, 0, e.store.len(e.root)) }
@@ -232,7 +243,8 @@ pub fn Editor.press(mut e: Editor, k: Key) {
     e.status = ""
     e.is_error = false
     e.handle(k)
-    if e.mode != .Insert { e.commit() }
+    // All that a key stands for is one step to undo.
+    if e.mode != .Insert && e.steps.len() == 0 { e.commit() }
 }
 
 pub fn Editor.handle(mut e: Editor, k: Key) {
@@ -240,15 +252,19 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
     if wait != .None {
         e.wait = .None
         let typed = if k.name == "ret" { e.eol().clone() } else if k.name == "tab" { "\t" } else { k.text.clone() }
-        if typed == "" { e.surround_replace("") } else {
+        if typed == "" { e.stop_waiting() } else {
             match wait {
                 .Find { back, till } => {
                     let c = if k.name == "ret" { 10u32 } else { decode(std.bytes.of_str(typed)).code }
                     e.last_find = .Some((c, back, till, e.n()))
-                    e.find(c, back, till, e.n())
+                    let n = e.n()
+                    let extend = std.mem.replace(mut e.find_extends, .None)
+                    let modes = e.extend_as(extend)
+                    e.find(c, back, till, n)
+                    e.extend_done(modes)
                 }
                 .Replace => e.replace_chars(typed)
-                .Register => if k.text != "" { e.register = k.text.clone(); return }
+                .Register => if k.text != "" { e.register = k.text.clone(); if e.steps.len() == 0 { return } }
                 .InsertRegister => if k.text != "" { e.register = k.text.clone(); if !e.awaits_clipboard(.InsertRegister) { e.paste_at_cursor() } }
                 .Object { whole } => if k.text != "" { if k.text == "w" || k.text == "W" || k.text == "p" { e.select_object(k.text, whole) } else { e.look(.Object { what: k.text.clone(), whole }) } }
                 .Surround => e.surround(typed)
@@ -258,29 +274,117 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
                 .None => {}
             }
         }
-        e.count = 0
-        e.register = "\""
+        if e.steps.len() == 0 { e.count = 0; e.register = "\"" } else if !e.is_waiting() && e.requests.len() == 0 { e.do_steps() }
         return
     }
+    // Helix has the keys after `Z` apart from those after `z`, but the same ones by default.
+    let path = if e.prefix != "" { "${e.prefix} ${k.name}" } else if e.is_sticky { "Z ${k.name}" } else { k.name.clone() }
+    let bound = e.bound(path)
     if e.mode != .Insert && e.prefix == "" && k.name.len() == 1 {
         let c = k.name.byte(0)
-        if (c >= '1' && c <= '9') || (c == '0' && e.count > 0) {
+        if (c >= '1' && c <= '9' && (bound is .None || e.count > 0)) || (c == '0' && e.count > 0) {
             e.count = std.num.min(e.count * 10 + (c - '0').to_u64(), 100000000)
             return
         }
     }
     if k.name == "esc" && e.prefix == "" { e.is_sticky = false }
-    let cmd = lookup(e.mode, if e.is_sticky { "z" } else { e.prefix.clone() }, k.name)
-    e.prefix = ""
+    let before = std.mem.replace(mut e.prefix, "")
+    let held = std.mem.replace(mut e.held, [])
+    let cmd = lookup(e.mode, if e.is_sticky && before == "" { "z" } else { before.clone() }, k.name)
+    match bound {
+        // Unless it's for a menu that stays, which this only adds to.
+        .Some(.Menu) if cmd != .StickyView => {
+            e.prefix = path
+            if e.mode == .Insert { e.held = move held; e.held.push(k.clone()) }
+            return
+        }
+        .Some(.Steps { steps }) => {
+            for x in steps { e.steps.push(x.clone()) }
+            e.do_steps()
+            return
+        }
+        _ => {}
+    }
+    if held.len() > 0 {
+        // They weren't, so they're text after all, and this key starts afresh. In Helix it doesn't, and Esc is lost.
+        for x in held { if x.text != "" { e.insert_text(x.text) } }
+        e.handle(k)
+        return
+    }
     if cmd == .Prefix { e.prefix = k.name.clone(); return }
     if cmd == .Nothing {
         if e.mode == .Insert && k.text != "" { e.insert_text(k.text) }
-    } else {
-        let was = e.mode
-        e.run(cmd)
-        if was != .Insert && e.mode == .Insert { e.last_insert = Insertion { cmd, typed: [] } }
-    }
+    } else { e.start(cmd) }
     if e.wait == .None && cmd != .Register { e.count = 0; e.register = "\"" }
+}
+
+/// Runs a command for a key, and remembers it if that starts an insert.
+priv fn Editor.start(mut e: Editor, cmd: Cmd) {
+    let was = e.mode
+    e.find_extends = .None
+    e.run(cmd)
+    if was != .Insert && e.mode == .Insert { e.last_insert = Insertion { cmd, typed: [] }; e.is_new_insert = true }
+}
+
+/// Whether a command needs a key or a line from whoever is typing.
+pub fn Editor.is_waiting(e: Editor) -> bool { e.wait != .None || e.prompt is .Some(_) }
+
+/// Goes on without the key that was waited for, and without the steps after it.
+pub fn Editor.stop_waiting(mut e: Editor) {
+    e.wait = .None
+    e.find_extends = .None
+    e.steps = []
+    e.surround_replace("")
+}
+
+/// Leaves whatever is going on, without Esc, as that may be for something else in the settings.
+pub fn Editor.leave_all(mut e: Editor) {
+    if e.prompt is .Some(_) { e.go_back(); e.stop_asking(); e.prompt = .None }
+    e.stop_waiting()
+    e.let_go()
+    e.is_sticky = false
+    if e.mode == .Insert { e.run(.NormalMode) }
+    e.commit()
+}
+
+/// Does what's left of what a key stands for, up to something the main loop has to do before the next, or something
+/// that has to be typed first. Helix doesn't wait for that, so there `["find_next_char", "delete_selection"]` deletes
+/// before it finds.
+pub fn Editor.do_steps(mut e: Editor) {
+    let register = false
+    while e.steps.len() > 0 {
+        let step = e.steps.remove(0) ?? break
+        register = false
+        match step {
+            .Do { cmd, extend } => {
+                let modes = e.extend_as(extend)
+                e.start(cmd)
+                e.extend_done(modes)
+                if e.wait is .Find { .. } { e.find_extends = extend }
+                register = cmd == .Register
+            }
+            .Type { line } => e.command(line)
+            .Press { typed } => e.press_for(typed)
+        }
+        if e.requests.len() > 0 || e.is_waiting() { break }
+    }
+    if e.steps.len() == 0 && e.wait == .None && !register { e.count = 0; e.register = "\"" }
+}
+
+/// Goes to select mode for one command, or out of it, if `extend` says which. Returns the mode before and now.
+priv fn Editor.extend_as(mut e: Editor, extend: Option<bool>) -> (Mode, Mode) {
+    let was = e.mode
+    e.mode = match extend { .Some(true) => .Select, .Some(false) if was == .Select => .Normal, _ => was }
+    (was, e.mode)
+}
+
+/// Goes back, unless the command changed the mode itself.
+priv fn Editor.extend_done(mut e: Editor, modes: (Mode, Mode)) { if e.mode == modes.1 { e.mode = modes.0 } }
+
+/// Puts in the keys that were held back in case they were the start of one in the settings.
+pub fn Editor.let_go(mut e: Editor) {
+    for x in std.mem.replace(mut e.held, []) { if x.text != "" { e.insert_text(x.text) } }
+    e.prefix = ""
 }
 
 pub fn Editor.run(mut e: Editor, cmd: Cmd) {
@@ -288,6 +392,8 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
     let extend = e.mode == .Select
     let tab = e.tab
     if cmd != .Newline && cmd != .NormalMode && cmd != .OpenBelow && cmd != .OpenAbove { e.auto_indent = false }
+    // With keys of your own there may be changes since the last step, in insert mode or by the command before.
+    if cmd == .Undo || cmd == .Redo || cmd == .Earlier || cmd == .Later { e.commit() }
     match cmd {
         .Nothing | .Prefix | .AnswerAgain => {}
         .Left => e.each { s, t, r =>
@@ -1132,7 +1238,7 @@ priv fn Editor.delete_in_insert(mut e: Editor, forward: bool, f: (Store, u32, Ra
 priv fn Editor.prompt_key(mut e: Editor, k: Key) {
     let .Some(line) = std.mem.replace(mut e.prompt, .None) else { return }
     match k.name {
-        "esc" | "C-c" => { e.go_back(); e.stop_asking() }
+        "esc" | "C-c" => { e.go_back(); e.stop_asking(); e.steps = [] }
         "ret" => if e.asking == .Command { e.command(line) }
             else if line == "" && is_clipboard(e.asked_register) { e.requests.push(.Paste { register: e.asked_register.clone(), cmd: .AnswerAgain, count: 0 }) }
             else { e.answer(line) }
@@ -1140,7 +1246,7 @@ priv fn Editor.prompt_key(mut e: Editor, k: Key) {
             let cut = std.text.prev_grapheme(line, line.len())
             e.prompt = .Some(line[0..cut].clone())
             e.preview()
-        } else { e.go_back(); e.stop_asking() }
+        } else { e.go_back(); e.stop_asking(); e.steps = [] }
         "C-u" => { e.prompt = .Some(""); e.preview() }
         _ => { line.push(k.text); e.prompt = .Some(move line); if k.text != "" { e.preview() } }
     }
@@ -1167,6 +1273,9 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "o" | "open" | "e" | "edit" => if arg == "" { e.complain("open what?") } else { e.requests.push(.Open { path: move arg, force: false }) }
         "o!" | "open!" | "e!" | "edit!" => e.requests.push(.Open { path: move path, force: true })
         "theme" => e.pick_theme(arg)
+        "lang" | "set-language" => e.pick_language(arg)
+        "config-open" => e.requests.push(.OpenSettings)
+        "config-reload" => e.requests.push(.ReadSettings)
         "recover" => e.requests.push(.Recover { discard: false })
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {

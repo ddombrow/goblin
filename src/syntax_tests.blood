@@ -3,7 +3,7 @@ namespace goblin
 priv fn tones_of(name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
     let e = Editor.new(std.bytes.of_str(text))
     let out = ""
-    if load_syntax("runtime/grammars", name)? is .Some(found) {
+    if load_syntax("runtime/grammars", language_of(name))? is .Some(found) {
         let list: Vec<Syntax> = [found]
         list[0].update(e)
         out = letters(list[0].tones(0, text.len()))
@@ -64,8 +64,8 @@ priv fn keeps_up(name: str, text: [u8], seed: u64, edits: u64) needs { std.sys.F
     let e = Editor.new(text)
     let a: Vec<Syntax> = []
     let b: Vec<Syntax> = []
-    if load_syntax("runtime/grammars", name)? is .Some(x) { a.push(x) }
-    if load_syntax("runtime/grammars", name)? is .Some(x) { b.push(x) }
+    if load_syntax("runtime/grammars", language_of(name))? is .Some(x) { a.push(x) }
+    if load_syntax("runtime/grammars", language_of(name))? is .Some(x) { b.push(x) }
     a[0].update(e)
     let back = e.root
     for n in 0..edits {
