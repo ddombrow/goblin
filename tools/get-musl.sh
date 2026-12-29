@@ -1,0 +1,26 @@
+#!/bin/sh
+# Downloads musl, a small C library, and builds it into .tools/musl (10 seconds or so). Plugins on Linux are linked with it,
+# so that they need nothing from the system: goblin doesn't let them open any files, not even libraries.
+set -eu
+cd "$(dirname "$0")/.."
+version=1.2.6
+sum=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
+[ "$(uname -s)" = Linux ] || { echo "only Linux needs musl"; exit 0; }
+[ ! -e .tools/musl/lib/libc.a ] || { echo ".tools/musl is already there"; exit 0; }
+
+mkdir -p .tools
+tmp=$(cd "$(mktemp -d .tools/new.XXXXXX)" && pwd)
+trap 'rm -rf "$tmp"' EXIT
+curl -fL --progress-bar -o "$tmp/musl.tar.gz" "https://musl.libc.org/releases/musl-$version.tar.gz"
+got=$(sha256sum "$tmp/musl.tar.gz")
+[ "${got%% *}" = "$sum" ] || { echo "the download doesn't match its checksum, so it wasn't used" >&2; exit 1; }
+
+mkdir "$tmp/src"
+tar -xzf "$tmp/musl.tar.gz" -C "$tmp/src" --strip-components 1
+echo "building musl $version"
+(cd "$tmp/src" && CC=clang ./configure --prefix="$tmp/out" --disable-shared && make -j"$(nproc)" && make install) > "$tmp/log" 2>&1 ||
+    { tail -20 "$tmp/log" >&2; echo "musl couldn't be built" >&2; exit 1; }
+# What may be there has no library in it, or this would have stopped above.
+rm -rf .tools/musl
+mv "$tmp/out" .tools/musl
+echo "musl $version is in .tools/musl"

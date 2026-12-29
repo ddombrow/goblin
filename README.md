@@ -10,7 +10,8 @@ used on Linux (x86-64). On macOS its tests pass, but nobody has tried it yet.
 
 ## Getting started
 
-You need `clang`, `curl` and [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) (`roc` on your `PATH`).
+You need `clang`, `curl`, `make` (on Linux) and [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) (`roc`
+on your `PATH`).
 
 ```sh
 tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), once
@@ -67,10 +68,11 @@ These come with goblin:
 | `tidy.roc` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
 | `roc-syntax.roc` | Colours and syntax for Roc files |
 
-`plugins/build.sh` compiles the Roc to native code and links it with a small host written in Blood (`plugins/host`) into
-a program, which goblin starts afresh for each command. One that crashes, takes over two seconds or wants over 512 MB
-is stopped, and the text is left alone. Rebuild one (`plugins/build.sh comment.roc`) and the next command uses the new
-version.
+`plugins/build.sh` compiles the Roc to native code and links it with a small host written in Blood (`plugins/host`)
+into a program. On Linux that has all it needs in it, so it runs on any distribution, and for this `plugins/build.sh`
+fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the program afresh for
+each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text is left alone.
+Rebuild one (`plugins/build.sh comment.roc`) and the next command uses the new version.
 
 If two plugins have the same command, the first by file name gets it, and goblin says so when you use it.
 
@@ -79,9 +81,8 @@ Plugins are the `.plugin` files in `$GOBLIN_PLUGINS` if that's set, else in `~/.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter
 who built it. It can't open your files, use the network, start programs, or see your environment variables. On Linux
-it can still see whether a file is there, its size and its times, but not what's in it. There seccomp and Landlock do
-this, which takes Linux 5.13 or later, and on macOS `sandbox-exec`. Where that doesn't work, plugins don't run, and goblin
-says why. `src/confine.blood` has the rules.
+seccomp and Landlock do this, which takes Linux 5.13 or later, and on macOS `sandbox-exec`. Where that doesn't work,
+plugins don't run, and goblin says why. `src/confine.blood` has the rules.
 
 A plugin can still change the file you use it on, as that's what most are for, so look at what one did before you save.
 `plugins/build.sh` also refuses plugins that aren't on one of the platforms in `plugins/platform`.

@@ -106,6 +106,10 @@ int main(int count, char **args) {
     tried("use 600 MB", malloc(600UL << 20) ? 0 : -1);
     tried("use 600 MB of shared memory", maps(MAP_SHARED));
     tried("use 600 MB of stack", maps(MAP_PRIVATE | MAP_GROWSDOWN));
+    tried("read a library", ({ int f = open("/lib64/libc.so.6", O_RDONLY); f < 0 ? open("/lib/ld-musl-x86_64.so.1", O_RDONLY) : f; }));
+    tried("see if a file is there", ({ struct stat s; stat("/etc/passwd", &s); }));
+    tried("see if a file is there (newfstatat)", ({ struct stat s; syscall(SYS_newfstatat, AT_FDCWD, "/etc/passwd", &s, 0); }));
+    tried("see if a file is there (statx)", ({ char s[256]; syscall(SYS_statx, AT_FDCWD, "/etc/passwd", 0, 0xFFF, s); }));
     tried("open a path without reading", open("/etc/passwd", O_PATH));
     tried("look for another process", syscall(SYS_sched_getaffinity, 1, 128, calloc(1, 128)));
 #endif
