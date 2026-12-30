@@ -79,7 +79,7 @@ pub fn sixteen() -> Theme {
 }
 
 /// The theme `name`, if a terminal that can show so many colours can show it.
-pub fn theme_for(name: str, depth: terminal.ColorDepth) -> Theme {
+pub fn theme_for(name: str, depth: std.sys.ColorDepth) -> Theme {
     if name != "terminal" && (depth == .Truecolor || depth == .C256) { forest() } else { sixteen() }
 }
 
