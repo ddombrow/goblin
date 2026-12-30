@@ -8,7 +8,7 @@ Editor := [].{
 	Gets : [Selections, Lines, Everything]
 
 	## What the user ran, and on what. `count` is the number typed before a key, or 1, and `register` what followed `"`,
-	## or `"`. `eol` is the file's line ending, `tab` how many columns a tab is, and `indent` one level of indentation.
+	## or `"`. `eol` is the file's line ending, `tab` how many columns a tab is, `indent` one level of indentation, and `comment` what comments look like.
 	Context : {
 		arg : Str,
 		path : Str,
@@ -17,9 +17,14 @@ Editor := [].{
 		eol : Str,
 		tab : U64,
 		indent : Str,
+		comment : Comment,
 		selections : List(Selection),
 		texts : List(Text),
 	}
+
+	## `line` is what can start a comment to the end of the line, the usual one first, and `open` and `close` go around
+	## others. They're empty if the language has no such comments, or goblin doesn't know it.
+	Comment : { line : List(Str), open : Str, close : Str }
 
 	## From one byte of the file up to another. A cursor is a selection of one character. `back` is for one that was made
 	## backwards, so that its cursor is at the start.
@@ -50,7 +55,7 @@ Editor := [].{
 			$texts = $texts.append({ from: $from, line: $texts.len(), text })
 			$from = $from + text.count_utf8_bytes() + 1
 		}
-		{ arg: "", path: "", count: 1, register: "\"", eol: "\n", tab: 4, indent: "\t", selections: [], texts: $texts }
+		{ arg: "", path: "", count: 1, register: "\"", eol: "\n", tab: 4, indent: "\t", comment: { line: [], open: "", close: "" }, selections: [], texts: $texts }
 	}
 
 	## For tests: `text` after `edits`, which are in order.

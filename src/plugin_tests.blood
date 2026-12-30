@@ -224,6 +224,9 @@ test "increment and reflow" {
             // This one is Helix's, with a cursor on `a` and one on `g`.
             ("", "a b c d e\nf g h\n", "%s[ag]<ret>:reflow 5<ret>", "[a] b c\nd e f\n[g] h\n"),
             ("a.c", "  // one two\r\n  // three\r\nint x;\r\n", "%:reflow 12<ret>gg", "[ ] // one two\r\n  // three\r\nint x;\r\n"), ("a.c", "  // one two three\r\n", ":reflow 12<ret>", "[ ] // one two\r\n  // three\r\n"),
+            // goblin says what comments look like.
+            ("a.css", "a {}\n", "<C-c>", "[/]* a {} */\n"), ("a.lua", "--- a\n", "4l<C-c>", "[a]\n"), ("a.mli", "a\n", "<C-c>", "[(* a *)]\n"), ("a.new", "a\n", "<C-c>", "# [a]\n"),
+            ("a.txt", "a\n", ":lang vim<ret><C-c>", "\" [a]\n"),
             ("a.c", "a  \nb\n c\t\n", ":trim<ret>", "[a]\nb\n c\n"),
         ]
         let wrong = ""

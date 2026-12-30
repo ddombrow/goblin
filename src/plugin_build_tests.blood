@@ -1,0 +1,114 @@
+/// `:plugin-build`, and reading what Roc says.
+namespace goblin
+
+test "what Roc finds" {
+    let text = "── ✗ missing method ────────────── bad.roc:9:117\n\nThis x method is being called on a value whose type\ndoesn't have that method.\n\ncode\n^^\n\nHint\n\n── ● unused variable ── a:b.roc:6:5\n\nVariable c.\n\n── ✗ invalid package dependency ────────\n\nCould not load it.\n\n── 2 errors and 1 warnings ──── bad.roc\n\nmore"
+    assert read_findings(text) == [
+        Finding { is_error: true, what: "missing method: This x method is being called on a value whose type doesn't have that method.", file: "bad.roc", line: 9, column: 117 },
+        Finding { is_error: false, what: "unused variable: Variable c.", file: "a:b.roc", line: 6, column: 5 },
+        Finding { is_error: true, what: "invalid package dependency: Could not load it." },
+    ]
+    // A colon in what it calls it, blanks in the file's name, and nothing more.
+    assert read_findings("── ✗ bad: thing ──── a/my  b.roc:1:0\n\nOh\nno.\n\n── ✗ x ── c.roc:2:3\n") == [
+        Finding { is_error: true, what: "bad: thing: Oh no.", file: "a/my  b.roc", line: 1, column: 0 }, Finding { is_error: true, what: "x", file: "c.roc", line: 2, column: 3 },
+    ]
+    assert read_findings("nothing\n\n") == []
+}
+
+test "only a saved plugin is built" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let all = Plugins.new("/p", "/none")
+        for (path, text, why) in [("a.c", "", "this isn't a plugin's source, which is a .roc file"), ("", "", "this isn't a plugin's source, which is a .roc file"), ("a/.roc", "", "this isn't a plugin's source, which is a .roc file"), ("a.roc", "x", "unsaved changes; save them first")] {
+            let e = Editor.new([])
+            e.path = path.clone()
+            e.insert_text(text)
+            e.commit()
+            e.build_plugin(mut all)
+            assert e.is_error && e.status == why
+        }
+    }
+}
+
+priv fn build_from(path: str, text: str, mut all: Plugins) -> Editor needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.write("$path.roc", std.bytes.of_str(text))?
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = "$path.roc"
+    e.build_plugin(mut all)
+    let building: Option<Build> = .None
+    e.go_on_building(mut all, mut building)
+    // It has a limit of its own, so this ends.
+    while building is .Some(_) { std.time.sleep(std.time.millis(20)); e.go_on_building(mut all, mut building) }
+    stop_building(move building)
+    e
+}
+
+priv fn has_roc() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("roc")
+    cmd.args.push("version")
+    try { let _ = run_to_end(mut cmd, [], 10000000000, .Null, .Null)?; true } catch { PluginFault { .. } => false }
+}
+
+test "building a plugin" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // Needs `plugins/host/build.sh` to have been run, and Roc.
+        if !std.sys.Fs.exists("plugins/build/increment.plugin")? || !has_roc() { return }
+        let dir = "plugins/build/try"
+        let start = "app [commands] { pf: platform \"../../platform/main.roc\" }\n\nimport pf.Editor\n\ncommands : List(Editor.Command)\ncommands = [{ name: \"hello\", doc: \"\", gets: Lines, run: "
+        std.sys.Fs.make_dir_all(dir)?
+        let all = Plugins.new("$dir/out", built_goblin())
+        let e = build_from("$dir/one", "$start|_| [Status(\"hi\")] }]\n", mut all)?
+        assert e.status == "built one: :hello" && !e.is_error
+        e.run_plugin(mut all, "hello", "", 1, "\"")
+        assert e.status == "hi"
+        // It's used straight away when it's built again, also with a warning.
+        e = build_from("$dir/one", "$start|c| [Status(\"ho\")] }]\n", mut all)?
+        assert e.status.starts_with("built one: :hello, with a warning: one.roc:6:") && e.status.contains("unused variable")
+        e.run_plugin(mut all, "hello", "", 1, "\"")
+        assert e.status == "ho"
+        // One that's wrong leaves the last that worked, and the cursor goes to what's wrong.
+        e = build_from("$dir/one", "$start|_| [Status(\"\u{e9}\u{4e16}\"), nope] }]\n", mut all)?
+        assert e.is_error && e.status.starts_with("one wasn't built: one.roc:6:")
+        let at = e.selection.ranges[0].from()
+        assert lossy(e.text())[at..at + 4] == "nope"
+        e.run_plugin(mut all, "hello", "", 1, "\"")
+        assert e.status == "ho"
+        // Nothing is left of it.
+        let names: Vec<str> = []
+        for f in std.sys.Fs.list("$dir/out")? { names.push(f.name.clone()) }
+        assert names == ["one.plugin"]
+        // Its name may have a blank in it.
+        e = build_from("$dir/a b", "$start|_| nope }]\n", mut all)?
+        assert e.status.starts_with("a b wasn't built: a b.roc:6:") && e.selection.ranges[0].from() > 100
+        // Into `build` beside it if goblin looks there, also before there is one.
+        let beside = Plugins { dirs: ["$dir/out", "$dir/build"], helper: built_goblin() }
+        e = build_from("$dir/three", "$start|_| [] }]\n", mut beside)?
+        assert e.status == "built three: :hello" && std.sys.Fs.exists("$dir/build/three.plugin")?
+        e = build_from("$dir/two", "app [main!] { pf: platform \"none.roc\" }\n", mut all)?
+        assert e.is_error && e.status.starts_with("two wasn't built: ")
+        // Starting again, or quitting, stops the one that was going on.
+        e = Editor.new([])
+        e.path = "$dir/one.roc"
+        std.sys.Fs.write(e.path, std.bytes.of_str("$start|_| [Status(\"he\")] }]\n"))?
+        std.sys.Fs.write("$dir/two.roc", std.bytes.of_str("$start|_| [] }]\n"))?
+        let building: Option<Build> = .None
+        for _ in 0..2u64 { e.build_plugin(mut all); e.go_on_building(mut all, mut building) }
+        let was_building = building is .Some(_) && e.status == "building one"
+        e.path = "$dir/two.roc"
+        e.build_plugin(mut all)
+        e.go_on_building(mut all, mut building)
+        let was_told = e.is_error && e.status == "still building one"
+        // One that's done but hasn't been looked at isn't in the way.
+        if std.mem.replace(mut building, .None) is .Some(b) {
+            try { let _ = b.child.wait_within(60000000000)? } catch { std.sys.IoError { .. } => {} }
+            stop_building(std.mem.replace(mut building, .Some(move b)))
+        }
+        e.build_plugin(mut all)
+        e.go_on_building(mut all, mut building)
+        stop_building(move building)
+        assert was_building && was_told && e.status == "built one: :hello; building two"
+        names = []
+        for f in std.sys.Fs.list("$dir/out")? { names.push(f.name.clone()) }
+        assert names == ["one.plugin"]
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

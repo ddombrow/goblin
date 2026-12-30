@@ -157,11 +157,8 @@ test "helix commands.rs:749 <A-J>" { helix_case("#[a|]#bc\ndef\n", "<A-J>", "abc
 test "helix commands.rs:762 <A-J>" { helix_case("#[a|]#bc\n\ndef\n", "<A-J>", "#[a|]#bc\ndef\n") }
 test "helix commands.rs:777 <A-J><A-J>" { helix_case("#[a|]#bc\n\n    def\n", "<A-J><A-J>", "abc#[ |]#def\n") }
 test "helix commands.rs:791 <A-J>" { helix_case("#[aaa   \n\nbb  \n\nc |]#\n", "<A-J>", "aaa   #[ |]#bb  #( |)#c \n") }
-@skip("needs comments to go on")
 test "helix commands.rs:811 :lang rust<ret>J" { helix_case("/// #[a|]#bc\n/// def\n", ":lang rust<ret>J", "/// #[a|]#bc def\n") }
-@skip("needs comments to go on")
 test "helix commands.rs:824 :lang rust<ret>J" { helix_case("#[| // a\n// b\n/// c\n/// d\ne\n/// f\n// g]#\n", ":lang rust<ret>J", "#[| // a b /// c d e f // g]#\n") }
-@skip("needs comments to go on")
 test "helix commands.rs:841 :lang go<ret>J" { helix_case("#[|\t// Join comments\n\t// with indent]#", ":lang go<ret>J", "#[|\t// Join comments with indent]#") }
 @skip("needs a plugin")
 test "helix commands.rs:858 :lang rust<ret><C-c>" { helix_case("// #[a|]#bc\n", ":lang rust<ret><C-c>", "#[a|]#bc\n") }
@@ -185,29 +182,21 @@ test "helix commands/insert.rs:43 i<ret>" { helix_case("#[|\u{1f3f4}\u{200d}\u{2
 test "helix commands/insert.rs:62 i<ret>" { helix_case("id #(|1)#,Item #(|1)#,cost #(|1)#,location #(|1)#\nid #(|2)#,Item #(|2)#,cost #(|2)#,location #(|2)#\nid #(|1)##(|0)#,Item #(|1)##(|0)#,cost #(|1)##(|0)#,location #(|1)##[|0]#", "i<ret>", "id\n#(|1)#,Item\n#(|1)#,cost\n#(|1)#,location\n#(|1)#\nid\n#(|2)#,Item\n#(|2)#,cost\n#(|2)#,location\n#(|2)#\nid\n#(|1)#\n#(|0)#,Item\n#(|1)#\n#(|0)#,cost\n#(|1)#\n#(|0)#,location\n#(|1)#\n#[|0]#") }
 test "helix commands/insert.rs:92 i<ret>" { helix_case("real R\u{3009} #(||)# \u{3008}real R\u{3009} @ \u{3008}real R\u{3009}\n#(||)# \u{3008}real R\u{3009} + \u{3008}ureal R\u{3009} i #(||)# \u{3008}real R\u{3009} - \u{3008}ureal R\u{3009} i\n#(||)# \u{3008}real R\u{3009} + i #(||)# \u{3008}real R\u{3009} - i #(||)# \u{3008}real R\u{3009} \u{3008}infnan\u{3009} i\n#(||)# + \u{3008}ureal R\u{3009} i #(||)# - \u{3008}ureal R\u{3009} i\n#(||)# \u{3008}infnan\u{3009} i #(||)# + i #[||]# - i", "i<ret>", "real R\u{3009}\n#(||)# \u{3008}real R\u{3009} @ \u{3008}real R\u{3009}\n\n#(||)# \u{3008}real R\u{3009} + \u{3008}ureal R\u{3009} i\n#(||)# \u{3008}real R\u{3009} - \u{3008}ureal R\u{3009} i\n\n#(||)# \u{3008}real R\u{3009} + i\n#(||)# \u{3008}real R\u{3009} - i\n#(||)# \u{3008}real R\u{3009} \u{3008}infnan\u{3009} i\n\n#(||)# + \u{3008}ureal R\u{3009} i\n#(||)# - \u{3008}ureal R\u{3009} i\n\n#(||)# \u{3008}infnan\u{3009} i\n#(||)# + i\n#[||]# - i") }
 test "helix commands/insert.rs:177 c<ret>" { helix_case("\"#[a|]# #(a|)# #(a|)#\"", "c<ret>", "\"\n#[\n|]##(\n|)##(\"|)#") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:190 :lang rust<ret>i<ret>" { helix_case("// Hello world!#[|\n]#\n", ":lang rust<ret>i<ret>", "// Hello world!\n// #[|\n]#\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:206 :lang go<ret>i<ret>" { helix_case("// Hello world!#[|\n]#\n", ":lang go<ret>i<ret>", "// Hello world!\n// #[|\n]#\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:220 :lang go<ret>i<ret>" { helix_case("//go:generate echo hello#[|\n]#\n", ":lang go<ret>i<ret>", "//go:generate echo hello\n// #[|\n]#\n") }
 test "helix commands/insert.rs:236 :lang rust<ret>I<ret>" { helix_case("// Hello world!#[|\n]#\n", ":lang rust<ret>I<ret>", "\n#[/|]#/ Hello world!\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:250 :lang rust<ret>i<ret>" { helix_case("// Hello world!\n// #[|\n]#\n", ":lang rust<ret>i<ret>", "// Hello world!\n//\n// #[|\n]#\n") }
 test "helix commands/insert.rs:315 :lang bash<ret>i<ret>" { helix_case("#!/bin/sh#[|\n]#", ":lang bash<ret>i<ret>", "#!/bin/sh\n#[|\n]#") }
+@skip("needs a grammar for Python")
 test "helix commands/insert.rs:323 :lang python<ret>i<ret>" { helix_case("s = \"\"\"\n# Title#[|\n]#\"\"\"\n", ":lang python<ret>i<ret>", "s = \"\"\"\n# Title\n#[|\n]#\"\"\"\n") }
 test "helix commands/insert.rs:335 :lang markdown<ret>O" { helix_case("Helix #[is|]# cool", ":lang markdown<ret>O", "#[\n|]#\nHelix is cool\n") }
 test "helix commands/insert.rs:361 :lang markdown<ret>Oarch" { helix_case("I use\nb#[t|]#w.\n", ":lang markdown<ret>Oarch", "I use\narch#[\n|]#\nbtw.\n") }
 test "helix commands/insert.rs:398 O" { helix_case("#[H|]#elix\n#(i|)#s\n#(c|)#ool", "O", "#[\n|]#\nHelix\n#(\n|)#\nis\n#(\n|)#\ncool\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:438 :lang rust<ret>O" { helix_case("fn main() {\n    // #[VIP|]# comment\n    l#(e|)#t yes = false;\n}", ":lang rust<ret>O", "fn main() {\n    // #[\n|]#\n    // VIP comment\n    #(\n|)#\n    let yes = false;\n}") }
 test "helix commands/insert.rs:459 o" { helix_case("#[H|]#elix\n#(i|)#s\n#(c|)#ool", "o", "Helix\n#[\n|]#\nis\n#(\n|)#\ncool\n#(\n|)#\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:498 :lang rust<ret>o" { helix_case("fn main() {\n    // #[VIP|]# comment\n    l#(e|)#t yes = false;\n}", ":lang rust<ret>o", "fn main() {\n    // VIP comment\n    // #[\n|]#\n    let yes = false;\n    #(\n|)#\n}") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:515 :lang go<ret>o" { helix_case("package main\n\n// VIP#[|]# comment\nfunc main() {}\n", ":lang go<ret>o", "package main\n\n// VIP comment\n// #[\n|]#\nfunc main() {}\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:540 :lang rust<ret>O" { helix_case("// a commen#[t|]#", ":lang rust<ret>O", "// #[\n|]#\n// a comment\n") }
-@skip("needs comments to go on")
 test "helix commands/insert.rs:563 :lang rust<ret>O" { helix_case("fn main() { }\n// yeetus deletus#[\n|]#\n", ":lang rust<ret>O", "fn main() { }\n// #[\n|]#\n// yeetus deletus\n") }
 test "helix commands/insert.rs:601 :lang rust<ret>o<esc>" { helix_case("if true #[|{]#\n}\n", ":lang rust<ret>o<esc>", "if true {\n#[\n|]#}\n") }

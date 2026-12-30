@@ -1,0 +1,211 @@
+/// `:plugin-build`: builds the plugin that's open, and puts it where goblin finds it.
+namespace goblin
+
+/// Checking mostly takes well under a second, but the first time Roc may have to get a platform from a release.
+priv const CHECK_TIMEOUT_NS: u64 = 60000000000
+priv const BUILD_TIMEOUT_NS: u64 = 120000000000
+
+/// A plugin to build, from the file `source`.
+pub struct Job { name: str, source: str }
+
+/// One that's being built, which goes on while you type. `made` is where Roc puts it, `said` what Roc says, if
+/// anything, `to` where it goes, and `findings` what Roc found when it checked it.
+pub struct Build { child: std.sys.IoChild, job: Job, made: str, said: str, to: str, findings: Vec<Finding> }
+
+/// Something Roc found. `file` is its path as Roc was given it, or "" if it doesn't say where. Lines and columns
+/// are from 1, and columns are bytes.
+@derive(Eq, Show)
+pub struct Finding { pub is_error: bool, pub what: str, pub file: str = "", pub line: u64 = 0, pub column: u64 = 0 }
+
+/// Has the plugin in the open file built, by the next `go_on_building`.
+pub fn Editor.build_plugin(mut e: Editor, mut all: Plugins) {
+    let file = file_name(e.path)
+    if !file.ends_with(".roc") || file == ".roc" { e.complain("this isn't a plugin's source, which is a .roc file"); return }
+    if e.is_modified() { e.complain("unsaved changes; save them first"); return }
+    all.to_build = .Some(Job { name: file[0..file.len() - 4].clone(), source: source_of(e.path) })
+}
+
+/// So that nothing is taken for an option.
+priv fn source_of(path: str) -> str { if path.starts_with("/") { path.clone() } else { "./$path" } }
+
+/// Puts what has been built where it goes, and starts what's to be built. For the main loop, now and then.
+pub fn Editor.go_on_building(mut e: Editor, mut all: Plugins, mut building: Option<Build>) needs { std.sys.Process, std.sys.Fs } {
+    // First, as one that's done isn't in the way of the next.
+    let is_done = e.finish_build(all.helper, mut building)
+    let .Some(job) = std.mem.replace(mut all.to_build, .None) else { return }
+    let done = if is_done { "${e.status}; " } else { "" }
+    if building is .Some(b) && b.job.source != job.source { e.complain("still building ${b.job.name}"); return }
+    // The same one again, so what's being built is out of date.
+    stop_building(std.mem.replace(mut building, .None))
+    let name = job.name.clone()
+    try {
+        if e.checked(job)? is .Some(findings) {
+            e.say("building $name${told(findings, false)}")
+            put_in(mut building, start_build(move job, all, move findings)?)
+        }
+    } catch {
+        PluginFault { why: problem } => e.complain(no_roc(problem))
+        std.sys.IoError { kind, .. } => e.complain("couldn't build $name: ${why(kind)}")
+    }
+    if done != "" { e.status = "$done${e.status}" }
+}
+
+/// Has Roc check the plugin, and returns its warnings. If there are errors it says so, and goes to the first.
+priv fn Editor.checked(mut e: Editor, job: Job) -> Option<Vec<Finding>> needs { std.sys.Process } fails { PluginFault } {
+    let cmd = std.sys.command("roc")
+    for a in ["check", job.source.clone()] { cmd.args.push(a.clone()) }
+    let (code, out, _) = run_to_end(mut cmd, [], CHECK_TIMEOUT_NS, .Capture, .MergeStdout)?
+    let findings = read_findings(lossy(out))
+    // 2 is for warnings.
+    if code == 0 || code == 2 { return .Some(move findings) }
+    // More may have been typed since.
+    if source_of(e.path) == job.source && !e.is_modified() {
+        for f in findings {
+            if !f.is_error || file_name(f.file) != file_name(job.source) || f.line == 0 { continue }
+            let _ = e.save_jump()
+            e.go_to(f.line - 1, std.num.max(f.column, 1) - 1)
+            break
+        }
+    }
+    e.complain("${job.name} wasn't built${if findings.len() > 0 { told(findings, true) } else { ": ${first_line(lossy(out))}" }}")
+    .None
+}
+
+/// Puts the plugin that was being built where it goes, if it's done, and returns whether it is.
+priv fn Editor.finish_build(mut e: Editor, helper: str, mut building: Option<Build>) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let .Some(b) = std.mem.replace(mut building, .None) else { return false }
+    let state = try { b.child.try_wait()? } catch { std.sys.IoError { kind, .. } => {
+        e.complain("${b.job.name} wasn't built${if kind == .TimedOut { ", as it took too long" } else { ": ${why(kind)}" }}")
+        clear_up(move b)
+        return true
+    } }
+    let .Some(exit) = state else { put_in(mut building, move b); return false }
+    let problem = try { e.use_built(helper, b, exit)? } catch { std.sys.IoError { kind, .. } => "${b.job.name} wasn't built: ${why(kind)}" }
+    if problem != "" { e.complain(problem) }
+    clear_up(move b)
+    true
+}
+
+priv fn start_build(move job: Job, all: Plugins, move findings: Vec<Finding>) -> Build needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = all.folder_for(job.source[0..job.source.rfind("/") ?? 0])
+    let (made, said) = ("$dir/.${job.name}.new", "$dir/.${job.name}.log")
+    let to = "$dir/${job.name}.plugin"
+    std.sys.Fs.make_dir_all(dir)?
+    let cmd = std.sys.command("roc")
+    for a in ["build", job.source.clone(), "--opt=speed", "--output=$made"] { cmd.args.push(a.clone()) }
+    cmd.timeout_ns = BUILD_TIMEOUT_NS
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: said.clone() }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true })?
+    Build { child: move child, job: move job, made: move made, said: move said, to: move to, findings: move findings }
+}
+
+/// Puts what was built in its place, if goblin can use it. Returns what's wrong, or nothing.
+priv fn Editor.use_built(mut e: Editor, helper: str, b: Build, exit: std.sys.Exit) -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let name = b.job.name.clone()
+    if !(match exit { .Code { code } => code == 0 || code == 2, _ => false }) {
+        let text = lossy(std.sys.Fs.read(b.said)?)
+        let found = read_findings(text)
+        return "$name wasn't built${if found.len() > 0 { told(found, true) } else { ": ${first_line(text)}" }}"
+    }
+    // It's asked what it is like any other, so confined, and only then used.
+    let plugin = inspect(helper, b.made, 0)
+    if plugin.problem != "" { return "$name was built, but goblin can't use it: ${plugin.problem}" }
+    std.sys.Fs.rename(b.made, b.to)?
+    e.say("built ${described(name, plugin)}${told(b.findings, false)}")
+    ""
+}
+
+priv fn no_roc(problem: str) -> str {
+    if problem.contains(why(.NotFound)) { "building plugins takes Roc, and there's no `roc` on your PATH: see roc-lang.org" } else { "couldn't run roc: $problem" }
+}
+
+priv fn put_in(mut building: Option<Build>, move b: Build) needs { std.sys.Process, std.sys.Fs } {
+    if std.mem.replace(mut building, .Some(move b)) is .Some(old) { clear_up(move old) }
+}
+
+/// Stops what's being built, if anything is.
+pub fn stop_building(move building: Option<Build>) needs { std.sys.Process, std.sys.Fs } {
+    if move building is .Some(b) { clear_up(move b) }
+}
+
+priv fn clear_up(move b: Build) needs { std.sys.Process, std.sys.Fs } {
+    let Build { child, made, said, .. } = move b
+    std.sys.IoChild.abort(move child)
+    for path in [made, said] { try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} } }
+}
+
+/// Where a plugin from the folder `source` goes: into its `build` if goblin looks there, as with its own plugins, else to
+/// yours. That `build` may not be there yet.
+priv fn Plugins.folder_for(all: Plugins, source: str) -> str needs { std.sys.Fs } {
+    for d in all.dirs {
+        let up = if d.contains("/") { "${d[0..d.rfind("/") ?? 0]}/" } else { "." }
+        if same_place(d, "$source/build") || (file_name(d) == "build" && same_place(up, "$source/")) { return d.clone() }
+    }
+    all.dirs[0].clone()
+}
+
+priv fn same_place(a: str, b: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.resolve(a)? == std.sys.Fs.resolve(b)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// What's in a plugin, in a few words.
+priv fn described(name: str, p: Plugin) -> str {
+    let has: Vec<str> = []
+    for c in p.commands { has.push(":${c.name}") }
+    for x in p.syntaxes { has.push("colours for .$x") }
+    let out = name.clone()
+    for i in 0..has.len() { out = "$out${if i == 0 { ": " } else { ", " }}${has[i]}" }
+    out
+}
+
+/// How many errors or warnings there are, and the first.
+priv fn told(findings: Vec<Finding>, errors: bool) -> str {
+    let n = 0u64
+    let first: Option<Finding> = .None
+    for f in findings { if f.is_error == errors { n += 1; if first is .None { first = .Some(f.clone()) } } }
+    let .Some(f) = first else { return "" }
+    let place = if f.file == "" { "" } else { "${file_name(f.file)}:${f.line}:${f.column}: " }
+    let count = if n > 1 { " ($n ${if errors { "errors" } else { "warnings" }}, this is the first)" } else { "" }
+    "${if errors { "" } else { ", with a warning" }}: $place${f.what}$count"
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.split("\n") { if line.trim() != "" { return "${line.trim()}" } }
+    ""
+}
+
+/// Reads what Roc writes about a program. Each finding starts like this, and then says more:
+///
+///     ── ✗ missing method ──────────────── bad.roc:9:117
+pub fn read_findings(text: str) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    // Whether the first paragraph after it, which says what's wrong, is still to come, or going on.
+    let wants_more = false
+    let has_more = false
+    for line in text.split("\n") {
+        let is_error = line.starts_with("── ✗ ")
+        if is_error || line.starts_with("── ● ") {
+            let rest = line["── ✗ ".len()..line.len()].clone()
+            let end = rest.find(" ──") ?? rest.len()
+            let f = Finding { is_error, what: "${rest[0..end]}" }
+            let after = rest[end..rest.len()].clone()
+            let place = after.replace("─", "").trim()
+            // The file may have a colon in its name.
+            try {
+                let b = place.rfind(":")?
+                let a = place[0..b].rfind(":")?
+                f.line = std.num.parse_u64(place[a + 1..b])?
+                f.column = std.num.parse_u64(place[b + 1..place.len()])?
+                f.file = place[0..a].clone()
+            } catch { _ => {} }
+            out.push(move f)
+            wants_more = true
+            has_more = false
+        } else if line.starts_with("── ") { wants_more = false } else if wants_more {
+            if line.trim() == "" { if has_more { wants_more = false }; continue }
+            let last = out.len() - 1
+            out[last].what = "${out[last].what}${if has_more { " " } else { ": " }}${line.trim()}"
+            has_more = true
+        }
+    }
+    out
+}

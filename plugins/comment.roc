@@ -11,7 +11,7 @@ commands = [{ name: "comment", doc: "Turn line comments on or off", gets: Lines,
 
 run : Editor.Context -> List(Editor.Action)
 run = |ctx| {
-	style = if (ctx.arg.is_empty()) Comments.style_of(ctx.path) else { open: ctx.arg, close: "" }
+	style = style_for(ctx)
 	texts = ctx.texts.map(|t| t.text)
 	used = texts.keep_if(|line| !is_blank(line))
 	if used.is_empty() {
@@ -25,13 +25,29 @@ run = |ctx| {
 	}
 }
 
+## What goes before a line to make it a comment, any of which make it one, and after it if there have to be both.
+Style : { marks : List(Str), open : Str, close : Str }
+
+style_for : Editor.Context -> Style
+style_for = |c| {
+	if !c.arg.is_empty() {
+		{ marks: [c.arg], open: c.arg, close: "" }
+	} else if c.comment.line.is_empty() and !c.comment.open.is_empty() {
+		{ marks: [c.comment.open], open: c.comment.open, close: c.comment.close }
+	} else {
+		marks = if (c.comment.line.is_empty()) ["#"] else c.comment.line
+		{ marks, open: marks.first() ?? "#", close: "" }
+	}
+}
+
 is_blank : Str -> Bool
 is_blank = |line| line.trim().is_empty()
 
-is_commented : Str, Comments.Style -> Bool
+is_commented : Str, Style -> Bool
 is_commented = |line, style| {
 	text = line.trim()
-	text.starts_with(style.open) and text.drop_prefix(style.open).ends_with(style.close)
+	mark = Comments.marker(text, style.marks)
+	!mark.is_empty() and text.drop_prefix(mark).ends_with(style.close)
 }
 
 ## How many spaces and tabs a line starts with. Other blanks count as text, as they're several bytes.
@@ -39,7 +55,7 @@ indent_of : Str -> U64
 indent_of = |line| line.to_utf8().fold_until(0, |n, byte| if (byte == ' ' or byte == '\t') Continue(n + 1) else Break(n))
 
 ## Comments start in the same column, that of the line furthest to the left.
-add : List(Str), Comments.Style -> List(Str)
+add : List(Str), Style -> List(Str)
 add = |lines, style| {
 	column = lines.keep_if(|line| !is_blank(line)).fold(1000000, |least, line| if (indent_of(line) < least) indent_of(line) else least)
 	end = if (style.close.is_empty()) "" else " ${style.close}"
@@ -52,13 +68,11 @@ add = |lines, style| {
 }
 
 ## Takes one space too, unless some line has none.
-remove : List(Str), Comments.Style -> List(Str)
+remove : List(Str), Style -> List(Str)
 remove = |lines, style| {
 	inside = |line| {
 		text = line.trim_start()
-		# Documentation comments go whole.
-		open = if (style.open == "//" and (text.starts_with("///") or text.starts_with("//!"))) text.to_utf8().take_first(3) else style.open.to_utf8()
-		rest = text.drop_prefix(Str.from_utf8_lossy(open))
+		rest = text.drop_prefix(Comments.marker(text, style.marks))
 		if (style.close.is_empty()) rest else rest.trim_end().drop_suffix(style.close)
 	}
 	spaced = lines.all(|line| is_blank(line) or is_blank(inside(line)) or inside(line).starts_with(" "))
@@ -72,7 +86,10 @@ remove = |lines, style| {
 }
 
 toggle : Str, List(Str) -> List(Editor.Action)
-toggle = |path, texts| run({ ..Editor.on_lines(texts), path })
+toggle = |path, texts| {
+	comment = if (path.ends_with(".css")) { line: [], open: "/*", close: "*/" } else if (path.ends_with("file")) { line: [], open: "", close: "" } else { line: ["//", "///"], open: "/*", close: "*/" }
+	run({ ..Editor.on_lines(texts), path, comment })
+}
 
 expect toggle("a.c", ["  a", "", "    b"]) == [Replace(["  // a", "", "  //   b"])]
 expect toggle("a.c", ["  // a", "", "  //   b"]) == [Replace(["  a", "", "    b"])]
@@ -80,6 +97,7 @@ expect toggle("a.c", ["// a", "b"]) == [Replace(["// // a", "// b"])]
 expect toggle("a.c", ["//a", "// b"]) == [Replace(["a", " b"])]
 expect toggle("a.c", ["// a", "//", "// b"]) == [Replace(["a", "", "b"])]
 expect toggle("a.blood", ["/// a"]) == [Replace(["a"])]
+expect toggle("a.c", ["// a", "/// b"]) == [Replace(["a", "b"])]
 expect toggle("dir.c/Makefile", ["\ta"]) == [Replace(["\t# a"])]
 expect toggle("a.css", ["  é {}"]) == [Replace(["  /* é {} */"])]
 expect toggle("a.css", ["  /* é {} */"]) == [Replace(["  é {}"])]

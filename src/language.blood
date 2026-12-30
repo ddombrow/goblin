@@ -6,14 +6,16 @@ namespace goblin
 pub struct Language { pub name: str, pub indent: str, pub tab: u64 }
 
 /// From Helix's `languages.toml`: the name, spaces to a level (0 for a tab), how wide a tab is, and then endings, and
-/// whole file names after a `=`. Where it differs: `.h` is C, as goblin has a grammar for that, and Blood and Roc are ours.
-priv const LANGUAGES: [str; 63] = [
+/// whole file names after a `=`. Where it differs: `.h` is C, as goblin has a grammar for that, and Blood, Roc and Emacs
+/// Lisp are ours.
+priv const LANGUAGES: [str; 67] = [
     "blood 4 4 blood",
     "roc 0 4 roc",
     "c 2 2 c h",
     "cpp 2 2 cc hh c++ cpp hpp ipp tpp cxx hxx ixx txx ino C H cu cuh cppm h++ ii inl",
     "go 0 4 go",
     "json 2 2 json arb ipynb geojson gltf webmanifest =flake.lock =.babelrc =.bowerrc =.jscrc js.map ts.map css.map =.jslintrc jsonl =.vuerc =composer.lock =.watchmanconfig avsc ldtk ldtkl =.swift-format sublime-build sublime-color-scheme sublime-commands sublime-completions sublime-keymap sublime-macro sublime-menu sublime-mousemap sublime-project sublime-settings sublime-theme sublime-workspace code-workspace =devenv.lock =devbox.lock =manifest.lock =deno.lock tfstate",
+    "jsonc 2 2 jsonc",
     "javascript 2 2 js mjs cjs rules es6 pac gs =.node_repl_history =jakefile",
     "jsx 2 2 jsx",
     "typescript 2 2 ts mts cts",
@@ -48,7 +50,7 @@ priv const LANGUAGES: [str; 63] = [
     "nix 2 2 nix",
     "sql 4 4 sql dsql",
     "haskell 2 2 hs hs-boot hsc",
-    "ocaml 2 2 ml",
+    "ocaml 2 2 ml mli",
     "elm 4 4 elm",
     "elixir 2 2 ex exs =mix.lock",
     "erlang 4 4 erl hrl app =rebar.config =rebar.lock",
@@ -67,11 +69,74 @@ priv const LANGUAGES: [str; 63] = [
     "crystal 2 2 cr",
     "fortran 4 4 f for f90 f95 f03 F F90 F95 F03",
     "vim 0 4 vim =.vimrc =.nvimrc =.exrc",
+    "common-lisp 2 2 lisp asd cl lsp ros sexp",
+    "emacs-lisp 2 2 el =.emacs",
+    "nasm 8 8 asm S nasm",
     "ini 0 4 ini desktop =mimeapps.list =.editorconfig =.npmrc =hgrc =npmrc =rclone.conf properties cfg directory =.wslconfig =.buckconfig =.buckconfig.local",
     "protobuf 2 2 proto",
     "diff 2 2 diff patch rej",
     "git-commit 4 4 =COMMIT_EDITMSG =MERGE_MSG =TAG_EDITMSG",
 ]
+
+/// What makes a line a comment, the usual one first, and what goes around other comments. Not every language has both.
+@derive(Eq, Show)
+pub struct Marks { pub line: Vec<str> = [], pub open: str = "", pub close: str = "" }
+
+/// Also from Helix: languages, what makes a line a comment in them, and what goes around one. Where it differs: C, C++
+/// and Swift have documentation comments, JSON and SCSS have the comments that many of their files do, and
+/// Erlang and INI files have both kinds of theirs.
+priv const MARKS: [str; 31] = [
+    "blood : // /// :",
+    "roc : # ## :",
+    "json : // :",
+    "c cpp : // /// //! : /* */",
+    "go javascript jsx typescript tsx java kotlin typst scala odin d protobuf jsonc scss : // : /* */",
+    "rust : // /// //! : /* */",
+    "swift c-sharp dart : // /// : /* */",
+    "zig : // /// //! :",
+    "gleam : // /// //// :",
+    "php : // : /** */",
+    "python ruby bash fish toml yaml make just dockerfile elixir perl crystal diff git-commit : # :",
+    "ini : # ; :",
+    "r : # #' :",
+    "hcl nix : # : /* */",
+    "cmake : # : #[[ ]]",
+    "julia : # : #= =#",
+    "nim : # : #[ ]#",
+    "lua : -- --- : --[[ --]]",
+    "sql : -- : /* */",
+    "haskell elm : -- : {- -}",
+    "clojure common-lisp emacs-lisp nasm : ; :",
+    "scheme : ; : #| |#",
+    "latex : % :",
+    "erlang : %% % :",
+    "fortran : ! :",
+    "vim : \" :",
+    "css : : /* */",
+    "ocaml : : (* *)",
+    "html : : <!-- -->",
+    "xml svelte vue : : <!-- -->",
+    "markdown : : <!-- -->",
+]
+
+/// None for a language goblin doesn't know.
+pub fn marks_of(language: str) -> Marks {
+    for row in MARKS {
+        let out = Marks {}
+        let part = 0u64
+        let is_it = false
+        for w in row.split(" ") {
+            if w == ":" { if part == 0 && !is_it { break }; part += 1; continue }
+            match part {
+                0 => if w == language { is_it = true }
+                1 => out.line.push("$w")
+                _ => if out.open == "" { out.open = "$w" } else { out.close = "$w" }
+            }
+        }
+        if is_it { return out }
+    }
+    Marks {}
+}
 
 pub fn language_named(name: str) -> Option<Language> {
     for line in LANGUAGES {
@@ -84,7 +149,8 @@ pub fn language_named(name: str) -> Option<Language> {
     .None
 }
 
-priv fn file_name(path: str) -> str {
+/// Without its folders.
+pub fn file_name(path: str) -> str {
     let start = try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 }
     path[start..path.len()].clone()
 }
@@ -117,5 +183,5 @@ pub fn language_of(path: str) -> str {
 
 /// The grammar for a language, "" if goblin doesn't come with one.
 pub fn grammar_of(language: str) -> str {
-    match language { "blood" | "c" | "go" | "json" | "javascript" => language.clone(), "jsx" => "javascript", _ => "" }
+    match language { "blood" | "c" | "go" | "json" | "javascript" => language.clone(), "jsx" => "javascript", "jsonc" => "json", _ => "" }
 }

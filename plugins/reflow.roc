@@ -24,13 +24,13 @@ Line : { before : Str, marker : Str, at : U64, text : Str, line : U64 }
 
 paragraphs : Editor.Context -> List(List(Line))
 paragraphs = |c| {
-	style = Comments.style_of(c.path)
+	marks = Comments.line_marks(c)
 	var $all = []
 	var $now = []
 	var $marker = ""
 	var $next = 0
 	for t in c.texts {
-		marker = if (Comments.is_prose(c.path)) "" else Comments.marker(t.text, style)
+		marker = Comments.marker(t.text, marks)
 		before = Str.from_utf8_lossy(t.text.to_utf8().take_first(blanks(t.text)))
 		start = before.count_utf8_bytes() + marker.count_utf8_bytes()
 		text = Str.from_utf8_lossy(t.text.to_utf8().drop_first(start))
@@ -126,7 +126,7 @@ columns = |bytes, i, size| {
 }
 
 reflowed : Str, Str, Str -> Str
-reflowed = |path, width, text| match run({ ..Editor.on_lines(text.split_on("\n")), path, arg: width }) {
+reflowed = |path, width, text| match run({ ..Editor.on_lines(text.split_on("\n")), path, arg: width, comment: { line: if (path.ends_with(".c")) ["//", "///"] else [], open: "", close: "" } }) {
 	[Change(edits)] => Editor.after(text, edits)
 	[Status(why)] => why
 	_ => ""
@@ -157,3 +157,8 @@ expect reflowed("a.c", "8", "\u(a0)// a b c d") == "\u(a0)// a b\nc d"
 expect reflowed("a.c", "8", "\u(2003)// a b c d") == "\u(2003)// a b\nc d"
 expect ["a.txt", ""].map(|path| reflowed(path, "8", "# a b c d e")) == ["# a b c\nd e", "# a b c\nd e"]
 expect ["go", "dir/c", "Makefile", "a.py"].map(|path| reflowed(path, "8", "# a b c d e")) == List.repeat("# a b c\n# d e", 4)
+# There are no comments to the end of the line in Markdown, so `#` is something else.
+expect match run({ ..Editor.on_lines(["# a b c d"]), path: "a.md", arg: "8", comment: { line: [], open: "<!--", close: "-->" } }) {
+	[Change(edits)] => Editor.after("# a b c d", edits) == "# a b c\nd"
+	_ => False
+}
