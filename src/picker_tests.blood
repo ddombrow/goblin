@@ -1,0 +1,241 @@
+/// Choosing from a list. The files are in memory.
+namespace goblin
+
+priv struct Choosing { e: Editor, d: Disk, files: Files = Files {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "" } }
+
+/// With /src/main.c open, in a folder of others.
+priv fn Choosing.new() -> Choosing needs { std.sys.Fs } fails { std.sys.IoError } {
+    for x in ["/src", "/src/deep", "/docs", "/out", "/.git"] { std.sys.Fs.create_dir(x)? }
+    for (path, text) in [("/src/main.c", "int main;\n"), ("/src/deep/domain.c", "deep\n"), ("/docs/Main.md", "# Main\n"), ("/readme", "read\nme\n"), ("/out/made.o", "o"), ("/.hidden", "h"), ("/old.zip", "z"), ("/.gitignore", "out/\n")] {
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    let (e, d) = open_file("/src/main.c")?
+    let s = Choosing { e: move e, d: move d }
+    s.e.file = s.files.add_front()
+    s
+}
+
+priv fn Choosing.serve(mut s: Choosing, mut plugins: Plugins) needs { std.sys.Fs, std.sys.Process } {
+    let _ = serve(mut s.e, mut s.d, mut s.files, mut plugins, mut s.clipboard, mut s.grammar)
+}
+
+/// Presses `keys`, and gives the list as it is then with a `>` where it's at, or the file in front if there's none.
+priv fn Choosing.keys(mut s: Choosing, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let plugins = Plugins.new("/nothing", "")
+    for k in parse_keys(keys) {
+        s.e.key(k)
+        s.serve(mut plugins)
+        while s.e.is_playing() { s.e.play(); s.serve(mut plugins) }
+    }
+    plugins.stop()
+    s.listed()
+}
+
+priv fn Choosing.listed(mut s: Choosing) -> str needs { std.sys.Fs } {
+    while s.e.go_on_picking() {}
+    let .Some(p) = std.mem.replace(mut s.e.picker, .None) else { return shown_name(s.e) }
+    let out = ""
+    for i in 0..p.count() { out.push("${if i == 0 { "" } else { " " }}${if i == p.at { ">" } else { "" }}${if p.marks.len() > 0 { p.marks[p.nth(i)].clone() } else { "" }}${p.names[p.nth(i)]}") }
+    s.e.picker = .Some(move p)
+    out
+}
+
+test "picking a file" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        // Nothing that's hidden, ignored or packed.
+        assert s.keys(":o /<ret>") == ">docs/Main.md readme src/deep/domain.c src/main.c"
+        assert s.keys("main") == ">src/main.c docs/Main.md src/deep/domain.c"
+        // A capital has to be one.
+        assert s.keys("<C-w>Main") == ">docs/Main.md" && s.keys("<backspace><backspace><backspace><backspace>") == ">docs/Main.md readme src/deep/domain.c src/main.c"
+        assert s.keys("main .md$$") == ">docs/Main.md" && s.keys("<C-w>!docs") == ">src/main.c src/deep/domain.c"
+        assert s.keys("<down><ret>") == "/src/deep/domain.c" && s.e.of == 2 && s.e.mode == .Normal
+        // What was typed isn't in the text of either.
+        assert !s.e.is_modified() && s.keys("ga") == "/src/main.c" && !s.e.is_modified()
+        // The same list again, where it was.
+        assert s.keys("<space>'") == "src/main.c >src/deep/domain.c" && s.keys("<esc>") == "/src/main.c"
+        // One that's open is shown, not opened again.
+        assert s.keys(":o /<ret>src/main<ret>") == "/src/main.c" && s.e.of == 2
+    }
+}
+
+test "moving in the list" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.keys(":o /<ret>")
+        for (keys, at) in [("<up>", 3u64), ("<down>", 0), ("<tab><tab>", 2), ("<S-tab>", 1), ("<C-n>", 2), ("<C-p>", 1), ("<end>", 3), ("<home>", 0), ("<pagedown>", 1), ("<C-u><C-u>", 0)] {
+            s.keys(keys)
+            assert s.e.picker is .Some(p) && p.at == at
+        }
+        // Nothing fits, so nothing happens but on Esc.
+        assert s.keys("zzz<ret>") == "" && s.keys("<down><up><end><pagedown><C-t><A-ret>") == "" && s.e.is_waiting()
+        assert s.keys("<esc>") == "/src/main.c" && s.e.requests.len() == 0
+        assert s.keys("<space>'") == "" && s.keys("<C-w>") == ">docs/Main.md readme src/deep/domain.c src/main.c" && s.keys("<C-w><backspace>") != ""
+        s.e.paste_text("read\nme\n")
+        assert s.listed() == ">readme" && s.e.picker is .Some(p) && p.typed == "read me"
+    }
+}
+
+test "picking from the open files" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        assert s.keys("<space>'") == "/src/main.c" && s.e.is_error
+        assert s.keys("<space>b") == ">*/src/main.c"
+        s.keys("<esc>ix<esc>:o /readme<ret>:o /docs/Main.md<ret>")
+        assert s.keys("<space>b") == ">*/docs/Main.md /readme +/src/main.c"
+        assert s.keys("src<ret>") == "/src/main.c" && s.e.is_modified()
+        // The last list is up to date.
+        assert s.keys("<space>'<C-w>") == ">+*/src/main.c /docs/Main.md /readme"
+        // Alt-Enter shows it and stays.
+        assert s.keys("<down><down><A-ret>") != "/readme" && s.e.path == "/readme"
+        assert s.keys("<esc>") == "/readme" && s.keys("<C-o>") == "/src/main.c"
+    }
+}
+
+test "folders to pick from" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        assert s.keys(":o /src<ret>") == ">deep/domain.c main.c" && s.keys("dom<ret>") == "/src/deep/domain.c"
+        s.e.use_settings(read_settings("[keys.normal]\nX = \"file_picker_in_current_buffer_directory\"\nZ = [\":o /\", \"select_all\"]\nY = \"@:o /<ret>readme<ret>%\"\n"))
+        assert s.keys("X") == ">domain.c"
+        // What comes after waits for the choice, and isn't done if there's none.
+        assert s.keys("<esc>Zreadme<ret>") == "/readme" && s.e.selection.main().to() == 8
+        assert s.keys("ga;Z<esc>") == "/src/deep/domain.c" && s.e.selection.main().to() < 5
+        assert s.keys("Y") == "/readme" && s.e.selection.main().to() == 8
+        assert s.keys("Q:o /<ret>Main.md<ret>Qgpq") == "/docs/Main.md"
+    }
+}
+
+test "the files of this project" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = Choosing { e: Editor.new([]), d: Disk {} }
+        s.e.file = s.files.add_front()
+        assert s.keys("<space>fsrc/picker.blood").starts_with(">src/picker.blood") && s.keys("<esc><space>Fsrc/picker.blood").starts_with(">src/picker.blood")
+        assert s.keys("<ret>") == "src/picker.blood" && s.keys("<space>fdocs/roadmap<ret>") == "docs/roadmap.md"
+    }
+}
+
+/// The screen with the picker on it.
+priv fn Choosing.screen(mut s: Choosing, cols: u64, rows: u64) -> terminal.Grid needs { std.sys.Fs } {
+    let v = Preview { grammar: Grammar { dir: "" } }
+    s.screen_with(mut v, cols, rows)
+}
+
+priv fn Choosing.screen_with(mut s: Choosing, mut v: Preview, cols: u64, rows: u64) -> terminal.Grid needs { std.sys.Fs } {
+    let g = terminal.new_grid(cols, rows)
+    s.e.fit(rows)
+    s.e.fit_columns(cols)
+    draw(mut g, s.e, [], sixteen())
+    s.files.draw_picker(mut g, mut s.e, mut v, sixteen())
+    g
+}
+
+test "what the picker looks like" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.keys(":o /<ret>read")
+        let g = s.screen(100, 20)
+        assert row_of(g, 2).contains("│ read  ") && row_of(g, 2).contains(" 1/4 │") && row_of(g, 4).contains("│ readme ")
+        assert row_of(g, 2).contains("  1 read") && row_of(g, 3).contains("  2 me") && row_of(g, 19).starts_with(" NOR  /src/main.c")
+        // No room for both, and then for neither.
+        assert !row_of(s.screen(60, 20), 2).contains("  1 read") && row_of(s.screen(60, 20), 2).contains(" read ")
+        assert row_of(s.screen(11, 4), 0) == "read"
+        s.keys("<C-t>")
+        assert !row_of(s.screen(100, 20), 2).contains("  1 read")
+        for cols in 1..90u64 { for rows in 1..14u64 { let _ = s.screen(cols, rows) } }
+        // The view of an open file is as it was.
+        s.keys("<esc><space>b")
+        s.e.height = 40
+        let _ = s.screen(100, 20)
+        assert s.e.height == 19 && s.e.width == 95
+    }
+}
+
+test "long and odd names in the list" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        let long = "/src/${"folder".repeat(20)}漢字.txt"
+        std.sys.Fs.write(long, std.bytes.of_str("\u{0}\u{1}"))?
+        std.sys.Fs.write("/src/a\tb", std.bytes.of_str(""))?
+        s.keys(":o /<ret>txt")
+        let g = s.screen(100, 20)
+        assert row_of(g, 4).contains("│ …") && row_of(g, 4).contains(".txt │") && row_of(g, 2).contains("<not text>")
+        for cols in 10..90u64 { let _ = s.screen(cols, 20) }
+        assert s.keys("<C-w>b$$") == ">src/a\tb"
+        assert row_of(s.screen(100, 20), 4).contains("src/a␉b")
+    }
+}
+
+test "what's beside the list is as the file is now" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        let v = Preview { grammar: Grammar { dir: "" } }
+        s.keys(":o /<ret>readme")
+        assert row_of(s.screen_with(mut v, 100, 20), 2).contains("  1 read")
+        s.keys("<ret>inew <esc>:w<ret>")
+        // Nothing is kept once it's closed.
+        let _ = s.screen_with(mut v, 100, 20)
+        assert v.file.len() == 0 && v.grammar.found.len() == 0
+        s.keys(":o /<ret>readme")
+        assert row_of(s.screen_with(mut v, 100, 20), 2).contains("  1 new read")
+        s.keys("<esc><space>b")
+        let _ = s.screen_with(mut v, 100, 20)
+        assert v.file.len() == 0
+    }
+}
+
+test "the list of open files after Alt-Enter" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.keys(":o /readme<ret>:new<ret>")
+        assert s.keys("<space>b") == ">*[scratch] /readme /src/main.c"
+        // The empty one is gone, and nothing else moves.
+        assert s.keys("<down><down><A-ret>") == "/readme >*/src/main.c" && s.keys("<up><A-ret>") == ">*/readme /src/main.c"
+        assert s.keys("main<A-ret>") == ">*/src/main.c" && s.keys("<C-w>") == ">/readme */src/main.c"
+    }
+}
+
+test "a picker in insert mode isn't part of the insert" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.e.use_settings(read_settings("[keys.insert]\nC-x = \":o /\"\n"))
+        s.keys("iab<C-x>readme<esc>c<esc>")
+        assert lossy(s.e.text()) == "abcint main;\n"
+        s.keys("u")
+        assert s.keys(".") == "/src/main.c" && !lossy(s.e.text()).contains("readme")
+    }
+}
+
+test "languages in the settings count beside the list" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        for x in ["one.odd", "two.odd"] { std.sys.Fs.write("/docs/$x", std.bytes.of_str("int main;\n"))? }
+        s.e.use_settings(read_settings("[language.c]\nfiles = [\"odd\"]\n"))
+        let v = Preview { grammar: Grammar { dir: "" } }
+        s.keys(":o /docs<ret>one")
+        let _ = s.screen_with(mut v, 100, 20)
+        assert v.grammar.language == .Some("c")
+        s.keys("<ret>:o /docs/Main.md<ret><space>bone")
+        v = Preview { grammar: Grammar { dir: "" } }
+        let _ = s.screen_with(mut v, 100, 20)
+        assert v.grammar.language == .Some("c") && s.e.settings.languages.len() == 1
+    }
+}
+
+test "small things about the list" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.keys(":o /<ret>main.c")
+        let g = s.screen(100, 20)
+        // The slash is as dim as the folder before it.
+        assert row_of(s.screen(100, 20), 4).contains("│ src/main.c")
+        s.keys("<C-w><end>")
+        g = s.screen(100, 20)
+        assert style_at(g, 7, 5).fg == sixteen().quiet || style_at(g, 11, 6).fg == sixteen().quiet
+        s.e.paste_text("a\tb\u{7F}")
+        assert s.e.picker is .Some(p) && p.typed == "a b"
+        // Fewer files than the last time.
+        s.keys("<esc>:o /readme<ret>:o /docs/Main.md<ret><space>b<end><esc>:bco<ret><space>'")
+        assert s.keys("<pageup>") == ">*/docs/Main.md"
+    }
+}

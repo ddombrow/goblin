@@ -1,7 +1,7 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]...\n\nPlugins are .heme files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
+priv const USAGE: str = "usage: goblin [FILE]...\n       goblin FOLDER      to pick a file in it\n\nPlugins are .heme files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 /// How often to look whether an extension has been built.
@@ -41,6 +41,9 @@ priv fn runtime_dir() -> str needs { std.sys.Env, std.os.Libc } { std.sys.Env.va
 /// The grammar for the open file, if there is one in `dir`.
 pub struct Grammar { dir: str, language: Option<str> = .None, found: Vec<Syntax> = [] }
 
+/// The next text isn't the one it knows, even if it seems so.
+pub fn Grammar.forget_text(mut g: Grammar) { if g.found.len() > 0 { g.found[0].ready = false } }
+
 /// Loads it if the language isn't what it was.
 pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
     let language = e.language()
@@ -76,10 +79,11 @@ priv fn start() -> u8
     let path = if args.len() > 0 { args[0].clone() } else { "" }
     if path == "--help" || path == "-h" { std.sys.Stdio.write_out(USAGE)?; return 0 }
     if path == "--version" { std.sys.Stdio.write_out("goblin $VERSION\n")?; return 0 }
-    let (e, d) = if path == "" { (Editor.new([]), Disk {}) } else {
+    let is_dir = is_folder(path)
+    let (e, d) = if path == "" || is_dir { (Editor.new([]), Disk {}) } else {
         try { open_file(path)? } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: $path: ${why(kind)}\n")?; return 1 } }
     }
-    let files = Files {}
+    let files = Files { ignore: walk.resolve_global_ignore_env() }
     e.file = files.add_front()
     for i in 1..args.len() {
         if real_path(args[i]) == real_path(path) || files.with_path(args[i]) is .Some(_) { continue }
@@ -92,6 +96,7 @@ priv fn start() -> u8
     e.use_settings(load_settings("${config_dir()}/config.toml"))
     // That there's unsaved work matters more than what's wrong in the settings.
     if unsaved { e.say(said) }
+    if is_dir { files.pick(mut e, .In { dir: path.clone() }) }
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
     if !host.is_tty() {
         let _ = terminal.Host.close(move host)
@@ -120,7 +125,9 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
     let building: Option<Build> = .None
+    let preview = Preview { grammar: Grammar { dir: grammar.dir.clone() } }
     while open {
+        let is_looking = e.go_on_picking()
         grammar.load(mut e)
         e.fit(screen.grid.rows)
         e.fit_columns(screen.grid.cols)
@@ -135,8 +142,10 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             let (from, to) = e.visible()
             tones = e.plugin_tones(mut plugins, e.store.slice(e.root, from, to))
         }
-        draw(mut screen.grid, e, tones, theme_for(e.theme, screen.caps.color))
-        let look = if e.prompt is .Some(_) { Mode.Insert } else { e.mode }
+        let theme = theme_for(e.theme, screen.caps.color)
+        draw(mut screen.grid, e, tones, theme)
+        files.draw_picker(mut screen.grid, mut e, mut preview, theme)
+        let look = if e.prompt is .Some(_) || e.picker is .Some(_) { Mode.Insert } else { e.mode }
         if shape != .Some(look) {
             shape = .Some(look)
             let _ = host.set_cursor_shape(match look { .Normal => .Block, .Insert => .Bar, .Select => .Underline })
@@ -145,7 +154,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let frame = screen.present(rev)
         if !host.show(mut screen, frame) { break }
         let due = if e.is_playing() { std.perf.now_ns() } else { screen.wait_deadline(idle) }
-        if is_early { due = std.perf.now_ns() }
+        if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
         let got = host.read(due, mut input)
@@ -202,6 +211,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .OpenBlank => files.open_blank(mut e, mut d)
             .Show { which, count } => files.go(mut e, mut d, which, count)
             .Jump { file } => files.jump(mut e, mut d, file)
+            .GoTo { file } => if file != e.file { files.show(mut e, mut d, file, false); files.list_again(mut e) }
+            .Pick { what } => files.pick(mut e, what)
             .Close { what, force } => files.close(mut e, mut d, what, force)
             .KeepTheme => e.keep_theme()
             .BuildExtension => e.build_extension(mut plugins)
@@ -228,15 +239,28 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
                 grammar.load(mut e)
                 if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.select_with_plugin(mut plugins, cmd) }
             }
-            .Open { path, force } => files.open(mut e, mut d, path, force)
+            .Open { path, force } => if is_folder(path) { files.pick(mut e, .In { dir: path.clone() }) } else { files.open(mut e, mut d, path, force) }
         }
     }
     true
 }
 
+/// Pasted text for a line that's being typed, with blanks for what can't be in one.
+priv fn one_line(text: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < text.len() {
+        let next = std.text.next_grapheme(text, i)
+        if text.byte(i) < 0x20 || text.byte(i) == 0x7F { out.push(" ") } else { out.push(text[i..next]) }
+        i = next
+    }
+    out.trim().clone()
+}
+
 /// Puts in text that was pasted into the terminal.
 pub fn Editor.put_text(mut e: Editor, clean: str) {
     e.let_go()
+    if e.picker is .Some(_) { e.picker_key(Key { name: "paste", text: one_line(clean) }); return }
     if e.prompt is .Some(typed) { e.prompt = .Some("$typed${clean.replace("\n", " ")}"); e.preview(); return }
     // It isn't an answer to a key that was waiting for one.
     if e.wait != .None { e.stop_waiting() }

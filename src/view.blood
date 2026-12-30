@@ -41,13 +41,9 @@ pub fn Editor.gutter(e: Editor) -> u64 { std.num.max("${e.store.lines(e.root)}".
 /// Which bytes of the text are on screen.
 pub fn Editor.visible(e: Editor) -> (u64, u64) { (e.store.line_start(e.root, e.top), e.store.line_start(e.root, e.top + e.height)) }
 
-/// Draws what `fit` and `fit_columns` put on screen. `tones` is for the bytes that `visible` gives.
-pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
-    let cols = g.cols
-    let rows = g.rows
-    terminal.clear(mut g)
-    terminal.clear_rect(mut g, terminal.rect(0, 0, cols, rows), theme.text)
-    if rows < 2 || cols < 4 { return }
+/// Draws the text and its line numbers in `area`, which `fit` and `fit_columns` were given one row more than.
+pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme, area: ui.tokens.Area) {
+    let (x0, y0, cols) = (area.x.to_u64(), area.y.to_u64(), area.w.to_u64())
     let gutter = std.num.min(e.gutter(), cols - 1)
     let width = cols - gutter
     let cursor_col = e.main_column()
@@ -60,11 +56,11 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
     for row in 0..e.height {
         let line = e.top + row
         if line >= lines || (line + 1 == lines && lines > 1 && e.store.line_start(e.root, line) == len && line != main_line) {
-            terminal.put_str(mut g, 1, row, "~", theme.hush())
+            terminal.put_str(mut g, x0 + 1, y0 + row, "~", theme.hush())
             continue
         }
         let number = "${line + 1}"
-        terminal.put_str(mut g, if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, row, number, if line == main_line { theme.text } else { theme.hush() })
+        terminal.put_str_clipped(mut g, x0 + if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, y0 + row, gutter, number, if line == main_line { theme.text } else { theme.hush() })
         let start = e.store.line_start(e.root, line)
         let end = e.store.line_end(e.root, line)
         let text = e.store.slice(e.root, start, end)
@@ -91,7 +87,7 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
                 }
             }
             if last {
-                if picked && col >= left && col - left < width { terminal.put_str(mut g, gutter + col - left, row, " ", style) }
+                if picked && col >= left && col - left < width { terminal.put_str(mut g, x0 + gutter + col - left, y0 + row, " ", style) }
                 break
             }
             let next = std.text.next_grapheme_bytes(text, i)
@@ -101,7 +97,7 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
                 if col >= left + width { break }
                 let shown = if bytes[0] == '\t' { " ".repeat(col + w - std.num.max(col, left)) } else if bytes[0] < 0x20 || bytes[0] == 0x7F { control(bytes[0]) } else if col < left { " " } else { lossy(bytes) }
                 let x = gutter + (if col > left { col - left } else { 0 })
-                terminal.put_str_clipped(mut g, x, row, cols - x, shown, style)
+                terminal.put_str_clipped(mut g, x0 + x, y0 + row, cols - x, shown, style)
             }
             col += w
             i = next
@@ -109,14 +105,25 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
         // Skip what a long line left behind.
         while next_range < e.selection.ranges.len() && e.selection.ranges[next_range].to() <= end { next_range += 1 }
     }
+}
+
+/// Draws what `fit` and `fit_columns` put on screen. `tones` is for the bytes that `visible` gives.
+pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
+    let cols = g.cols
+    let rows = g.rows
+    terminal.clear(mut g)
+    terminal.clear_rect(mut g, terminal.rect(0, 0, cols, rows), theme.text)
+    if rows < 2 || cols < 4 { return }
+    draw_text(mut g, e, tones, theme, terminal.rect(0, 0, cols, rows - 1))
+    let gutter = std.num.min(e.gutter(), cols - 1)
     let bottom = rows - 1
     if e.prompt is .Some(typed) {
         let x = terminal.put_str_clipped(mut g, 0, bottom, cols, "${e.asking.label()}$typed", theme.text)
         terminal.set_cursor(mut g, std.num.min(x, cols - 1), bottom, true)
         return
     }
-    status_line(mut g, e, bottom, cols, cursor_col, theme)
-    terminal.set_cursor(mut g, std.num.min(gutter + cursor_col - left, cols - 1), main_line - e.top, true)
+    status_line(mut g, e, bottom, cols, e.main_column(), theme)
+    terminal.set_cursor(mut g, std.num.min(gutter + e.main_column() - e.left, cols - 1), e.main_line() - e.top, true)
 }
 
 /// A one-cell picture of a control character.

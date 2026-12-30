@@ -23,6 +23,8 @@ pub struct Files {
     changed: Vec<u64> = []
     /// The undo step the file in front was at when it was shown.
     step: u64 = 0
+    /// What git ignores everywhere.
+    pub ignore: Option<str> = .None
 }
 
 /// The file itself, whatever links and dots are in `path`. It may not be there yet.
@@ -38,13 +40,13 @@ priv fn in_folder(dir: str, name: str) -> str { if dir == "/" { "/$name" } else 
 
 pub fn shown_name(e: Editor) -> str { if e.path == "" { "[scratch]" } else { e.path.clone() } }
 
-priv fn Files.index_of(f: Files, file: u64) -> Option<u64> {
+pub fn Files.index_of(f: Files, file: u64) -> Option<u64> {
     for i in 0..f.others.len() { if f.others[i].e.file == file { return .Some(i) } }
     .None
 }
 
 /// The open files in the order they were opened.
-priv fn Files.in_order(f: Files, e: Editor) -> Vec<u64> {
+pub fn Files.in_order(f: Files, e: Editor) -> Vec<u64> {
     let all: Vec<u64> = [e.file]
     for o in f.others { all.push(o.e.file) }
     all.sort_by { a, b => a.cmp(b) }
@@ -91,7 +93,10 @@ pub fn Files.show(mut f: Files, mut e: Editor, mut d: Disk, file: u64, is_jump: 
     // An empty one without a name has done its work.
     let is_blank = e.path == "" && !e.is_modified()
     let steps = std.mem.replace(mut e.steps, [])
+    // It stays when what's chosen is only to be looked at.
+    let picker = std.mem.replace(mut e.picker, .None)
     e.leave_all()
+    e.picker = move picker
     e.steps = move steps
     e.mode = .Normal
     if !is_blank && !is_jump { let _ = e.save_jump() }
