@@ -234,4 +234,5 @@ it runs on any distribution, which makes it a little slower than one you build y
 
 [MPL-2.0](LICENSE), as much of the editing code, its tests and most of the highlight queries are ported or taken from
 [Helix](https://github.com/helix-editor/helix). `vendor/tree_sitter`, the grammar tables and Blood's highlight query are
-MIT, with their licences beside them.
+MIT, with their licences beside them. So is [Heme](https://github.com/ddombrow/heme), which `package.blood` pins; its
+licence is in `vendor/heme`.

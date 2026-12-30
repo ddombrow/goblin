@@ -78,10 +78,10 @@ who only use goblin should need neither Roc nor Blood.
       which is goblin started once more and confined like extensions, and on Linux more tightly, as it can't start any program. It
       stays running, and if it crashes or hangs goblin starts another. This is instead of keeping each extension running.
       - [x] A prototype: the host, confined, with `comment` run in it and killed in the middle of a call
-      - [ ] Heme in a repository of its own, with a version to depend on
+      - [x] Heme in a repository of its own, with a version to depend on: `package.blood` pins it
       - [x] goblin uses the host: `.heme` files in the plugins folder, read again when they change, and what's wrong in
             one shown with its line. Typing waits 50 ms for a plugin at most, and an answer for text that has changed is dropped.
-      - [ ] Try to break out of the host, as `extensions/check_confined.sh` does for the others, and fuzz Heme
+      - [x] Try to break out of the host, as `extensions/check_confined.sh` does for the others, and fuzz Heme: by hand, on Linux
       - [x] `comment`, `increment`, `reflow` and `tidy` in Heme. The ones in Roc are only there to compare them with.
       - [x] Colours and syntax from Heme, for Roc and for Heme itself. For Roc it says the same as the one in Roc did: in
             0.6 ms rather than 1.0 for the colours of 50 lines, and 23 ms rather than 5 for what 1,175 lines consist of.

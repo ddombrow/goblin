@@ -33,6 +33,7 @@ done
 cp -R runtime "$to/"
 cp LICENSE "$to/"
 cp vendor/tree_sitter/LICENSE "$to/licences/tree_sitter.txt"
+cp vendor/heme/LICENSE "$to/licences/heme.txt"
 cp .tools/blood/LICENSE "$to/licences/blood.txt"
 cp .tools/blood/UNICODE-LICENSE.txt "$to/licences/unicode.txt"
 cp "$roc/LICENSE" "$to/licences/roc.txt"

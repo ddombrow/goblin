@@ -56,14 +56,14 @@ pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, heme.Natives.None,
     } {
         try { start()? } catch { std.sys.IoError { .. } => 1 }
     }
 }
 
 priv fn start() -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, heme.Natives }
     fails { std.sys.IoError }
 {
     let args = std.os.args()

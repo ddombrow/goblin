@@ -31,7 +31,7 @@ priv struct Hosted { host: heme.Host, programs: Vec<(str, heme.Program)> }
 
 /// What the host does until goblin goes away.
 /// `again` is whether it's confined already, as on macOS it has to start itself once more for that.
-pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel } {
+pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel, heme.Natives } {
     let own = ""
     if !std.os.linux() && !again {
         own = std.os.self_path() catch { std.os.Errno { .. } => "" }
@@ -67,7 +67,7 @@ priv fn framed(list: Vec<str>) -> Vec<u8> {
 
 priv fn has_message(b: [u8]) -> bool { b.len() >= 4 && b.len() - 4 >= std.bytes.load_u32_le(b, 0).to_u64() }
 
-priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { PluginFault } {
+priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { heme.Natives } fails { PluginFault } {
     if asked.len() < 2 { fail PluginFault { why: "it was asked nothing" } }
     match asked[0] {
         "start" => {
@@ -115,7 +115,7 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { Plug
     }
 }
 
-priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [heme.Value], limits: heme.Limits) -> heme.Value fails { PluginFault } {
+priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [heme.Value], limits: heme.Limits) -> heme.Value needs { heme.Natives } fails { PluginFault } {
     for p in all.programs {
         if p.0 != plugin { continue }
         return p.1.call(name, args, limits) catch { e => fail PluginFault { why: "${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}" } }

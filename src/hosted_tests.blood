@@ -254,8 +254,19 @@ test "the plugins that come with goblin" {
         for (text, keys, wanted) in [("b\na\n", "%:sort<ret>", "[a\nb\n]"), ("ab c\n", "vl:shout<ret>", "[AB] c\n"), ("ab c\n", "vl:surround *<ret>", "[*ab*] c\n"), ("a\n", ":trim<ret>", "[a]\n")] {
             cases.push(("a.c", text.clone(), keys.clone(), wanted.clone()))
         }
+        // Growing the selection, in Heme itself.
+        for (text, keys, wanted) in [
+            ("type T = { m: Map<Str, Int>, b: Int }\n", "fI;<A-o><A-o>", "type T = { m: [Map<Str, Int>], b: Int }\n"),
+            ("let f (g: Str => Int) = 1\n", "fS;<A-o><A-o>", "let f (g: [Str => Int]) = 1\n"),
+            ("let a = [-1, 2]\n", "f1;<A-o>", "let a = [[-1], 2]\n"),
+            // After the `=` it's no type any more.
+            ("let r = { a = let x: Int = y < 1\n              x, b = 2 }\n", "jfb;<A-o>", "let r = { a = let x: Int = y < 1\n              x, [b = 2] }\n"),
+        ] { cases.push(("a.heme", text.clone(), keys.clone(), wanted.clone())) }
         for (name, text, keys, wanted) in cases {
+            let age = t.e.age + 1
             t.e = Editor.new(std.bytes.of_str(text))
+            // As when another file is opened, so that this isn't taken for the text before.
+            t.e.age = age
             t.e.path = name.clone()
             t.keys(keys)
             let got = left_in(t.e)

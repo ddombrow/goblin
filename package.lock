@@ -9,6 +9,15 @@ Lock {
       path: "pkg/ansi"
     }
     LockedDep {
+      name: "heme"
+      url: "https://github.com/ddombrow/heme.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "dd5f96ec888d0ab22e6af2638bc8642a92dfca9a"
+      hash: "blake3:609145cfdbbe123e24fec4365092daf9743118996838ac8d8166ac841ad4d233"
+      path: "heme"
+    }
+    LockedDep {
       name: "regex"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
