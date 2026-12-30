@@ -3,10 +3,16 @@ namespace goblin
 
 priv const SECOND: u64 = 1000000000
 
-/// Asks a new host, and ends it. An answer that's a problem starts with `!`, or `!!` if the host is over with.
-priv fn asked(list: Vec<Vec<str>>, timeout_ns: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+/// What a host is told first.
+priv fn api() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let api: Vec<str> = ["start"]
     for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] { api.push("$name"); api.push(lossy(std.sys.Fs.read("runtime/heme/$file.heme")?)) }
+    api
+}
+
+/// Asks a new host, and ends it. An answer that's a problem starts with `!`, or `!!` if the host is over with.
+priv fn asked(list: Vec<Vec<str>>, timeout_ns: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let api = api()?
     let s = start_sidecar(built_goblin())?
     let out: Vec<str> = []
     let first = try { let _ = s.ask(api, 5 * SECOND)?; "" } catch { HostFault { why, .. } => "!start: $why" }
@@ -20,6 +26,14 @@ priv fn asked(list: Vec<Vec<str>>, timeout_ns: u64) -> Vec<str> needs { std.sys.
 
 priv fn with_commands(run: str) -> Vec<str> { ["load", "p", "let run (c: Context) = $run\nlet plugin = [Command { name = \"x\", doc = \"\", gets = Lines, run = run }]\n"] }
 priv const GO: [str; 5] = ["run", "p", "command", "1", "x"]
+
+/// Runs the command on nothing.
+priv fn run_with_nothing() -> Vec<str> {
+    let ctx: Vec<str> = []
+    for x in GO { ctx.push("$x") }
+    for x in ["arg", "1", "", "path", "1", "", "count", "1", "1", "register", "1", "", "eol", "1", "", "tab", "1", "4", "indent", "1", "", "comment", "2", "", "", "selections", "0", "texts", "0"] { ctx.push("$x") }
+    ctx
+}
 
 test "a plugin in Heme does what the one in Roc does" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
@@ -40,8 +54,7 @@ test "a plugin's own faults leave the host as it was" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let go: Vec<str> = []
         for x in GO { go.push("$x") }
-        let ctx: Vec<str> = go.clone()
-        for x in ["arg", "1", "", "path", "1", "", "count", "1", "1", "register", "1", "", "eol", "1", "", "tab", "1", "4", "indent", "1", "", "comment", "2", "", "", "selections", "0", "texts", "0"] { ctx.push("$x") }
+        let ctx = run_with_nothing()
         let got = asked([
             ["load", "p", "let x = "], with_commands("[Status 1]"), with_commands("[Status (failwith \"no\")]"), ctx.clone(),
             with_commands("\n    while true do ()\n    []"), ctx.clone(), with_commands("[Status (Str.repeat 1000000000 \"a\")]"), ctx.clone(),
@@ -83,7 +96,17 @@ test "a host that dies in the middle of a call is over, and says so" {
         std.sys.IoChild.abort(move killer)
         s.stop()
         assert what == "0" && after == "true the plugin host stopped"
-        // One that takes too long is too, and a new one works.
-        assert asked([["what", ""]], 1)? == ["!!it took too long"] && asked([["what", ""]], SECOND)? == ["!it was asked something unknown"]
+        // One that takes too long is too. It's busy for longer than this, as it may be quicker than goblin is to look.
+        let busy = start_sidecar(built_goblin())?
+        let slow = try {
+            let _ = busy.ask(api()?, 5 * SECOND)?
+            let _ = busy.ask(with_commands("\n    while true do ()\n    []"), 5 * SECOND)?
+            let _ = busy.ask(run_with_nothing(), SECOND / 50)?
+            ""
+        } catch { HostFault { why, is_over } => "$is_over $why", std.sys.IoError { .. } => "no api" }
+        busy.stop()
+        assert slow == "true it took too long"
+        // A new one works.
+        assert asked([["what", ""]], 5 * SECOND)? == ["!it was asked something unknown"]
     }
 }
