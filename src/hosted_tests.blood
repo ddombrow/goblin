@@ -173,3 +173,24 @@ test "the example in the README" {
         assert t.text() == "AB\n" && !t.e.is_error
     }
 }
+
+test "the plugins that come with goblin" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = Try { e: Editor.new([]), all: Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/heme" } }
+        let hosted: Option<Sidecar> = .None
+        let wrong = ""
+        let cases = plugin_cases()
+        for (text, keys, wanted) in [("b\na\n", "%:sort<ret>", "[a\nb\n]"), ("ab c\n", "vl:shout<ret>", "[AB] c\n"), ("ab c\n", "vl:surround *<ret>", "[*ab*] c\n"), ("a\n", ":trim<ret>", "[a]\n")] {
+            cases.push(("a.c", text.clone(), keys.clone(), wanted.clone()))
+        }
+        for (name, text, keys, wanted) in cases {
+            t.e = Editor.new(std.bytes.of_str(text))
+            t.e.path = name.clone()
+            t.keys(keys, mut hosted)
+            let got = left_in(t.e)
+            if got != wanted { wrong = "$wrong$keys: $got, not $wanted\n" }
+        }
+        stop_hosting(move hosted)
+        assert wrong == ""
+    }
+}

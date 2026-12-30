@@ -1,0 +1,13 @@
+// What a piece of text is. The editor picks the colours.
+type Tone = Plain | Comment | Keyword | Text | Constant | Function | Type | Attribute | Special
+
+// The next `len` bytes of the line.
+type Span = { len: Int, tone: Tone }
+
+type Thing = AFunction | AType | AnArgument | AComment | ATest | AnEntry
+
+// `Named` and `Mark` are what the text consists of. `All` and `Inside` say where a function and the like are, `Quoted` is a
+// string or a comment, and `Code` is where there's code again in one.
+type Is = Named | Mark | All of Thing | Inside of Thing | Quoted | Code
+
+type Part = { from: Int, to: Int, is: Is }

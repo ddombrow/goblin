@@ -20,8 +20,8 @@ tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), onc
 ./goblin FILE
 ```
 
-`./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin` and its plugins
-into `~/.config/goblin/plugins`. Without Roc you get the editor and no plugins.
+`./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin`.
+Without Roc you get all but colours for Roc files.
 
 If you don't know Helix: `i` to type, `Esc` to stop, `x` to select a line, `d` to delete, `u` to undo, `:w` to save
 and `:q` to quit.
@@ -49,6 +49,16 @@ Inside rex it does both, as the screen may be on another machine.
 There are two kinds. One in Heme is a text file: save it as `NAME.heme` in `~/.config/goblin/plugins`, and its commands are
 there. One in Roc is compiled, which takes longer to make, but it's faster on big files and can also colour a language.
 
+These come with goblin:
+
+| Plugin | What it does |
+| --- | --- |
+| `comment.heme` | `Ctrl-c` and `Space c` turn line comments on and off |
+| `increment.heme` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
+| `reflow.heme` | `:reflow 100` breaks lines again to fit 100 columns |
+| `tidy.heme` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
+| `roc-syntax.roc` | Colours and syntax for Roc files |
+
 ### In Heme
 
 Heme is a small typed language without side effects. This gives you `:shout`, which puts the selections in capitals:
@@ -59,7 +69,7 @@ let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.tex
 let commands = [{ name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout }]
 ```
 
-What a command is told and can ask for is in `runtime/heme/editor.heme`, and `plugins/comment.heme` is a longer example.
+What a command is told and can ask for is in `runtime/heme/editor.heme`, and `plugins/tidy.heme` has more examples.
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.
 
@@ -81,16 +91,6 @@ shout = |c| [Replace(c.texts.map(|t| t.text.with_ascii_uppercased()))]
 else it's told (the count, the path, where the selections are), into a list of things to do, such as changing the text or
 selecting some of it. `plugins/platform/Editor.roc` has all of it. If a plugin asks for something that can't be done,
 none of it is. `roc test plugins/tidy.roc` runs a plugin's own tests.
-
-These come with goblin:
-
-| Plugin | What it does |
-| --- | --- |
-| `comment.roc` | `Ctrl-c` and `Space c` turn line comments on and off |
-| `increment.roc` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
-| `reflow.roc` | `:reflow 100` breaks lines again to fit 100 columns |
-| `tidy.roc` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
-| `roc-syntax.roc` | Colours and syntax for Roc files |
 
 A plugin is a program: the Roc, compiled to native code, and a small host written in Blood (`plugins/host`), which
 `./build.sh` builds first. After that Roc is all it takes to make one:
@@ -114,8 +114,8 @@ is left alone.
 
 If two plugins have the same command, yours gets it, else the first by file name, and goblin says so when you use it.
 
-Plugins are the `.heme` and `.plugin` files in `~/.config/goblin/plugins`, and then those that came with goblin, in `plugins/build`
-beside the program. One of yours with the same name replaces goblin's, and `NAME.heme` goes before `NAME.plugin`. If `$GOBLIN_PLUGINS` is set, it's only the ones
+Plugins are the `.heme` and `.plugin` files in `~/.config/goblin/plugins`, and then those that came with goblin, in `plugins`
+and `plugins/build` beside the program. One of yours with the same name replaces goblin's, and `NAME.heme` goes before `NAME.plugin`. If `$GOBLIN_PLUGINS` is set, it's only the ones
 in there.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter

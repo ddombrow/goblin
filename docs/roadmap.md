@@ -81,7 +81,9 @@ who only use goblin should need neither Roc nor Blood.
       - [x] goblin uses the host: `.heme` files in the plugins folder, read again when they change, and what's wrong in
             one shown with its line. Typing waits 50 ms for a plugin at most, and an answer for text that has changed is dropped.
       - [ ] Try to break out of the host, as `plugins/check_confined.sh` does for the others, and fuzz Heme
-      - [ ] The ones that come with goblin in Heme: `comment` and `increment` are written, `reflow` and `tidy` aren't, and `roc-syntax` to see whether that's quick enough
+      - [x] `comment`, `increment`, `reflow` and `tidy` in Heme. The ones in Roc are only there to compare them with.
+      - [ ] Colours and syntax from Heme. `plugins/next` has `roc-syntax`, which says the same as the one in Roc: in 0.6 ms
+            rather than 1.0 for the colours of 50 lines, and 23 ms rather than 5 for what 1,175 lines consist of.
       - [ ] Those in Roc become extensions, for what needs the speed, such as colours, or go if nothing does
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.

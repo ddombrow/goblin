@@ -1,0 +1,40 @@
+// Select some text in goblin and type `:sort`, `:shout` or `:surround <<`. `:trim` needs nothing selected.
+
+let sort_lines text =
+    let eol = if Str.contains "\r\n" text then "\r\n" else "\n"
+    let ending = if Str.ends_with eol text then eol else ""
+    (Str.drop_suffix ending text |> Str.split eol |> List.sort |> Str.join eol) + ending
+
+let sort (c: Context) = [Replace (List.map (fun t -> sort_lines t.text) c.texts), Status "sorted"]
+
+let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.texts)]
+
+let surround (c: Context) = [Replace (List.map (fun t -> c.arg + t.text + c.arg) c.texts)]
+
+// How many bytes of spaces and tabs a line ends with.
+let blanks_after line =
+    let bytes = Str.bytes line
+    let size = Bytes.len bytes
+    let is_blank_at i = match Bytes.get i bytes with Some b -> b = ' ' || b = '\t' | None -> false
+    let mut n = 0
+    while is_blank_at (size - n - 1) do n <- n + 1
+    n
+
+let trim (c: Context) =
+    let mut edits = []
+    let mut at = 0
+    for whole in c.texts |> List.flat_map (fun t -> Str.split "\n" t.text) do
+        let line = Str.drop_suffix "\r" whole
+        let size = Str.len line
+        let blanks = blanks_after line
+        if blanks > 0 then edits <- List.push { from = at + size - blanks, to = at + size, text = "" } edits
+        at <- at + Str.len whole + 1
+    if edits = [] then [Status "no spaces to take off"]
+    else [Change edits, Status $"trimmed {List.len edits} lines"]
+
+let commands = [
+    { name = "sort", doc = "Sort the lines in each selection", gets = Selections, run = sort },
+    { name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout },
+    { name = "surround", doc = "Put the same text before and after each selection", gets = Selections, run = surround },
+    { name = "trim", doc = "Take the spaces off the ends of all lines", gets = Everything, run = trim }
+]

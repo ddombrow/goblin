@@ -24,7 +24,9 @@ if [ "$(uname -s)" = Linux ]; then
 else
     cp goblin "$to/goblin"
 fi
-for f in plugins/*.roc; do cp "plugins/build/$(basename "$f" .roc).plugin" "$to/plugins/build/"; done
+cp plugins/*.heme "$to/plugins/"
+# Those that aren't in Heme too.
+for f in plugins/*.roc; do name_of=$(basename "$f" .roc); [ -e "plugins/$name_of.heme" ] || cp "plugins/build/$name_of.plugin" "$to/plugins/build/"; done
 cp -R runtime "$to/"
 cp LICENSE "$to/"
 cp vendor/tree_sitter/LICENSE "$to/licences/tree_sitter.txt"
@@ -39,7 +41,7 @@ Keep this folder together, wherever you like, and link the program to somewhere 
 
     ln -s "\$PWD/goblin" ~/.local/bin/goblin
 
-goblin comes with the plugins in plugins/build. Put others in ~/.config/goblin/plugins.
+goblin comes with the plugins in plugins and plugins/build. Put others in ~/.config/goblin/plugins.
 
 On a Mac: if you downloaded this with a browser, macOS won't open it, as it isn't signed. This allows it:
 

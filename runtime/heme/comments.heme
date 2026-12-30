@@ -9,3 +9,7 @@ let indent_of line = line |> Str.bytes |> Bytes.count_while (fun b -> b = ' ' ||
 let marker marks line =
     let text = Str.drop (indent_of line) line
     marks |> List.fold (fun best mark -> if Str.len mark > Str.len best && Str.starts_with mark text then mark else best) ""
+
+// What can start a comment to the end of the line, the usual one first. Where goblin doesn't know the language it's `#`, as
+// in most small ones, unless the file is just text.
+let line_marks (c: Context) = if c.comment.line <> [] || c.comment.open <> "" || is_prose c.path then c.comment.line else ["#"]

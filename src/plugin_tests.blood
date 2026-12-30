@@ -188,6 +188,19 @@ test "a plugin that gets the whole file" {
     assert lossy(e.text()) == "one two\nthree\n" && e.status.contains("2 texts for 1")
 }
 
+/// The text, with what's selected in brackets, or what went wrong.
+pub fn left_in(e: Editor) -> str {
+    if e.is_error { return e.status.clone() }
+    let now = lossy(e.text())
+    let out = ""
+    let at = 0u64
+    for r in e.selection.ranges {
+        out = "$out${now[at..r.from()]}[${now[r.from()..r.to()]}]"
+        at = r.to()
+    }
+    "$out${now[at..now.len()]}"
+}
+
 /// What `keys` leave of `text`, with what's selected in brackets, with the plugins we have.
 priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let e = Editor.new(std.bytes.of_str(text))
@@ -201,36 +214,32 @@ priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs,
         let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
         while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
     }
-    if e.is_error { return e.status.clone() }
-    let now = lossy(e.text())
-    let out = ""
-    let at = 0u64
-    for r in e.selection.ranges {
-        out = "$out${now[at..r.from()]}[${now[r.from()..r.to()]}]"
-        at = r.to()
-    }
-    "$out${now[at..now.len()]}"
+    left_in(e)
+}
+
+/// A file, its text, keys and what they should leave of it, for the plugins that come with goblin.
+pub fn plugin_cases() -> Vec<(str, str, str, str)> {
+    [
+        ("a.c", "x = 199;\n", "f9;<C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret><C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>10<C-x>", "x = [189];\n"),
+        ("a.c", "x = 199;\n", "/1<ret><C-a><C-a>u", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>v<C-a>l", "x = 200[;]\n"), ("a.c", "x = 9;\n", "/9<ret>:increment 5<ret>", "x = [14];\n"),
+        ("a.c", "0\n0\n0\n", "%s0<ret>\"#<C-a>", "[1]\n[2]\n[3]\n"), ("a.c", "9 9 x\n", "%s[9x]<ret><C-a>", "[10] [10] [x]\n"), ("a.c", "0x0f\n", "l<C-a>", "[0x10]\n"),
+        ("a.c", "2024-02-28\n", "vglv:increment<ret>", "[2024-02-29]\n"), ("a.c", "1\n", "Q<C-a>Q2q", "[4]\n"), ("a.c", "a\n", "<C-a>", "[a]\n"),
+        // This one is Helix's, with a cursor on `a` and one on `g`.
+        ("", "a b c d e\nf g h\n", "%s[ag]<ret>:reflow 5<ret>", "[a] b c\nd e f\n[g] h\n"),
+        ("a.c", "  // one two\r\n  // three\r\nint x;\r\n", "%:reflow 12<ret>gg", "[ ] // one two\r\n  // three\r\nint x;\r\n"), ("a.c", "  // one two three\r\n", ":reflow 12<ret>", "[ ] // one two\r\n  // three\r\n"),
+        // goblin says what comments look like.
+        ("a.css", "a {}\n", "<C-c>", "[/]* a {} */\n"), ("a.lua", "--- a\n", "4l<C-c>", "[a]\n"), ("a.mli", "a\n", "<C-c>", "[(* a *)]\n"), ("a.new", "a\n", "<C-c>", "# [a]\n"),
+        ("a.txt", "a\n", ":lang vim<ret><C-c>", "\" [a]\n"),
+        ("a.c", "a  \nb\n c\t\n", ":trim<ret>", "[a]\nb\n c\n"),
+    ]
 }
 
 test "increment and reflow" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         // Needs `plugins/build.sh` to have been run.
         if !std.sys.Fs.exists("plugins/build/increment.plugin")? || !std.sys.Fs.exists("plugins/build/reflow.plugin")? { return }
-        let cases: Vec<(str, str, str, str)> = [
-            ("a.c", "x = 199;\n", "f9;<C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret><C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>10<C-x>", "x = [189];\n"),
-            ("a.c", "x = 199;\n", "/1<ret><C-a><C-a>u", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>v<C-a>l", "x = 200[;]\n"), ("a.c", "x = 9;\n", "/9<ret>:increment 5<ret>", "x = [14];\n"),
-            ("a.c", "0\n0\n0\n", "%s0<ret>\"#<C-a>", "[1]\n[2]\n[3]\n"), ("a.c", "9 9 x\n", "%s[9x]<ret><C-a>", "[10] [10] [x]\n"), ("a.c", "0x0f\n", "l<C-a>", "[0x10]\n"),
-            ("a.c", "2024-02-28\n", "vglv:increment<ret>", "[2024-02-29]\n"), ("a.c", "1\n", "Q<C-a>Q2q", "[4]\n"), ("a.c", "a\n", "<C-a>", "[a]\n"),
-            // This one is Helix's, with a cursor on `a` and one on `g`.
-            ("", "a b c d e\nf g h\n", "%s[ag]<ret>:reflow 5<ret>", "[a] b c\nd e f\n[g] h\n"),
-            ("a.c", "  // one two\r\n  // three\r\nint x;\r\n", "%:reflow 12<ret>gg", "[ ] // one two\r\n  // three\r\nint x;\r\n"), ("a.c", "  // one two three\r\n", ":reflow 12<ret>", "[ ] // one two\r\n  // three\r\n"),
-            // goblin says what comments look like.
-            ("a.css", "a {}\n", "<C-c>", "[/]* a {} */\n"), ("a.lua", "--- a\n", "4l<C-c>", "[a]\n"), ("a.mli", "a\n", "<C-c>", "[(* a *)]\n"), ("a.new", "a\n", "<C-c>", "# [a]\n"),
-            ("a.txt", "a\n", ":lang vim<ret><C-c>", "\" [a]\n"),
-            ("a.c", "a  \nb\n c\t\n", ":trim<ret>", "[a]\nb\n c\n"),
-        ]
         let wrong = ""
-        for (name, text, keys, wanted) in cases {
+        for (name, text, keys, wanted) in plugin_cases() {
             let got = with_plugins(name, text, keys)
             if got != wanted { wrong = "$wrong$keys: $got, not $wanted\n" }
         }

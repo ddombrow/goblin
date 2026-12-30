@@ -3,7 +3,7 @@
 #
 #     ./build.sh            build
 #     ./build.sh test       build, then run all the tests
-#     ./build.sh install    build, then link goblin into ~/.local/bin and the plugins into ~/.config/goblin
+#     ./build.sh install    build, then link goblin into ~/.local/bin, from where it finds its plugins here
 set -eu
 cd "$(dirname "$0")"
 here=$(pwd)
@@ -23,14 +23,14 @@ case "${1:-}" in
         plugins/check_confined.sh
         if command -v roc >/dev/null; then for f in plugins/*.roc; do roc test "$f"; done; fi ;;
     install)
-        config=${XDG_CONFIG_HOME:-$HOME/.config}/goblin
-        mkdir -p "$HOME/.local/bin" "$config"
-        # Links, so the next build is used straight away. Anything else that is there is left alone.
-        for pair in "goblin:$HOME/.local/bin/goblin" "plugins/build:$config/plugins"; do
-            to=${pair#*:}
-            if [ -e "$to" ] && [ ! -L "$to" ]; then echo "$to already exists; not replacing it" >&2; exit 1; fi
-            ln -sfn "$here/${pair%%:*}" "$to"
-            echo "$to -> $here/${pair%%:*}"
-        done ;;
+        mkdir -p "$HOME/.local/bin"
+        # A link, so the next build is used straight away. Anything else that is there is left alone.
+        to=$HOME/.local/bin/goblin
+        if [ -e "$to" ] && [ ! -L "$to" ]; then echo "$to already exists; not replacing it" >&2; exit 1; fi
+        ln -sfn "$here/goblin" "$to"
+        echo "$to -> $here/goblin"
+        # What this used to do, which would now put goblin's older plugins before its own.
+        old=${XDG_CONFIG_HOME:-$HOME/.config}/goblin/plugins
+        if [ "$(readlink "$old" || true)" = "$here/plugins/build" ]; then rm "$old"; echo "removed the link $old, which isn't needed any more"; fi ;;
     *) echo "usage: ./build.sh [test|install]" >&2; exit 2 ;;
 esac

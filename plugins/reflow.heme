@@ -1,0 +1,103 @@
+// `:reflow 80` breaks the selected lines again so that they fill 80 columns, which is also what they get without a number.
+// Only the blanks between words change. Blank lines keep paragraphs apart, and comments stay comments. Unlike in Helix, code
+// right before or after a comment isn't made part of it.
+
+// A line of a paragraph: what's before its text, which starts at the byte `at` of the file.
+type Line = { before: Str, marker: Str, at: Int, body: Str }
+
+type Word = { start: Int, stop: Int, width: Int }
+
+let paragraphs (c: Context) =
+    let marks = Comments.line_marks c
+    let mut all = []
+    let mut now = []
+    let mut last = ""
+    let mut next = 0
+    for t in c.texts do
+        let marker = Comments.marker marks t.text
+        let before = Str.take (Comments.indent_of t.text) t.text
+        let start = Str.len before + Str.len marker
+        let body = Str.drop start t.text
+        let is_blank = Comments.indent_of body = Str.len body
+        if now <> [] && (is_blank || t.line <> next || marker <> last) then
+            all <- List.push now all
+            now <- []
+        if not is_blank then
+            now <- List.push { before = before, marker = marker, at = t.from + start, body = body } now
+            last <- marker
+            next <- t.line + 1
+    if now = [] then all else List.push now all
+
+// No columns for accents that go on the character before, and two for East Asian ones and emoji.
+let none = [(0x300, 0x36F), (0x200B, 0x200F), (0x20D0, 0x20FF), (0xFE00, 0xFE0F)]
+let two = [
+    (0x1100, 0x115F), (0x2E80, 0x303E), (0x3041, 0xA4CF), (0xAC00, 0xD7A3), (0xF900, 0xFAFF), (0xFE30, 0xFE6F), (0xFF00, 0xFF60),
+    (0xFFE0, 0xFFE6), (0x1F300, 0x1F64F), (0x1F680, 0x1F6FF), (0x1F900, 0x1F9FF), (0x20000, 0x3FFFD)
+]
+
+let columns code =
+    let within ranges = List.any (fun (from, to) -> code >= from && code <= to) ranges
+    if within none then 0 else if within two then 2 else 1
+
+// How many columns `text` takes, from the first one on.
+let width_of tab text =
+    let bytes = Str.bytes text
+    if Bytes.all (fun b -> b < 0x80 && b <> '\t') bytes then Bytes.len bytes
+    else
+        let low i = match Bytes.get i bytes with Some b -> b % 64 | None -> 0
+        let mut column = 0
+        let mut i = 0
+        while i < Bytes.len bytes do
+            let b = Bytes.get i bytes |> Option.default 0
+            if b = '\t' then
+                column <- column + tab - column % max 1 tab
+                i <- i + 1
+            else if b < 0x80 then
+                column <- column + 1
+                i <- i + 1
+            else if b < 0xE0 then
+                column <- column + columns (b % 32 * 64 + low (i + 1))
+                i <- i + 2
+            else if b < 0xF0 then
+                column <- column + columns ((b % 16 * 64 + low (i + 1)) * 64 + low (i + 2))
+                i <- i + 3
+            else
+                column <- column + columns (((b % 8 * 64 + low (i + 1)) * 64 + low (i + 2)) * 64 + low (i + 3))
+                i <- i + 4
+        column
+
+let words (line: Line) =
+    let mut out = []
+    let mut from = line.at
+    for text in line.body |> Str.replace "\t" " " |> Str.split " " do
+        let to = from + Str.len text
+        if text <> "" then out <- List.push { start = from, stop = to, width = width_of 1 text } out
+        from <- to + 1
+    out
+
+let fill (c: Context) width (lines: List<Line>) =
+    let first = lines |> List.first |> Option.default { before = "", marker = "", at = 0, body = "" }
+    let start = first.before + first.marker + (if first.marker = "" then "" else " ")
+    let indent = width_of c.tab start
+    let mut edits = []
+    let mut stop = 0
+    let mut column = 0
+    for word in List.flat_map words lines do
+        if column = 0 then
+            // The first line keeps any more blanks it has before its text.
+            column <- width_of c.tab (first.before + first.marker + Str.take (Comments.indent_of first.body) first.body) + word.width
+        else if column + 1 + word.width > width then
+            edits <- List.push { from = stop, to = word.start, text = c.eol + start } edits
+            column <- indent + word.width
+        else
+            edits <- List.push { from = stop, to = word.start, text = " " } edits
+            column <- column + 1 + word.width
+        stop <- word.stop
+    edits
+
+let run (c: Context) =
+    let width = if c.arg = "" then 80 else Int.parse c.arg |> Option.default 0
+    if width < 1 then [Status $"how wide? {c.arg} isn't a number of columns"]
+    else [Change (paragraphs c |> List.flat_map (fill c width))]
+
+let commands = [{ name = "reflow", doc = "Break lines again to fit a width", gets = Lines, run = run }]

@@ -1,0 +1,6 @@
+let letter tone = match tone with
+    | Plain -> "." | Comment -> "#" | Keyword -> "k" | Text -> "s" | Constant -> "c" | Function -> "f" | Type -> "t" | Attribute -> "a" | Special -> "!"
+let colours (lines: List<Str>) = lines |> List.map (fun line -> Script.highlight line |> List.map (fun s -> Str.repeat s.len (letter s.tone)) |> Str.concat)
+let key thing = match thing with AFunction -> "f" | AType -> "t" | AnArgument -> "a" | AComment -> "c" | ATest -> "T" | AnEntry -> "e"
+let name is = match is with Named -> "named" | Mark -> "mark" | Quoted -> "text" | Code -> "code" | All k -> "+" + key k | Inside k -> "-" + key k
+let parts text = Script.parts text |> List.map (fun p -> $"{name p.is} {p.from} {p.to}")

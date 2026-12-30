@@ -21,7 +21,7 @@ priv fn config_dir() -> str needs { std.sys.Env } {
 /// Yours, and then the ones that came with goblin.
 priv fn plugin_dirs() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
     if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return [d] }
-    ["${config_dir()}/plugins", "${program_dir()}/plugins/build"]
+    ["${config_dir()}/plugins", "${program_dir()}/plugins", "${program_dir()}/plugins/build"]
 }
 
 priv fn program_dir() -> str needs { std.os.Libc } {

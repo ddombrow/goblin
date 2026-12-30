@@ -1,0 +1,749 @@
+// Colours for Roc. Its strings and comments end with the line, so each line can be coloured by itself.
+
+let is_lower c = c >= 'a' && c <= 'z' || c = '_' || c >= 128
+let is_upper c = c >= 'A' && c <= 'Z'
+let is_digit c = c >= '0' && c <= '9'
+let in_word c = is_lower c || is_upper c || is_digit c
+
+// The byte at `i`, or 0 past the end.
+let at b i = match Bytes.get i b with Some c -> c | None -> 0
+
+let past_spaces b from =
+    let mut i = from
+    while at b i = ' ' || at b i = '\t' do i <- i + 1
+    i
+
+let word_end b from =
+    let mut i = from
+    while in_word (at b i) do i <- i + 1
+    if at b i = '!' && at b (i + 1) <> '=' then i + 1 else i
+
+let rec number_end b i = if in_word (at b i) || at b i = '.' && is_digit (at b (i + 1)) then number_end b (i + 1) else i
+
+let rec char_end b i =
+    if i >= Bytes.len b then Bytes.len b
+    else if at b i = '\'' then i + 1
+    else char_end b (if at b i = '\\' && i + 1 < Bytes.len b then i + 2 else i + 1)
+
+let is_keyword word = match word with
+    | "and" | "as" | "break" | "crash" | "dbg" | "else" | "expect" | "expect!" | "exposing" | "for" | "for!" | "if" | "import" | "in"
+    | "match" | "or" | "return" | "var" | "where" | "while" -> true
+    | _ -> false
+
+// These only mean something at the top of a file, and are ordinary names after that.
+let is_header word = match word with
+    | "app" | "exposes" | "hosted" | "module" | "package" | "packages" | "platform" | "provides" | "requires" | "targets" -> true
+    | _ -> false
+
+// Arrows in brackets belong to something else.
+let rec has_arrow b i depth =
+    let c = at b i
+    if i >= Bytes.len b || c = '#' then false
+    else if c = '(' || c = '[' || c = '{' then has_arrow b (i + 1) (depth + 1)
+    else if c = ')' || c = ']' || c = '}' then has_arrow b (i + 1) (max 0 (depth - 1))
+    else if c = '>' && depth = 0 && (at b (i - 1) = '-' || at b (i - 1) = '=') then true
+    else has_arrow b (i + 1) depth
+
+// Whether what is named just before `from` is a function: `= |x| ...`, or a type with an arrow.
+let defines_function b from =
+    let i = past_spaces b from
+    if at b i = '=' then at b (past_spaces b (i + 1)) = '|' else at b i = ':' && has_arrow b (i + 1) 0
+
+let word_tone text b from end_ =
+    let word = Str.slice from end_ text
+    let starts_line = past_spaces b 0 = from
+    let member = from > 0 && at b (from - 1) = '.' && not (from > 1 && at b (from - 2) = '.')
+    let next = at b (past_spaces b end_)
+    if is_upper (at b from) then (if word = "True" || word = "False" then Constant else Type)
+    else if not member && is_keyword word then Keyword
+    else if not member && is_header word && (next = '"' || next = '[' || next = '{' || starts_line && next = ':' && not (defines_function b end_)) then Keyword
+    else if at b end_ = '(' || starts_line && defines_function b end_ then Function
+    else Plain
+
+// A string we are in the hole of: how many `{` are open, and whether it goes on to the end of the line, as after `\\`.
+type Hole = { depth: Int, whole: Bool }
+
+let highlight text =
+    let b = Str.bytes text
+    let size = Bytes.len b
+    let mut out = []
+    let mut holes = []
+    let mut in_text = false
+    let mut whole = false
+    let mut i = 0
+    while i < size do
+        let c = at b i
+        let next = at b (i + 1)
+        let mut len = 1
+        let mut tone = Plain
+        if in_text then
+            tone <- Text
+            if c = '$' && next = '{' then
+                holes <- { depth = 0, whole = whole } :: holes
+                in_text <- false
+                len <- 2
+                tone <- Special
+            else if c = '\\' && i + 1 < size then
+                len <- 2
+                tone <- Constant
+            else if c = '"' && not whole then in_text <- false
+        else if c = '#' then
+            len <- size - i
+            tone <- Comment
+        else if c = '"' then
+            whole <- next = '"' && at b (i + 2) = '"'
+            in_text <- true
+            len <- if whole then 3 else 1
+            tone <- Text
+        else if c = '\\' && next = '\\' then
+            whole <- true
+            in_text <- true
+            len <- 2
+            tone <- Text
+        else if c = '\'' then
+            len <- char_end b (i + 1) - i
+            tone <- Text
+        else if is_digit c then
+            len <- number_end b i - i
+            tone <- Constant
+        else if is_lower c || is_upper c then
+            let end_ = word_end b i
+            len <- end_ - i
+            tone <- word_tone text b i end_
+        else
+            match holes with
+            | hole :: outer when c = '{' -> holes <- { hole with depth = hole.depth + 1 } :: outer
+            | hole :: outer when c = '}' && hole.depth > 0 -> holes <- { hole with depth = hole.depth - 1 } :: outer
+            | hole :: outer when c = '}' ->
+                holes <- outer
+                whole <- hole.whole
+                in_text <- true
+                tone <- Special
+            | _ -> ()
+        out <- List.push { len = len, tone = tone } out
+        i <- i + len
+    out
+
+// What a Roc file consists of, for selecting by syntax. This follows `src/parse/Parser.zig` in Roc's source, but it never
+// gives up: brackets are paired first, so a mistake inside some only makes a difference there.
+
+// `Name` starts with a small letter, `Big` with a capital. `Unary` is a `-` or `!` in front of something, `Op` any operator
+// between two things, and `Define` is `:=` or `::`.
+type Kind =
+    | End | Name | Big | Number | Words | Quote | Line | Unquote | Open | Round | Square | Curly | CloseRound | CloseSquare | CloseCurly
+    | Dot | DotName | DotBig | DotNumber | Dots | Comma | Colon | Define | Assign | Bar | Arrow | Pipe | Op | Unary | Question
+    | If | Else | Match | For | In | While | Var | Before | Break | Import | Exposing | As | Where | Other
+
+// `left` is how strongly an operator binds, `spaced` whether there's space before it, and `fresh` whether it's the first on
+// its line. `top` ones are, and right at the start of it.
+type Token = { kind: Kind, from: Int, to: Int, left: Int, spaced: Bool, fresh: Bool, top: Bool }
+
+// `ends` has for each opening bracket where what's in it ends.
+type Code = { t: List<Token>, ends: List<Int>, text: Str, guard: Bool }
+
+// The token we're at, and the parts so far.
+type State = { i: Int, out: List<Part> }
+
+// What there can be in brackets.
+type Group = Statements | Branches | Exprs | Args | Entries | Fields | Patterns | PatternFields | Types | TypeFields
+
+// A string we're in the hole of, as above, and where the hole and the string start.
+type Outer = { deep: Int, goes_on: Bool, hole: Int, start: Int }
+
+type Mode = Outside | InQuotes | InLine
+
+// Where the text at `from` in a string ends: at a hole, at the closing quote or with the line.
+let text_end b from whole =
+    let size = Bytes.len b
+    let mut i = from
+    let mut going = true
+    while going do
+        let x = at b i
+        if i >= size || x = '\n' || x = '"' && not whole || x = '$' && at b (i + 1) = '{' then going <- false
+        else i <- if x = '\\' && not whole && i + 1 < size && at b (i + 1) <> '\n' then i + 2 else i + 1
+    i
+
+let line_end b from =
+    let size = Bytes.len b
+    let mut i = from
+    while i < size && at b i <> '\n' do i <- i + 1
+    i
+
+let rec digits_end b i = if is_digit (at b i) then digits_end b (i + 1) else i
+
+// The kind, length and `left` of a word.
+let word name len = match name with
+    | "and" -> (Op, len, 6)
+    | "or" -> (Op, len, 4)
+    | "if" -> (If, len, 0)
+    | "else" -> (Else, len, 0)
+    | "match" -> (Match, len, 0)
+    | "for" | "for!" -> (For, len, 0)
+    | "in" -> (In, len, 0)
+    | "while" -> (While, len, 0)
+    | "var" -> (Var, len, 0)
+    | "return" | "crash" | "dbg" | "expect" | "expect!" -> (Before, len, 0)
+    | "break" -> (Break, len, 0)
+    | "import" -> (Import, len, 0)
+    | "exposing" -> (Exposing, len, 0)
+    | "as" -> (As, len, 0)
+    | "where" -> (Where, len, 0)
+    | _ -> (Name, len, 0)
+
+let ends_value kind = match kind with
+    | Name | Big | Number | Unquote | CloseRound | CloseSquare | CloseCurly | DotName | DotBig | DotNumber | Question -> true
+    | _ -> false
+
+let token_at text b i spaced before =
+    let x = at b i
+    let y = at b (i + 1)
+    let z = at b (i + 2)
+    if is_lower x || x = '$' && is_lower y then
+        let end_ = word_end b (i + 1)
+        word (Str.slice i end_ text) (end_ - i)
+    else if is_upper x then (Big, word_end b i - i, 0)
+    else if is_digit x then (Number, number_end b i - i, 0)
+    else match x with
+        | '"' -> if y = '"' && z = '"' then (Line, 3, 0) else (Quote, 1, 0)
+        | '\\' -> if y = '\\' then (Line, 2, 0) else (Other, 1, 0)
+        | '\'' -> (Number, char_end b (i + 1) - i, 0)
+        | '(' -> (Round, 1, 0)
+        | '[' -> (Square, 1, 0)
+        | '{' -> (Curly, 1, 0)
+        | ')' -> (CloseRound, 1, 0)
+        | ']' -> (CloseSquare, 1, 0)
+        | '}' -> (CloseCurly, 1, 0)
+        | ',' -> (Comma, 1, 0)
+        | ':' -> if y = '=' || y = ':' then (Define, 2, 0) else (Colon, 1, 0)
+        | '=' -> if y = '=' then (Op, 2, 17) else if y = '>' then (Arrow, 2, 0) else (Assign, 1, 0)
+        | '|' -> if y = '>' then (Pipe, 2, 0) else (Bar, 1, 0)
+        | '-' ->
+            if y = '>' then (Arrow, 2, 0)
+            else if not spaced && ends_value before || y = ' ' || y = '\t' || y = '\n' || y = '\r' || y = '#' then (Op, 1, 22)
+            else if is_digit y then (Number, number_end b (i + 1) - i, 0)
+            else (Unary, 1, 0)
+        | '!' -> if y = '=' then (Op, 2, 15) else (Unary, 1, 0)
+        | '+' -> (Op, 1, 22)
+        | '*' | '%' -> (Op, 1, 32)
+        | '/' -> (Op, (if y = '/' then 2 else 1), 32)
+        | '<' -> if y = '=' then (Op, 2, 9) else (Op, 1, 13)
+        | '>' -> if y = '=' then (Op, 2, 7) else (Op, 1, 11)
+        | '?' -> if y = '?' then (Op, 2, 20) else if spaced then (Op, 1, 18) else (Question, 1, 0)
+        | '.' ->
+            if y = '.' then (if z = '<' || z = '=' then (Op, 3, 2) else (Dots, (if z = '.' then 3 else 2), 0))
+            else if is_lower y || y = '$' || y = '?' && is_lower z then (DotName, word_end b (i + 2) - i, 0)
+            else if is_upper y then (DotBig, word_end b (i + 1) - i, 0)
+            else if is_digit y then (DotNumber, digits_end b (i + 1) - i, 0)
+            else (Dot, 1, 0)
+        | _ -> (Other, 1, 0)
+
+// The tokens, and the parts that are clear from those alone.
+let tokens text b =
+    let size = Bytes.len b
+    let mut t = []
+    let mut out = []
+    let mut i = 0
+    let mut before = End
+    let mut spaced = true
+    let mut fresh = true
+    let mut holes = []
+    let mut mode = Outside
+    // Where the string we're in starts.
+    let mut start = 0
+    // The comments with nothing between them so far.
+    let mut comments = 0
+    let mut comments_end = 0
+    while i < size || mode <> Outside do
+        let x = at b i
+        if mode <> Outside then
+            let whole = mode = InLine
+            let end_ = text_end b i whole
+            if end_ > i then
+                t <- List.push { kind = Words, from = i, to = end_, left = 0, spaced = false, fresh = false, top = false } t
+                out <- List.push { from = i, to = end_, is = Named } out
+            if end_ < size && at b end_ = '$' then
+                t <- List.push { kind = Open, from = end_, to = end_ + 2, left = 0, spaced = false, fresh = false, top = false } t
+                before <- Open
+                out <- List.push { from = end_, to = end_ + 2, is = Mark } out
+                holes <- { deep = 0, goes_on = whole, hole = end_, start = start } :: holes
+                i <- end_ + 2
+            else
+                let to = if not whole && at b end_ = '"' then end_ + 1 else end_
+                t <- List.push { kind = Unquote, from = end_, to = to, left = 0, spaced = false, fresh = false, top = false } t
+                before <- Unquote
+                if to > end_ then out <- List.push { from = end_, to = to, is = Mark } out
+                out <- List.push { from = start, to = to, is = Quoted } out
+                i <- to
+            mode <- Outside
+            spaced <- false
+            fresh <- false
+        else if x = '\n' then
+            i <- i + 1
+            spaced <- true
+            fresh <- true
+        else if x = ' ' || x = '\t' || x = '\r' then
+            i <- i + 1
+            spaced <- true
+        else if x = '#' then
+            let end_ = line_end b i
+            out <- List.push { from = i, to = end_, is = Named } out
+            out <- List.push { from = i, to = end_, is = Quoted } out
+            out <- List.push { from = i, to = end_, is = Inside AComment } out
+            if comments_end = 0 then comments <- i
+            comments_end <- end_
+            i <- end_
+            spaced <- true
+        else
+            if comments_end > 0 then
+                out <- List.push { from = comments, to = comments_end, is = All AComment } out
+                comments_end <- 0
+            let (kind, len, left) = token_at text b i spaced before
+            let end_ = i + len
+            t <- List.push { kind = kind, from = i, to = end_, left = left, spaced = spaced, fresh = fresh, top = fresh && (i = 0 || at b (i - 1) = '\n') } t
+            before <- kind
+            match kind with
+            | DotName | DotBig | DotNumber ->
+                let dot = if at b (i + 1) = '?' then 2 else 1
+                out <- List.push { from = i, to = i + dot, is = Mark } out
+                out <- List.push { from = i + dot, to = end_, is = Named } out
+            | Name | Big | Number -> out <- List.push { from = i, to = end_, is = Named } out
+            | _ -> out <- List.push { from = i, to = end_, is = Mark } out
+            if x = '\'' then out <- List.push { from = i, to = end_, is = Quoted } out
+            match holes with
+            | hole :: outer when x = '}' && hole.deep = 0 ->
+                out <- List.push { from = hole.hole, to = end_, is = Code } out
+                start <- hole.start
+                mode <- if hole.goes_on then InLine else InQuotes
+                holes <- outer
+            | hole :: outer when x = '{' -> holes <- { hole with deep = hole.deep + 1 } :: outer
+            | hole :: outer when x = '}' -> holes <- { hole with deep = hole.deep - 1 } :: outer
+            | _ ->
+                if kind = Quote then
+                    start <- i
+                    mode <- InQuotes
+                else if kind = Line then
+                    start <- i
+                    mode <- InLine
+            i <- end_
+            spaced <- false
+            fresh <- false
+    if comments_end > 0 then out <- List.push { from = comments, to = comments_end, is = All AComment } out
+    (t, out)
+
+let kind_at i t = match List.get i t with Some x -> x.kind | None -> End
+
+// For each opening bracket, where the closing one is. Without one, it goes on to a closing bracket of another kind that
+// belongs further out, or else to the next definition that starts right at the start of a line.
+let pair_up t =
+    let mut pairs = []
+    let mut open = []
+    let mut i = 0
+    for x in t do
+        match x.kind with
+        | Round | Square | Curly -> open <- (i, x.kind) :: open
+        | Open -> open <- (i, Curly) :: open
+        | CloseRound | CloseSquare | CloseCurly ->
+            let wanted = match x.kind with CloseRound -> Round | CloseSquare -> Square | _ -> Curly
+            if List.any (fun (_, kind) -> kind = wanted) open then
+                let mut looking = true
+                while looking do
+                    match open with
+                    | (from, kind) :: outer ->
+                        pairs <- List.push (from, i) pairs
+                        open <- outer
+                        looking <- kind <> wanted
+                    | [] -> looking <- false
+        | _ -> ()
+        i <- i + 1
+    let ends_of pairs =
+        let mut ends = []
+        for (from, to) in List.sort_by fst pairs do
+            ends <- List.append ends (List.repeat (from - List.len ends) 0) |> List.push to
+        ends
+    if open <> [] then
+        let ends = ends_of pairs
+        // The innermost first, so that none ends in the middle of others that are in it. A scan that gets to the one before
+        // ends where that does.
+        let mut last = -1
+        let mut last_end = 0
+        for (from, _) in open do
+            let mut j = from + 1
+            let mut going = true
+            while going do
+                if j = last then
+                    j <- last_end
+                    going <- false
+                else match List.get j t with
+                    | None -> going <- false
+                    | Some x ->
+                        let after = kind_at (j + 1) t
+                        if x.top && (x.kind = Name || x.kind = Big) && (after = Colon || after = Assign || after = Define) then going <- false
+                        else j <- max (j + 1) (List.get j ends |> Option.default 0)
+            pairs <- List.push (from, j) pairs
+            last <- from
+            last_end <- j
+    ends_of pairs
+
+let kind c hi i = if i >= hi then End else match List.get i c.t with Some x -> x.kind | None -> End
+let spaced c i = match List.get i c.t with Some x -> x.spaced | None -> true
+let step s = { s with i = s.i + 1 }
+let end_of c i = List.get i c.ends |> Option.default i
+
+// Makes one part of everything from the token `start` up to where we are.
+let mark c s start is =
+    if s.i <= start then s
+    else match (List.get start c.t, List.get (s.i - 1) c.t) with
+        | (Some a, Some z) -> { s with out = List.push { from = a.from, to = z.to, is = is } s.out }
+        | _ -> s
+let whole c s start = mark c s start Named
+
+let text_of c i = match List.get i c.t with Some x -> Str.slice x.from x.to c.text | None -> ""
+let is_header_word c i = kind c (List.len c.t) i = Name && is_header (text_of c i)
+
+// The token after the brackets that open at `i`. Without a closing one, that's where what's in them ends.
+let past_group c i =
+    let all = List.len c.t
+    let to = end_of c i
+    let wanted = match kind c all i with Round -> CloseRound | Square -> CloseSquare | _ -> CloseCurly
+    if kind c all to = wanted then to + 1 else to
+
+let rec chain_end c hi i = if kind c hi (i + 1) = DotBig && not (spaced c (i + 1)) then chain_end c hi (i + 1) else i + 1
+
+// `A.B.C`
+let chain c hi s =
+    let to = chain_end c hi s.i
+    if to > s.i + 1 then whole c { s with i = to } s.i else step s
+
+// With the type of a literal after it, if there is one: `1.U8`, `"a".Name`, `{ a: b }.Builder`.
+let suffixed c hi s = if kind c hi s.i = DotBig && not (spaced c s.i) then { s with i = chain_end c hi s.i } else s
+
+let is_alias c hi i =
+    let to = chain_end c hi i
+    kind c hi (if kind c hi to = Round then past_group c to else to) = Colon
+
+// Whether there's a `name =` before `hi`. A comma before it is one between fields, unless an arrow follows.
+let rec has_statement c hi i comma = match kind c hi i with
+    | End -> false
+    | Round | Square | Curly | Open -> has_statement c hi (past_group c i) comma
+    | Comma -> has_statement c hi (i + 1) true
+    | Arrow -> has_statement c hi (i + 1) false
+    | Name -> if kind c hi (i + 1) = Assign then not comma else has_statement c hi (i + 1) comma
+    | _ -> has_statement c hi (i + 1) comma
+
+// Whether the `{` at `i` starts a record, and not a block.
+let is_record c i =
+    let hi = end_of c i
+    match kind c hi (i + 1) with
+    | End | Dots -> true
+    | Name ->
+        let next = kind c hi (i + 2)
+        next = Comma || next = Colon && not (has_statement c hi (i + 3) false)
+    | _ -> false
+
+let rec has_arrow_after c hi i = match kind c hi i with
+    | Arrow -> true
+    | Round | Square | Curly -> has_arrow_after c hi (past_group c i)
+    | Name | Big | DotBig | Dots | Comma -> has_arrow_after c hi (i + 1)
+    | _ -> false
+
+let right left = match left with
+    | 2 | 18 | 20 | 22 | 32 -> left + 1
+    | 4 | 6 -> left - 1
+    | _ -> left
+
+// What's in the brackets that open here, and those.
+let rec group c s inside = whole c (group_parts c s inside) s.i
+
+// The brackets of a call, without making a part of them.
+and group_parts c s inside = { (items c (end_of c s.i) inside (step s)) with i = past_group c s.i }
+
+// Everything up to `hi`. What can't be read is passed over, one token at a time.
+and items c hi inside start =
+    let mut s = start
+    while s.i < hi do
+        let before = s.i
+        if kind c hi before <> Comma then
+            s <- match inside with
+                | Statements -> statement c hi s
+                | Branches -> branch c hi s
+                | Exprs -> item c hi s
+                | Args -> argument c hi (item c hi s) before
+                | Entries -> mark c (item c hi s) before (All AnEntry)
+                | Fields -> mark c (field c hi s) before (All AnEntry)
+                | Patterns -> pattern c hi s true
+                | PatternFields -> pattern_field c hi s
+                | Types -> a_type c hi s false
+                | TypeFields -> type_field c hi s
+        if s.i = before then s <- step s
+    { s with i = hi }
+
+// Marks an argument, which started at the token `from`.
+and argument c hi s from =
+    if s.i <= from then s
+    else
+        let inside = mark c s from (Inside AnArgument)
+        { (mark c (if kind c hi inside.i = Comma then step inside else inside) from (All AnArgument)) with i = inside.i }
+
+and statement c hi s =
+    let from = s.i
+    let next = kind c hi (from + 1)
+    match kind c hi from with
+    | Import -> imported c hi s
+    | Var -> defined c hi (step s) from from
+    | Name when next = Assign -> defined c hi s from from
+    | Name when next = Colon ->
+        let typed = whole c (definition c hi s) from
+        let i = typed.i
+        // Its type belongs to a function.
+        if kind c hi i = Name && kind c hi (i + 1) = Assign && text_of c i = text_of c from then defined c hi typed i from else typed
+    // `a.Name : where [...]`
+    | Name when next = DotBig && is_alias c hi from -> whole c (type_after c hi (step (type_one c hi s))) from
+    | Big ->
+        let to = chain_end c hi from
+        let opening = if kind c hi to = Dot && (kind c hi (to + 1) = Round || kind c hi (to + 1) = Curly) then to + 1 else to
+        let after = if opening > to || kind c hi to = Round && not (spaced c to) then past_group c opening else to
+        let k = kind c hi after
+        if opening = to && (k = Colon || k = Define) then
+            // Its parameters are like a type's.
+            let typed = type_after c hi { (type_one c hi s) with i = after + 1 }
+            let block = if kind c hi typed.i = Dot && kind c hi (typed.i + 1) = Curly then group c (step typed) Statements else typed
+            mark c (mark c (whole c block from) from (All AType)) (after + 1) (Inside AType)
+        else if k = Assign then destructured c hi s
+        else expr c hi s 0
+    | Curly | Round | Square when kind c hi (past_group c from) = Assign -> destructured c hi s
+    | _ -> expr c hi s 0
+
+and destructured c hi s =
+    let left = pattern c hi s false
+    whole c (if kind c hi left.i = Assign then expr c hi (step left) 0 else left) s.i
+
+// `name = value`, where the whole part starts at `from`, and if it's a function all of that at `start`.
+and defined c hi s from start =
+    let is_function = kind c hi (s.i + 1) = Assign && kind c hi (s.i + 2) = Bar
+    let done_ = whole c (definition c hi s) from
+    if is_function then mark c done_ start (All AFunction) else done_
+
+// `name : Type`, `name = value`, or just the name.
+and definition c hi s = match kind c hi (s.i + 1) with
+    | Colon -> type_after c hi { s with i = s.i + 2 }
+    | Assign -> expr c hi { s with i = s.i + 2 } 0
+    | _ -> step s
+
+and imported c hi start =
+    let mut s = step start
+    let mut going = true
+    while going do
+        let k = kind c hi s.i
+        let fresh = match List.get s.i c.t with Some x -> x.fresh | None -> true
+        if k = As || k = Exposing then s <- step s
+        else if k = Square then s <- group c s Types
+        else if fresh then going <- false
+        else match k with
+            | Quote -> s <- quoted c hi s
+            | Colon -> s <- a_type c hi (step s) false
+            | Big -> s <- chain c hi s
+            // `Op` is the `/` in a path.
+            | Name | DotName | DotBig | Dot | Dots | Op -> s <- step s
+            | _ -> going <- false
+    whole c s start.i
+
+and branch c hi s =
+    let left = pattern c hi s true
+    let guarded = if kind c hi left.i = If then expr { c with guard = true } hi (step left) 0 else left
+    if kind c hi guarded.i = Arrow then whole c (expr c hi (step guarded) 0) s.i else guarded
+
+// Something in a list or a call.
+and item c hi s = if kind c hi s.i = Dots then whole c (expr c hi (step s) 0) s.i else expr c hi s 0
+
+and field c hi s =
+    let from = s.i
+    if kind c hi from = Name && kind c hi (from + 1) = Colon then
+        let value = mark c (expr c hi { s with i = from + 2 } 0) (from + 2) (Inside AnEntry)
+        let name = mark c { value with i = from + 1 } from (Inside AnEntry)
+        whole c { name with i = value.i } from
+    else item c hi s
+
+// An expression, with only operators in it that bind at least as strongly as `least`.
+and expr c hi start least =
+    let from = start.i
+    let mut s = first c hi start
+    let mut going = s.i > from
+    while going do
+        let before = s.i
+        match kind c hi before with
+        | DotName when kind c hi (before + 1) = Round && not (spaced c (before + 1)) -> s <- whole c (group_parts c (step s) Args) from
+        | DotName | DotNumber | Question -> s <- whole c (step s) from
+        | Round when not (spaced c before) -> s <- whole c (group_parts c s Args) from
+        | Dot when kind c hi (before + 1) = Curly -> s <- whole c (group c (step s) Fields) from
+        | Dot when kind c hi (before + 1) = Round -> s <- whole c (group_parts c (step s) Args) from
+        // As Roc has it, these bind more strongly than any operator: `a + b |> c` is `a + (b |> c)`.
+        | Pipe -> s <- whole c (piped c hi (step s) true) from
+        | Arrow when not c.guard -> s <- whole c (piped c hi (step s) false) from
+        | Op ->
+            let left = match List.get before c.t with Some x -> x.left | None -> 0
+            if left >= least then s <- whole c (expr c hi (step s) (right left)) from
+        | _ -> ()
+        going <- s.i > before
+    s
+
+// What a value is passed on to. After `|>` that takes all calls after it that have no space before them.
+and piped c hi start all =
+    let from = start.i
+    let mut s = first c hi start
+    let mut going = s.i > from
+    while going do
+        let k = kind c hi s.i
+        if spaced c s.i then going <- false
+        else if k = Round then
+            s <- group_parts c s Args
+            if all then s <- whole c s from else going <- false
+        else if all && (k = DotName || k = DotNumber || k = Question) then s <- whole c (step s) from
+        else going <- false
+    s
+
+// An expression without anything after it.
+and first c hi s =
+    let from = s.i
+    match kind c hi from with
+    | Name | Break | Dots -> step s
+    | Number -> whole c (suffixed c hi (step s)) from
+    | Big ->
+        let named = chain c hi s
+        if kind c hi named.i = DotName && not (spaced c named.i) then whole c (step named) from else named
+    | Quote | Line -> whole c (suffixed c hi (quoted c hi s)) from
+    | Square -> group c s Entries
+    | Round -> group c s Exprs
+    | Curly -> whole c (suffixed c hi (group c s (if is_record c from then Fields else Statements))) from
+    | Bar ->
+        let mut args = step s
+        while args.i < hi && kind c hi args.i <> Bar do
+            let before = args.i
+            args <- argument c hi (pattern c hi args false) before
+            if args.i = before then args <- step args
+        let body = args.i + 1
+        let done_ = whole c (if args.i < hi then mark c (expr c hi (step args) 0) body (Inside AFunction) else args) from
+        // With a name it's all of the definition.
+        if from > 1 && kind c hi (from - 1) = Assign && kind c hi (from - 2) = Name then done_ else mark c done_ from (All AFunction)
+    | Unary -> whole c (expr c hi (step s) 100) from
+    | If ->
+        let then_ = expr c hi (expr c hi (step s) 0) 0
+        whole c (if kind c hi then_.i = Else then expr c hi (step then_) 0 else then_) from
+    | Match ->
+        let on = expr c hi (step s) 0
+        whole c (if kind c hi on.i = Curly then group c on Branches else on) from
+    | For ->
+        let each = pattern c hi (step s) false
+        whole c (expr c hi (if kind c hi each.i = In then expr c hi (step each) 0 else each) 0) from
+    | While -> whole c (expr c hi (expr c hi (step s) 0) 0) from
+    | Before ->
+        let done_ = whole c (expr c hi (step s) 0) from
+        if Str.starts_with "expect" (text_of c from) then mark c (mark c done_ (from + 1) (Inside ATest)) from (All ATest) else done_
+    | _ -> s
+
+and quoted c hi start =
+    let from = start.i
+    let is_line = kind c hi from = Line
+    let mut s = step start
+    let mut going = true
+    while going do
+        match kind c hi s.i with
+        | Open -> s <- group_parts c s Exprs
+        | Words -> s <- step s
+        | Unquote when is_line && kind c hi (s.i + 1) = Line -> s <- step s
+        | Line when is_line -> s <- step s
+        | _ -> going <- false
+    whole c (if kind c hi s.i = Unquote then step s else s) from
+
+// A pattern, or several with `|` between them if there may be.
+and pattern c hi start several =
+    let from = start.i
+    let mut s = pattern_one c hi start
+    while several && kind c hi s.i = Bar do s <- whole c (pattern_one c hi (step s)) from
+    if kind c hi s.i = As && kind c hi (s.i + 1) = Name then whole c (step (step s)) from else s
+
+and pattern_one c hi s =
+    let from = s.i
+    match kind c hi from with
+    | Name -> step s
+    | Number | Quote | Line -> first c hi s
+    | Unary -> whole c (first c hi (step s)) from
+    | Dots -> if kind c hi (from + 1) = Name then whole c (step (step s)) from else step s
+    | Big ->
+        let named = chain c hi s
+        let k = kind c hi named.i
+        let next = kind c hi (named.i + 1)
+        if k = Round && not (spaced c named.i) then whole c (group_parts c named Patterns) from
+        else if k = Dot && next = Round then whole c (group_parts c (step named) Patterns) from
+        else if k = Dot && next = Curly then whole c (group c (step named) PatternFields) from
+        else named
+    | Round | Square -> group c s Patterns
+    | Curly -> group c s PatternFields
+    | _ -> s
+
+and pattern_field c hi s =
+    let from = s.i
+    if kind c hi from = Name && kind c hi (from + 1) = Colon then whole c (pattern c hi { s with i = from + 2 } true) from
+    else pattern c hi s true
+
+// The type of something, and what has to be true `where` it's used.
+and type_after c hi s =
+    let typed = a_type c hi s true
+    if kind c hi typed.i = Where && kind c hi (typed.i + 1) = Square then group c (step typed) TypeFields else typed
+
+// A type. With `several`, a comma may be one between the arguments of a function.
+and a_type c hi start several =
+    let mut s = type_one c hi start
+    while several && kind c hi s.i = Comma && has_arrow_after c hi s.i do s <- type_one c hi (step s)
+    if kind c hi s.i = Arrow then whole c (a_type c hi (step s) false) start.i else s
+
+and type_one c hi s =
+    let from = s.i
+    match kind c hi from with
+    | Name when kind c hi (from + 1) = Quote -> whole c (quoted c hi (step s)) from
+    | Quote | Number -> first c hi s
+    | Dots ->
+        let more = type_one c hi (step s)
+        if more.i > from + 1 then whole c more from else more
+    | Name | Big ->
+        let named = chain c hi s
+        if kind c hi named.i = Round && not (spaced c named.i) then whole c (group_parts c named Types) from else named
+    | Curly -> group c s TypeFields
+    | Square -> group c s Types
+    | Round ->
+        let to = end_of c from
+        if has_arrow_after c to (from + 1) then
+            whole c { (a_type c to (step s) true) with i = if kind c hi to = CloseRound then to + 1 else to } from
+        else group c s Types
+    | _ -> s
+
+// A field of a record type, also with a default. In a header the names may be strings, and after `where` they're methods.
+and type_field c hi s =
+    let from = s.i
+    let named = match kind c hi from with Quote -> quoted c hi s | Name -> step s | _ -> s
+    let method = if named.i > from && (kind c hi named.i = DotName || kind c hi named.i = DotBig) then step named else named
+    let called = if method.i > named.i && kind c hi method.i = Round then group_parts c method Types else method
+    if called.i > from && kind c hi called.i = Colon then
+        let typed = a_type c hi (step called) true
+        whole c (if kind c hi typed.i = Op then expr c hi (step typed) 0 else typed) from
+    else if called.i > named.i then whole c called from
+    else a_type c hi { called with i = from } false
+
+// `app [main!] { pf: platform "..." }` and the like, if that's how the file starts.
+let header c start =
+    let hi = List.len c.t
+    let mut s = start
+    let mut going = is_header_word c 0 && kind c hi 1 <> Assign && kind c hi 1 <> Colon
+    while going do
+        let k = kind c hi s.i
+        if is_header_word c s.i then
+            s <- step s
+            if kind c hi s.i = Colon then s <- step s
+        else if k = Quote then s <- quoted c hi s
+        else if k = Square || k = Curly && kind c hi (past_group c s.i) <> Assign then s <- group c s TypeFields
+        else going <- false
+    whole c s start.i
+
+let parts text =
+    let (t, out) = tokens text (Str.bytes text)
+    let c = { t = t, ends = pair_up t, text = text, guard = false }
+    (items c (List.len t) Statements (header c { i = 0, out = out })).out

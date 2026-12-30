@@ -12,6 +12,7 @@ let style_for (ctx: Context) =
         let marks = if known.line = [] then ["#"] else known.line
         { marks = marks, open = marks |> List.first |> Option.default "#", close = "" }
 
+// Only spaces, tabs and line endings: a line with nothing but a no-break space is commented, unlike in Helix.
 let is_blank line = Str.is_empty (Str.trim line)
 
 let is_commented style line =

@@ -204,6 +204,13 @@ pub fn Host.compile(h: Host, src: str) -> Result<Program, Vec<heme.syntax.Diagno
     let entries = h.entries.clone()
     let layouts = h.layouts.clone()
     k.env.refill()
+    // What's expected is called with the type that was asked for, as the script's own can be more general, and values can't
+    // cross over then. The driver's come first.
+    for w in h.wanted {
+        if entries.contains(w.name) { continue }
+        let types = layouts.signature(mut k.env, h.env.values[w.id].ty)
+        entries.insert(w.name.clone(), Entry { home: c.homes[k.global_named(w.name)], types: move types })
+    }
     // The last of each name is the one that counts.
     let i = k.binders.len()
     while i > 0 {
