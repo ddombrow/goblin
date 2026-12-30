@@ -126,7 +126,7 @@ priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u
     let bar = theme.bar
     for x in 0..cols { terminal.put_str(mut g, x, row, " ", bar) }
     let (mode, look) = match e.mode { .Normal => ("NOR", theme.normal), .Insert => ("INS", theme.insert), .Select => ("SEL", theme.select) }
-    let name = if e.path == "" { "[scratch]" } else { e.path.clone() }
+    let name = shown_name(e)
     let count = e.selection.ranges.len()
     let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${if e.is_sticky { "Z" } else { e.prefix.clone() }}"
     let right = "$typed  ${if e.recording.len() > 0 { "[${e.recording[0].register}]  " } else { "" }}${if count > 1 { "${e.selection.primary + 1}/$count sel  " } else { "" }}${e.main_line() + 1}:${col + 1} "
@@ -139,7 +139,7 @@ priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u
     }
     let right_at = if cols > wide { cols - wide } else { 0 }
     let named = terminal.put_str_clipped(mut g, 0, row, cols, " $mode ", look)
-    let x = terminal.put_str_clipped(mut g, named, row, cols - named, " $name${if e.is_modified() { " [+]" } else { "" }}  ", bar)
+    let x = terminal.put_str_clipped(mut g, named, row, cols - named, " $name${if e.is_modified() { " [+]" } else { "" }}${if e.of > 1 { "  ${e.nth}/${e.of}" } else { "" }}  ", bar)
     if e.status != "" && x < right_at {
         let style = if e.is_error { theme.error } else { bar }
         terminal.put_str_clipped(mut g, x, row, right_at - x, e.status, style)

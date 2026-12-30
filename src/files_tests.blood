@@ -72,6 +72,7 @@ test "opening again" {
         let path = "extensions/build/test-open.c"
         std.sys.Fs.write(path, std.bytes.of_str("int a;"))?
         let (e, d) = open_file(path)?
+        let files = Files {}
         let grammar = Grammar { dir: "" }
         let clipboard = Clipboard {}
         let .Some(x) = load_syntax("runtime/grammars", language_of(path))? else { return }
@@ -81,7 +82,7 @@ test "opening again" {
         std.sys.Fs.write(path, std.bytes.of_str("// int"))?
         e.command("e!")
         let plugins = Plugins.new("/nothing", "")
-        let goes_on = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
+        let goes_on = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
         plugins.stop()
         assert goes_on
         x.update(e)

@@ -18,7 +18,7 @@ let plugin = [Command { name = "put", doc = "Puts it in", gets = Selections, run
 """
 
 /// An editor with the plugins in a folder of its own.
-priv struct Try { e: Editor, all: Plugins, d: Disk = Disk {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "runtime/grammars" } }
+priv struct Try { e: Editor, all: Plugins, d: Disk = Disk {}, files: Files = Files {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "runtime/grammars" } }
 
 priv fn Try.new(name: str, text: str, files: Vec<(str, str)>) -> Try needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = "extensions/build/$name"
@@ -34,11 +34,11 @@ priv fn Try.new(name: str, text: str, files: Vec<(str, str)>) -> Try needs { std
 priv fn Try.keys(mut t: Try, keys: str) needs { std.sys.Fs, std.sys.Process } {
     for k in parse_keys(keys) {
         t.e.key(k.clone())
-        let _ = serve(mut t.e, mut t.d, mut t.all, mut t.clipboard, mut t.grammar)
+        let _ = serve(mut t.e, mut t.d, mut t.files, mut t.all, mut t.clipboard, mut t.grammar)
         t.e.go_on_hosting(mut t.all)
         while t.e.is_playing() {
             t.e.play()
-            let _ = serve(mut t.e, mut t.d, mut t.all, mut t.clipboard, mut t.grammar)
+            let _ = serve(mut t.e, mut t.d, mut t.files, mut t.all, mut t.clipboard, mut t.grammar)
             t.e.go_on_hosting(mut t.all)
         }
     }
@@ -114,6 +114,22 @@ test "typing goes on while a plugin runs" {
         assert !slow || (moved == "!ab\n" && typed == "zab\n" && dropped == "put wasn't done, as the text has changed since")
         assert much.contains("too much memory")
         t.end()
+    }
+}
+
+test "a slow plugin leaves another file alone" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("heme-files", "a\n", [("put.heme", PLUGIN.clone())])?
+        t.e.file = t.files.add_front()
+        t.keys("ib<esc>:put slow<ret>")
+        let was_waiting = t.all.is_waiting()
+        t.keys(":new<ret>")
+        t.wait()
+        let (other, said) = (t.text(), t.e.status.clone())
+        t.keys("ic<esc>ga")
+        let back = t.text()
+        t.end()
+        assert was_waiting && other == "" && said.contains("wasn't done") && back == "ba\n"
     }
 }
 

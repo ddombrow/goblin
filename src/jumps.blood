@@ -1,11 +1,11 @@
-/// Places to go back to. As in Helix, they follow the text as it changes. They belong to this file: opening another
-/// one starts afresh, until several can be open.
+/// Places to go back to. As in Helix, they follow the text as it changes. They can be in
+/// any open file, and go along when another one is shown.
 namespace goblin
 
 priv const MOST: u64 = 30
 
 /// Something that was selected, in the text of an undo step.
-pub struct Jump { selection: Selection, step: u64 }
+pub struct Jump { file: u64, selection: Selection, step: u64 }
 
 /// The places, oldest first, and which one we're at. Past the last one, we're somewhere that isn't in there.
 pub struct Jumps { places: Vec<Jump> = [], at: u64 = 0 }
@@ -138,7 +138,7 @@ priv fn Editor.placed(e: Editor, place: Jump, to: u64) -> Selection {
     Selection.new(ranges, place.selection.primary)
 }
 
-priv fn Editor.is_at(e: Editor, place: u64) -> bool { is_same(e.placed(e.jumps.places[place], e.at), e.selection) }
+priv fn Editor.is_at(e: Editor, place: u64) -> bool { e.jumps.places[place].file == e.file && is_same(e.placed(e.jumps.places[place], e.at), e.selection) }
 
 /// Whether both select the same, whatever column moving up and down would go to.
 pub fn is_same(a: Selection, b: Selection) -> bool {
@@ -158,9 +158,19 @@ pub fn Editor.save_jump(mut e: Editor) -> bool {
         for i in 1..len { e.jumps.places[i - 1] = e.jumps.places[i].clone() }
         e.jumps.places.truncate(len - 1)
     }
-    e.jumps.places.push(Jump { selection: e.selection.clone(), step: e.at })
+    e.jumps.places.push(Jump { file: e.file, selection: e.selection.clone(), step: e.at })
     e.jumps.at = e.jumps.places.len()
     is_full
+}
+
+/// Leaves out the places in a file that's closed.
+pub fn Editor.forget_jumps(mut e: Editor, file: u64) {
+    let rest: Vec<Jump> = []
+    let at = e.jumps.at
+    for i in 0..e.jumps.places.len() {
+        if e.jumps.places[i].file != file { rest.push(e.jumps.places[i].clone()) } else if i < e.jumps.at { at -= 1 }
+    }
+    e.jumps = Jumps { places: move rest, at }
 }
 
 /// Goes back `n` places. The first time, where we are is remembered too, to come forward to.
@@ -182,8 +192,10 @@ pub fn Editor.jump_forward(mut e: Editor, n: u64) {
     e.go_to_jump(to)
 }
 
-priv fn Editor.go_to_jump(mut e: Editor, at: u64) {
+/// In another file, that's shown first.
+pub fn Editor.go_to_jump(mut e: Editor, at: u64) {
     e.jumps.at = at
+    if e.jumps.places[at].file != e.file { e.requests.push(.Jump { file: e.jumps.places[at].file }); return }
     e.selection = e.placed(e.jumps.places[at], e.at)
     e.show_cursor()
 }

@@ -209,11 +209,12 @@ priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs,
     let d = Disk {}
     let plugins = Plugins.new("extensions/build", built_goblin())
     let clipboard = Clipboard {}
+    let files = Files {}
     let grammar = Grammar { dir: "runtime/grammars" }
     for k in parse_keys(keys) {
         e.key(k.clone())
-        let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
-        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+        let _ = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
     }
     plugins.stop()
     left_in(e)

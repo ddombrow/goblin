@@ -11,7 +11,7 @@ pub struct Disk {
     pub seen: Option<Seen> = .None
     /// The text in the recovery file we wrote, if we did.
     pub kept: Option<u32> = .None
-    priv kept_age: u64 = 0
+    pub kept_age: u64 = 0
     /// A recovery file from an earlier session is there. We never touch it until it is dealt with.
     pub leftover: bool = false
 }
