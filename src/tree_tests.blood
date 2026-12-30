@@ -13,10 +13,11 @@ priv fn selected_in(name: str, text: str, keys: str) -> str needs { std.sys.Fs, 
 
 priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process } {
     let d = Disk {}
-    let plugins = Plugins.new("plugins/build", built_goblin())
+    let plugins = Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/heme" }
     let clipboard = Clipboard {}
     let grammar = Grammar { dir: "runtime/grammars" }
     for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+    plugins.stop()
 }
 
 priv const SOME_JS: str = "f(a, [1, 22], b.c);\ng();\n"
@@ -102,8 +103,6 @@ priv const SOME_ROC: str = "f = |a| [a, 22, b.c(1)]\ng = 3\n"
 
 test "selecting in Roc, with a plugin" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        // Needs `plugins/build.sh` to have been run.
-        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
         for (keys, wanted) in [("/22<ret><A-o>", "[[a, 22, b.c(1)]]"), ("/22<ret><A-o><A-o>", "[|a| [a, 22, b.c(1)]]"), ("/22<ret><A-o><A-o><A-o>", "[f = |a| [a, 22, b.c(1)]]"),
             ("/22<ret><A-o><A-o><A-i><A-i>", "[22]"), ("/22<ret><A-n>", "[,]"), ("/22<ret><A-n><A-n>", "[b.c(1)]"), ("/22<ret><A-p><A-p>", "<a]"),
             ("/22<ret><A-a>", "[a][22][b.c(1)]"), ("/22<ret><A-o><A-I>", "[a][22][b.c(1)]"), ("/22<ret><A-o><A-b>", "[[]"), ("/22<ret><A-o><A-e>", "[\n]"),
@@ -116,5 +115,16 @@ test "selecting in Roc, with a plugin" {
         e.path = "a.roc"
         type_keys(mut e, "/2<ret><A-o>")
         assert e.selection.ranges[0].from() == 13 && e.selection.ranges[0].to() == 17
+    }
+}
+
+test "selecting in Heme, with a plugin in it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let text = "let f a (b: Int) =\n    let c = g a 1\n    match b with\n    | 1 -> $$\"x{h c}\"\n    | _ ->\n        if a then c\n        else d\n\nlet e = 2\n"
+        for (keys, wanted) in [("/1<ret><A-o>", "[g a 1]"), ("/1<ret><A-o><A-o>", "[let c = g a 1]"), ("/h c<ret><A-o>", "[$$\"x{h c}\"]"),
+            ("/else<ret><A-o>", "[if a then c\n        else d]"), ("/else<ret><A-o><A-o>", "[_ ->\n        if a then c\n        else d]"), ("/Int<ret>maa", "[(b: Int)]"),
+            ("/g<ret>maf", "[${text[0..text.len() - 12]}]"), ("/2<ret><A-o>", "[let e = 2]")] {
+            assert "$keys ${selected_in("a.heme", text, keys)}" == "$keys $wanted"
+        }
     }
 }

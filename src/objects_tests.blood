@@ -79,8 +79,6 @@ test "brackets in strings and comments" {
 
 test "the same in Roc, with a plugin" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        // Needs `plugins/build.sh` to have been run.
-        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
         assert wrong("a.roc", "# a (\nf : A -> B\nf = |a, b| g(a, \"(\", [1, 2])\n\nexpect f(1)\nT : [A]\n", [("/g<ret>maf", "[f : A -> B\nf = |a, b| g(a, \"(\", [1, 2])]"), ("/g<ret>mif", "[g(a, \"(\", [1, 2])]"), ("/g<ret>/a<ret>maa", "[a,]"),
             ("/2<ret>mae", "[2]"), ("/2<ret>mi(", "[a, \"(\", [1, 2]]"), ("mac", "[# a (]"), ("]T", "[expect f(1)]"), ("/\\[A<ret>mit", "[[A]]"), ("ge[f", "<f : A -> B\nf = |a, b| g(a, \"(\", [1, 2])]"), ("/g\\(<ret>;mm", "[)]")]) == ""
     }

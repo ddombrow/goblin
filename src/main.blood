@@ -83,7 +83,6 @@ priv fn start() -> u8
     e.use_settings(load_settings("${config_dir()}/config.toml"))
     // That there's unsaved work matters more than what's wrong in the settings.
     if unsaved { e.say(said) }
-    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/heme" }
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
     if !host.is_tty() {
         let _ = terminal.Host.close(move host)
@@ -91,7 +90,9 @@ priv fn start() -> u8
         return 1
     }
     let clipboard = find_clipboard()
+    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/heme" }
     run(mut host, mut e, mut d, mut plugins, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
+    plugins.stop()
     let _ = terminal.Host.close(move host)
     0
 }
@@ -110,7 +111,6 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
     let building: Option<Build> = .None
-    let hosted: Option<Sidecar> = .None
     while open {
         grammar.load(mut e)
         e.fit(screen.grid.rows)
@@ -159,12 +159,12 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
                 done += 1
             } else { break }
             open = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
-            e.go_on_hosting(mut plugins, mut hosted)
+            e.go_on_hosting(mut plugins)
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }
         }
         e.go_on_building(mut plugins, mut building)
-        e.go_on_hosting(mut plugins, mut hosted)
+        e.go_on_hosting(mut plugins)
         let rest: Vec<Input> = []
         for i in done..ahead.len() { rest.push(ahead[i].clone()) }
         ahead = move rest
@@ -172,7 +172,6 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
         if got > 0 || e.is_playing() { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
     }
     stop_building(move building)
-    stop_hosting(move hosted)
     // A lost terminal is not a decision to throw the work away.
     if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d) }
 }

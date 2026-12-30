@@ -21,6 +21,8 @@ namespace goblin
 pub const CONFINE: str = "--confine"
 /// More memory than this and it's told there is none.
 priv const MAX_MEMORY: u64 = 536870912
+/// The same for the plugin host, which has a limit of its own for each plugin that has to come first.
+priv const MAX_HOST_MEMORY: u64 = 1073741824
 /// Seconds of work. goblin stops waiting long before, and this is for one that outlives it.
 priv const MAX_SECONDS: u64 = 10
 
@@ -167,11 +169,11 @@ priv fn closed_the_rest() -> bool needs { std.sys.Fs, Kernel } {
 
 /// Limits what this process may use. Returns which limit was refused, or nothing. Limits that are lower already stay as
 /// they are.
-priv fn unlimited(has_time: bool) -> str needs { Kernel } {
+priv fn unlimited(is_host: bool) -> str needs { Kernel } {
     // The numbers are the same on macOS, but for memory. That one is for all addresses on Linux, as the limit for data
     // leaves out shared memory and the stack. macOS has none that works, so there only goblin's patience is a limit.
-    for (name, which, most) in [("memory", 9i32, MAX_MEMORY), ("time", 0, MAX_SECONDS), ("core files", 4, 0), ("file size", 1, 0)] {
-        if (name == "memory" && !std.os.linux()) || (name == "time" && !has_time) { continue }
+    for (name, which, most) in [("memory", 9i32, if is_host { MAX_HOST_MEMORY } else { MAX_MEMORY }), ("time", 0, MAX_SECONDS), ("core files", 4, 0), ("file size", 1, 0)] {
+        if (name == "memory" && !std.os.linux()) || (name == "time" && is_host) { continue }
         let both: Vec<u64> = [0, 0]
         if Kernel.limits(which, mut both) < 0 { return name.clone() }
         let less: Vec<u64> = [std.num.min(both[0], most), std.num.min(both[1], most)]
@@ -201,7 +203,7 @@ pub fn become_plugin(path: str, what: str) -> str needs { std.sys.Fs, std.os.Lib
         // sandbox-exec would only give a number for this.
         if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return "it couldn't be opened" }
         if !closed_the_rest() { return "it can't be confined here: no /dev/fd" }
-        let refused = unlimited(true)
+        let refused = unlimited(false)
         if refused != "" { return "it can't be confined here: no limit for $refused" }
         return become(["/usr/bin/sandbox-exec", "-D", "PLUGIN=$path", "-p", PROFILE.clone(), path.clone(), what.clone()])
     }
@@ -217,7 +219,7 @@ pub fn confine_self(self_path: str, args: Vec<str>, again: bool) -> str needs { 
     if std.os.linux() { return confine_linux("") }
     if again { return "" }
     if !closed_the_rest() { return "it can't be confined here: no /dev/fd" }
-    let refused = unlimited(false)
+    let refused = unlimited(true)
     if refused != "" { return "it can't be confined here: no limit for $refused" }
     let all: Vec<str> = ["/usr/bin/sandbox-exec", "-D", "PLUGIN=$self_path", "-p", PROFILE.clone(), self_path.clone()]
     for a in args { all.push(a.clone()) }
@@ -264,7 +266,7 @@ priv fn confine_linux(path: str) -> str needs { std.os.Libc, Kernel } {
     put(mut program, at, 8)
     let program_at = placed(program)
     if at == 0 || program_at == 0 { return "it can't be confined here: no memory" }
-    let refused = unlimited(path != "")
+    let refused = unlimited(path == "")
     if refused != "" { return "it can't be confined here: no limit for $refused" }
     // SECCOMP_SET_MODE_FILTER, for every thread there is.
     if Kernel.call(calls.seccomp, 1, 1, program_at, 0) != 0 { return "it can't be confined here: no seccomp" }

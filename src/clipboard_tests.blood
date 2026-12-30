@@ -15,6 +15,7 @@ priv fn press_all(mut e: Editor, mut c: Clipboard, keys: str) needs { std.sys.Pr
         let _ = serve(mut e, mut d, mut plugins, mut c, mut grammar)
         while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut c, mut grammar) }
     }
+    plugins.stop()
 }
 
 priv fn result(text: str, mut c: Clipboard, keys: str) -> str needs { std.sys.Process, std.sys.Fs } {

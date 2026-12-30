@@ -32,9 +32,9 @@ let trim (c: Context) =
     if edits = [] then [Status "no spaces to take off"]
     else [Change edits, Status $"trimmed {List.len edits} lines"]
 
-let commands = [
-    { name = "sort", doc = "Sort the lines in each selection", gets = Selections, run = sort },
-    { name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout },
-    { name = "surround", doc = "Put the same text before and after each selection", gets = Selections, run = surround },
-    { name = "trim", doc = "Take the spaces off the ends of all lines", gets = Everything, run = trim }
+let plugin = [
+    Command { name = "sort", doc = "Sort the lines in each selection", gets = Selections, run = sort },
+    Command { name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout },
+    Command { name = "surround", doc = "Put the same text before and after each selection", gets = Selections, run = surround },
+    Command { name = "trim", doc = "Take the spaces off the ends of all lines", gets = Everything, run = trim }
 ]

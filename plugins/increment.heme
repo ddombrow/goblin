@@ -357,7 +357,7 @@ let run sign (ctx: Context) =
     if step = 0 || step < -1000000000000 || step > 1000000000000 then [Status $"by how much? {given} isn't a number for that"]
     else change ctx (sign * step) (if ctx.register = "#" then sign else 0)
 
-let commands = [
-    { name = "increment", doc = "Add to the number under the cursor", gets = Lines, run = run 1 },
-    { name = "decrement", doc = "Subtract from the number under the cursor", gets = Lines, run = run -1 }
+let plugin = [
+    Command { name = "increment", doc = "Add to the number under the cursor", gets = Lines, run = run 1 },
+    Command { name = "decrement", doc = "Subtract from the number under the cursor", gets = Lines, run = run -1 }
 ]

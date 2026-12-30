@@ -54,6 +54,8 @@ pub struct Plugins {
     pub to_build: Option<Job> = .None
     /// Where what plugins in Heme can use is: `runtime/heme`.
     pub api: str = ""
+    /// What runs those. `Plugins.stop` ends it.
+    pub hosted: Option<Sidecar> = .None
     /// A command to run, once the host has all of the plugins, and one that's running in it.
     to_run: Option<Run> = .None
     running: Option<Running> = .None
@@ -80,7 +82,7 @@ pub enum Action {
 pub fn Plugins.new(dir: str, helper: str) -> Plugins { Plugins { dirs: [dir.clone()], helper: helper.clone() } }
 
 /// Runs the plugin at `path`, confined, and returns what it writes. `helper` is goblin itself.
-priv fn ask_plugin(helper: str, path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
+pub fn ask_plugin(helper: str, path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     // Links are followed first, as the rules are for the file itself.
     let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
     let cmd = std.sys.command(helper)
@@ -206,8 +208,13 @@ pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<st
     let version = if list.len() > 0 && list[0].starts_with(HELLO) { std.num.parse_u64(list[0][HELLO.len()..list[0].len()]) ?? 0 } else { 0 }
     if version < OLDEST { fail PluginFault { why: "it was built for an older goblin, so build it again" } }
     if version > NEWEST { fail PluginFault { why: "it was built for a newer goblin" } }
+    decode_offers(list, 1, mut syntaxes, mut trees)?
+}
+
+/// The same from `start` on.
+pub fn decode_offers(list: Vec<str>, start: u64, mut syntaxes: Vec<str>, mut trees: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
     let out: Vec<PluginCommand> = []
-    let at = 1u64
+    let at = start
     while at < list.len() {
         let (name, v) = next_of(list, mut at)?
         match name {
@@ -380,18 +387,19 @@ priv fn tone_letter(c: u8) -> Tone {
 /// it. Asks again only when the text or the plugin has changed.
 pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<Tone> needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
+    all.give_plugins()
     let text = lossy(raw)
     for i in 0..all.loaded.len() {
         if all.loaded[i].problem != "" || !e.is_for_plugin(all.loaded[i].syntaxes) { continue }
         let wanted = "${all.loaded[i].path} ${all.loaded[i].modified} $text"
         if all.tones_of == wanted { return all.tones.clone() }
         let lines: Vec<str> = []
-        // Then the lines, after what's wanted of them.
-        let input: Vec<str> = ["colours"]
-        for l in text.split("\n") { lines.push("$l"); input.push("$l") }
+        // They come with the next text or the next key.
+        if all.loaded[i].is_heme && all.is_waiting() { return [] }
+        for l in text.split("\n") { lines.push("$l") }
         let out: Vec<Tone> = []
         try {
-            let answers = unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), TONES_TIMEOUT_NS)?)?
+            let answers = e.ask_language(mut all, i, "colours", lines, TONES_TIMEOUT_NS)?
             if answers.len() != lines.len() { fail PluginFault { why: "it returned ${answers.len()} lines for ${lines.len()}" } }
             for k in 0..lines.len() {
                 let given = std.bytes.of_str(answers[k])
@@ -440,14 +448,16 @@ priv fn decode_part(line: str, text: str) -> (u64, u64, str) fails { PluginFault
 /// Makes `given` what the open file consists of, unless it already is. False if there's no plugin for files like it.
 pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     all.refresh()
-    for p in all.loaded {
+    all.give_plugins()
+    for i in 0..all.loaded.len() {
+        let p = all.loaded[i].clone()
         if !e.is_for_plugin(p.trees) { continue }
         let wanted = (p.path.clone(), p.modified, e.root, e.age)
         if all.given_of == .Some(wanted.clone()) { return true }
         let raw = e.text()
         let text = lossy(raw)
         let found: Vec<(u64, u64, str)> = []
-        for line in unpack(ask_plugin(all.helper, p.path, "run", pack(["parts", text.clone()]), PLUGIN_TIMEOUT_NS)?)? { found.push(decode_part(line, text)?) }
+        for line in e.ask_language(mut all, i, "parts", [text.clone()], PLUGIN_TIMEOUT_NS)? { found.push(decode_part(line, text)?) }
         if text.len() != raw.len() {
             // Where each byte of the text is in the file, as one that isn't UTF-8 became three.
             let own: Vec<u64> = []

@@ -393,7 +393,7 @@ let end_of c i = List.get i c.ends |> Option.default i
 let mark c s start is =
     if s.i <= start then s
     else match (List.get start c.t, List.get (s.i - 1) c.t) with
-        | (Some a, Some z) -> { s with out = List.push { from = a.from, to = z.to, is = is } s.out }
+        | (Some a, Some z) when a.from < z.to -> { s with out = List.push { from = a.from, to = z.to, is = is } s.out }
         | _ -> s
 let whole c s start = mark c s start Named
 
@@ -747,3 +747,5 @@ let parts text =
     let (t, out) = tokens text (Str.bytes text)
     let c = { t = t, ends = pair_up t, text = text, guard = false }
     (items c (List.len t) Statements (header c { i = 0, out = out })).out
+
+let plugin = [Language { extensions = ["roc"], highlight = highlight, parts = Some parts }]

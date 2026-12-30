@@ -100,4 +100,4 @@ let run (c: Context) =
     if width < 1 then [Status $"how wide? {c.arg} isn't a number of columns"]
     else [Change (paragraphs c |> List.flat_map (fill c width))]
 
-let commands = [{ name = "reflow", doc = "Break lines again to fit a width", gets = Lines, run = run }]
+let plugin = [Command { name = "reflow", doc = "Break lines again to fit a width", gets = Lines, run = run }]

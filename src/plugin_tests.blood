@@ -108,6 +108,7 @@ test "colours from a plugin" {
         assert letters(e.plugin_tones(mut all, ['"', 0xFF, 0xC3, '"', ' ', 'i', 'f'])) == "ssss.kk"
         e.path = "a.unknown"
         assert e.plugin_tones(mut all, std.bytes.of_str("if x\n")).len() == 0
+        all.stop()
     }
 }
 
@@ -214,6 +215,7 @@ priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs,
         let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
         while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
     }
+    plugins.stop()
     left_in(e)
 }
 
@@ -255,6 +257,7 @@ test "a plugin isn't given bytes that aren't text" {
         assert e.text() == [0xFF, 'a', '\n'] && e.is_error
         e.run_plugin(mut all, "bogus", "", 1, "\"")
         assert e.status.starts_with("no such command: bogus")
+        all.stop()
     }
 }
 
@@ -265,8 +268,10 @@ test "a plugin that can't be read doesn't hide the others" {
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins.new(dir, built_goblin())
         all.refresh()
+        let loaded = all.loaded.clone()
+        all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
-        assert all.loaded.len() == 2 && all.loaded[0].path.ends_with("b.plugin")
+        assert loaded.len() == 2 && loaded[0].path.ends_with("b.plugin")
     }
 }
 
@@ -277,9 +282,11 @@ test "your plugins come before goblin's, and hide those with the same file name"
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir -p $dir/yours $dir/ours; ln -s /nothing $dir/yours/c.plugin; ln -s ../../tidy.plugin $dir/yours/b.plugin; ln -s ../../comment.plugin $dir/ours/a.plugin; ln -s ../../comment.plugin $dir/ours/b.plugin; ln -s ../../comment.plugin $dir/ours/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins { dirs: ["$dir/none", "$dir/yours", "$dir/ours"], helper: built_goblin() }
         all.refresh()
+        let loaded = all.loaded.clone()
+        all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         let paths: Vec<str> = []
-        for p in all.loaded { paths.push(p.path.clone()) }
+        for p in loaded { paths.push(p.path.clone()) }
         // A dead link hides nothing.
         assert paths == ["$dir/yours/b.plugin", "$dir/ours/a.plugin", "$dir/ours/c.plugin"]
     }
@@ -296,6 +303,7 @@ test "two plugins with the same command" {
     ]
     assert all.shared("sort") == "" && all.shared("nothing") == ""
     assert all.shared("shout") == "shout is from a.plugin, but also in b.plugin, c.plugin"
+    provide { std.sys.SystemProcess } { all.stop() }
 }
 
 test "running a command that two plugins have says so" {
@@ -311,6 +319,7 @@ test "running a command that two plugins have says so" {
         // As every key does.
         e.keys("<esc>")
         e.run_plugin(mut all, "shout", "", 1, "\"")
+        all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         assert lossy(e.text()) == "A\nB\n"
         assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"

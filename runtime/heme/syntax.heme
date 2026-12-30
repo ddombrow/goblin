@@ -1,0 +1,24 @@
+// What a plugin for a language says about its text.
+
+// What a piece of text is. The editor picks the colours.
+type Tone = Plain | Comment | Keyword | Text | Constant | Function | Type | Attribute | Special
+
+// The next `len` bytes of the line.
+type Span = { len: Int, tone: Tone }
+
+type Thing = AFunction | AType | AnArgument | AComment | ATest | AnEntry
+
+// `Named` and `Mark` are what the text consists of: a word, a call, a whole definition. Brackets, commas and the like are a
+// `Mark`, which some keys pass over.
+//
+// The others say more about places, whether or not there's a part there. `All` of a function and the like is what `ma`
+// selects, and `Inside` is for `mi`. `All` of an argument has the comma after it. A `Quoted` is a string or a comment, where
+// brackets aren't code, and `Code` is where they are again in one.
+type Is = Named | Mark | All of Thing | Inside of Thing | Quoted | Code
+
+// Something in the text, from the byte `from` up to `to`.
+type Part = { from: Int, to: Int, is: Is }
+
+// `extensions` are the endings of its files. `highlight` gets one line, without its ending, and is asked for those on the
+// screen whenever they change. `parts` gets the whole file, but only when a key needs it.
+type Language = { extensions: List<Str>, highlight: Str -> List<Span>, parts: Option<Str -> List<Part>> }

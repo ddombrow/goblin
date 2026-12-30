@@ -51,7 +51,7 @@ def main():
         # One in Heme needs nothing but its text.
         os.makedirs(os.path.join(home, ".config/goblin/plugins"))
         with open(os.path.join(home, ".config/goblin/plugins/hello.heme"), "w") as f:
-            f.write('let commands = [{ name = "hello", doc = "", gets = Selections, run = fun _ -> [Insert "hello "] }]\n')
+            f.write('let plugin = [Command { name = "hello", doc = "", gets = Selections, run = fun _ -> [Insert "hello "] }]\n')
         failed = False
         for what, file, text, keys, wanted in [
             ("a plugin", "a.txt", "a 1\n", [b"%", b":shout\r"], "A 1\n"),

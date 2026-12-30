@@ -51,4 +51,4 @@ let run (ctx: Context) =
         [Status $"can't: there is already a {style.close} in there"]
     | _ -> [Replace (add style lines)]
 
-let commands = [{ name = "comment", doc = "Turn line comments on or off", gets = Lines, run = run }]
+let plugin = [Command { name = "comment", doc = "Turn line comments on or off", gets = Lines, run = run }]

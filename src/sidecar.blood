@@ -8,6 +8,8 @@
 ///     start NAME SOURCE ...   what plugins can use, the last without a name being the driver
 ///     load NAME SOURCE        compiles a plugin; the answer is its commands
 ///     run NAME ...            runs a command, told as `Editor.input_for` does; the answer is what to do
+///     colours NAME ENDING LINE ...    for files with that ending: a letter for each byte of each line
+///     parts NAME ENDING TEXT          what the text consists of, as `decode_part` reads it
 ///
 /// An answer starts with `ok`, or with `problem` and why.
 namespace goblin
@@ -16,7 +18,11 @@ pub const HOST_PLUGINS: str = "--host-plugins"
 /// Longer than any message should be.
 priv const MAX_MESSAGE: u64 = 268435456
 /// What one command may do and hold. Steps should run out before goblin's own limit on the time does, as that costs the host.
-priv const RUN_LIMITS: heme.Limits = heme.Limits { max_steps: 200000000, max_bytes: 134217728 }
+priv const RUN_LIMITS: heme.Limits = heme.Limits { max_steps: 200000000, max_bytes: 268435456 }
+/// The same for colours, which goblin waits for less long.
+priv const TONES_LIMITS: heme.Limits = heme.Limits { max_steps: 50000000 }
+/// What a part can be, in the order of `number` in `runtime/heme/driver.heme`.
+priv const PART_NAMES: [str; 16] = ["named", "mark", "text", "code", "+f", "+t", "+a", "+c", "+T", "+e", "-f", "-t", "-a", "-c", "-T", "-e"]
 
 // The host's side.
 
@@ -64,7 +70,7 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { Plug
             all.programs = []
             for i in 0..(asked.len() - 1) / 2 {
                 let (name, source) = (asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())
-                if name == "" { all.host.expect("commands", "List<Command>") catch { d => fail PluginFault { why: d.message.clone() } } }
+                if name == "" { all.host.expect("plugin", "List<Offer>") catch { d => fail PluginFault { why: d.message.clone() } } }
                 let wrong = if name == "" { all.host.driver(source) } else { all.host.module(name, source) }
                 if wrong.len() > 0 { fail PluginFault { why: "$name line ${wrong[0].span.line}: ${wrong[0].message}" } }
             }
@@ -77,28 +83,39 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { Plug
             }
             let info = program.call("info", [], heme.Limits {}) catch { e => fail PluginFault { why: e.fault.message.clone() } }
             let out: Vec<str> = ["ok"]
-            if info is .List(list) {
-                for c in list { if c is .Tuple(parts) {
-                    out.push(parts[0].text() ?? "")
-                    out.push(if parts[2] is .Case { name, .. } { name.lower() } else { "" })
-                    out.push(parts[1].text() ?? "")
-                } }
-            }
+            if info is .List(list) { for x in list { out.push(x.text() ?? "") } }
             for i in 0..all.programs.len() { if all.programs[i].0 == asked[1] { all.programs[i] = (asked[1].clone(), move program); return out } }
             all.programs.push((asked[1].clone(), move program))
             out
         }
         "run" => {
-            for p in all.programs {
-                if p.0 != asked[1] { continue }
-                let (command, context) = told_to(asked)?
-                let done = p.1.call("run", [.Str(command), move context], RUN_LIMITS) catch { e => fail PluginFault { why: "${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}" } }
-                return actions_out(done)
+            let (command, context) = told_to(asked)?
+            actions_out(all.call(asked[1], "run", [.Str(command), move context], RUN_LIMITS)?)
+        }
+        "colours" if asked.len() > 2 => {
+            let lines: Vec<heme.Value> = []
+            for i in 3..asked.len() { lines.push(.Str(asked[i].clone())) }
+            let out: Vec<str> = ["ok"]
+            if all.call(asked[1], "colours", [.Str(asked[2].clone()), .List(move lines)], TONES_LIMITS)? is .List(list) { for x in list { out.push(x.text() ?? "") } }
+            out
+        }
+        "parts" if asked.len() == 4 => {
+            let out: Vec<str> = ["ok"]
+            if all.call(asked[1], "parts", [.Str(asked[2].clone()), .Str(asked[3].clone())], RUN_LIMITS)? is .List(list) {
+                for i in 0..list.len() / 3 { out.push("${PART_NAMES[(list[i * 3].int() ?? 0).to_u64()]} ${list[i * 3 + 1].int() ?? 0} ${list[i * 3 + 2].int() ?? 0}") }
             }
-            fail PluginFault { why: "the host doesn't have it" }
+            out
         }
         _ => fail PluginFault { why: "it was asked something unknown" }
     }
+}
+
+priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [heme.Value], limits: heme.Limits) -> heme.Value fails { PluginFault } {
+    for p in all.programs {
+        if p.0 != plugin { continue }
+        return p.1.call(name, args, limits) catch { e => fail PluginFault { why: "${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}" } }
+    }
+    fail PluginFault { why: "the host doesn't have it" }
 }
 
 priv fn number_of(text: str) -> heme.Value { .Int(std.num.parse_i64(text) ?? 0) }

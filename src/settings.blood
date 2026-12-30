@@ -218,15 +218,18 @@ pub fn Editor.language(e: Editor) -> str {
 }
 
 /// Whether a plugin for files with these `endings` is for the open file, which may have another ending in the settings.
-pub fn Editor.is_for_plugin(e: Editor, endings: Vec<str>) -> bool {
+pub fn Editor.is_for_plugin(e: Editor, endings: Vec<str>) -> bool { e.ending_for(endings) is .Some(_) }
+
+/// The first of `endings` that the open file could have, going by its language.
+pub fn Editor.ending_for(e: Editor, endings: Vec<str>) -> Option<str> {
     let language = e.language()
     for x in endings {
         let own = language_of("a.$x")
-        if language != "" && (x == language || own == language) { return true }
+        if language != "" && (x == language || own == language) { return .Some(x.clone()) }
         // Goblin may not know the language, but the plugin does.
-        if own == "" && e.chosen_language is .None && is_one_of(e.path, [x.clone()]) { return true }
+        if own == "" && e.chosen_language is .None && is_one_of(e.path, [x.clone()]) { return .Some(x.clone()) }
     }
-    false
+    .None
 }
 
 /// Sets what goes by the language. Indentation goes by the text if that has any.

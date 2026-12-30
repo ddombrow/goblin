@@ -42,3 +42,6 @@ type Context = {
 }
 
 type Command = { name: Str, doc: Str, gets: Gets, run: Context -> List<Action> }
+
+// What a plugin has to offer: it defines `plugin`, a list of these.
+type Offer = Command of Command | Language of Language

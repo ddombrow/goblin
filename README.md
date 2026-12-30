@@ -21,7 +21,7 @@ tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), onc
 ```
 
 `./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin`.
-Without Roc you get all but colours for Roc files.
+Roc is only for plugins of your own in it: without it you get all of goblin.
 
 If you don't know Helix: `i` to type, `Esc` to stop, `x` to select a line, `d` to delete, `u` to undo, `:w` to save
 and `:q` to quit.
@@ -47,7 +47,7 @@ Inside rex it does both, as the screen may be on another machine.
 ## Plugins
 
 There are two kinds. One in Heme is a text file: save it as `NAME.heme` in `~/.config/goblin/plugins`, and its commands are
-there. One in Roc is compiled, which takes longer to make, but it's faster on big files and can also colour a language.
+there. One in Roc is compiled, which takes longer to make, but it's faster where there's much to work out.
 
 These come with goblin:
 
@@ -57,7 +57,8 @@ These come with goblin:
 | `increment.heme` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
 | `reflow.heme` | `:reflow 100` breaks lines again to fit 100 columns |
 | `tidy.heme` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
-| `roc-syntax.roc` | Colours and syntax for Roc files |
+| `heme-syntax.heme` | Colours and syntax for Heme files |
+| `roc-syntax.heme` | The same for Roc files |
 
 ### In Heme
 
@@ -66,7 +67,7 @@ Heme is a small typed language without side effects. This gives you `:shout`, wh
 ```fsharp
 let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.texts)]
 
-let commands = [{ name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout }]
+let plugin = [Command { name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout }]
 ```
 
 What a command is told and can ask for is in `runtime/heme/editor.heme`, and `plugins/tidy.heme` has more examples.
@@ -183,16 +184,19 @@ and Python's, need that scanner written in Blood first. The package stops at the
 `src/syntax.blood` parses in pieces, starting again after each one, and after a change only the pieces it could have
 affected.
 
-Plugins can colour other languages. Such a plugin lists file `extensions` and has a `highlight` function from one line
-to spans of it, on the platform `plugins/platform/highlighter.roc`. It only sees the lines on screen, one at a time, so
-it can't follow strings or comments that go on over several lines. One that fails or takes over half a second is
-switched off until it's rebuilt.
+Plugins can colour other languages. In Heme such a plugin has a `Language` in its list:
 
-On the platform `plugins/platform/language.roc` a plugin also has a function `parts`, for the keys that go by syntax:
-`A-o` and the like, `mif` and `]f` for functions, and `mm` and `mi(`, which leave out brackets in strings and comments. It
-gets the whole file and returns what's in it, in any order: from which byte up to which, and what that `is`.
-`plugins/platform/Syntax.roc` lists what it can be. goblin works out what is in what. It's only asked when one of those
-keys is pressed, and then has two seconds. `plugins/roc-syntax.roc` does both for Roc.
+```fsharp
+let highlight line = [{ len = Str.len line, tone = if Str.starts_with ";" line then Comment else Plain }]
+
+let plugin = [Language { extensions = ["ini"], highlight = highlight, parts = None }]
+```
+
+`highlight` only sees the lines on screen, one at a time, so it can't know about a comment that started above. If it fails
+or takes over half a second, there are no colours until the plugin changes. With `parts = Some f` it also has a function
+for the keys that go by syntax, which says what the whole file consists of. That's only asked when one of those keys is
+pressed, and then has two seconds. `runtime/heme/syntax.heme` lists what it can say, and `plugins/heme-syntax.heme` does
+both for Heme itself. In Roc the same goes by the platforms `highlighter.roc` and `language.roc` in `plugins/platform`.
 
 What a function, an argument or a string is in the built-in languages is in `runtime/grammars/NAME.objects.scm`: Helix's
 queries, followed by goblin's own from `tools/grammars`. After changing those, run `tools/grammars/build.py --objects`.
