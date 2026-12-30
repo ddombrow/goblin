@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -20,6 +20,10 @@ pub struct Editor {
     pub selection: Selection
     pub mode: Mode = .Normal
     pub path: str = ""
+    /// Its number among the open files, and for the screen, which of how many it is.
+    pub file: u64 = 0
+    pub nth: u64 = 1
+    pub of: u64 = 1
     pub saved: u32 = 0
     pub status: str = ""
     pub is_error: bool = false
@@ -511,6 +515,10 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .Unindent => e.unindent_lines()
         .Join => e.join(false)
         .JoinSpace => e.join(true)
+        .NextFile => e.requests.push(.Show { which: .Next, count: n })
+        .PrevFile => e.requests.push(.Show { which: .Prev, count: n })
+        .LastFile => e.requests.push(.Show { which: .Last, count: 1 })
+        .LastModifiedFile => e.requests.push(.Show { which: .LastModified, count: 1 })
         .Undo => e.undo()
         .Redo => e.redo()
         .Grow | .Shrink | .NextSibling | .PrevSibling | .AllSiblings | .AllChildren | .NodeStart | .NodeEnd => e.requests.push(.Syntax { cmd })
@@ -1307,10 +1315,25 @@ pub fn Editor.command(mut e: Editor, line: str) {
     match name {
         "w" | "write" => e.requests.push(.Save { path: move path, force: false })
         "w!" | "write!" => e.requests.push(.Save { path: move path, force: true })
-        "wq" | "x" | "write-quit" => { e.requests.push(.Save { path: move path, force: false }); e.requests.push(.Quit) }
-        "wq!" | "x!" | "write-quit!" => { e.requests.push(.Save { path: move path, force: true }); e.requests.push(.Quit) }
-        "q" | "quit" => if e.is_modified() { e.complain("unsaved changes; use :q! to discard them") } else { e.requests.push(.Quit) }
-        "q!" | "quit!" => e.requests.push(.Quit)
+        "wq" | "x" | "write-quit" => { e.requests.push(.Save { path: move path, force: false }); e.requests.push(.Quit { force: false }) }
+        // In Helix this also throws away what isn't saved in other files.
+        "wq!" | "x!" | "write-quit!" => { e.requests.push(.Save { path: move path, force: true }); e.requests.push(.Quit { force: false }) }
+        "wa" | "write-all" => e.requests.push(.SaveAll { force: false })
+        "wa!" | "write-all!" => e.requests.push(.SaveAll { force: true })
+        "wqa" | "xa" | "write-quit-all" => { e.requests.push(.SaveAll { force: false }); e.requests.push(.Quit { force: false }) }
+        "wqa!" | "xa!" | "write-quit-all!" => { e.requests.push(.SaveAll { force: true }); e.requests.push(.Quit { force: false }) }
+        // Without splits these are the same.
+        "q" | "quit" | "qa" | "quit-all" => e.requests.push(.Quit { force: false })
+        "q!" | "quit!" | "qa!" | "quit-all!" => e.requests.push(.Quit { force: true })
+        "n" | "new" => e.requests.push(.OpenBlank)
+        "bn" | "bnext" | "buffer-next" => e.requests.push(.Show { which: .Next, count: 1 })
+        "bp" | "bprev" | "buffer-previous" => e.requests.push(.Show { which: .Prev, count: 1 })
+        "bc" | "bclose" | "buffer-close" => e.requests.push(.Close { what: if arg == "" { .This } else { .Named { name: move arg } }, force: false })
+        "bc!" | "bclose!" | "buffer-close!" => e.requests.push(.Close { what: if arg == "" { .This } else { .Named { name: move arg } }, force: true })
+        "bco" | "bcloseother" | "buffer-close-others" => e.requests.push(.Close { what: .Others, force: false })
+        "bco!" | "bcloseother!" | "buffer-close-others!" => e.requests.push(.Close { what: .Others, force: true })
+        "bca" | "bcloseall" | "buffer-close-all" => e.requests.push(.Close { what: .All, force: false })
+        "bca!" | "bcloseall!" | "buffer-close-all!" => e.requests.push(.Close { what: .All, force: true })
         "o" | "open" | "e" | "edit" => if arg == "" { e.complain("open what?") } else { e.requests.push(.Open { path: move arg, force: false }) }
         "o!" | "open!" | "e!" | "edit!" => e.requests.push(.Open { path: move path, force: true })
         "theme" => e.pick_theme(arg)

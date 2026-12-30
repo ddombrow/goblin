@@ -94,7 +94,7 @@ could use it to do what only another plugin may.
 
 ## 5. Several files, and pickers
 
-- [ ] Core: several open files, `gn` `gp` `ga`, `:bc`, and unsaved work kept for each
+- [x] Core: several open files, `gn` `gp` `ga` `gm`, `:bc`, jumps between them, and unsaved work kept for each
 - [ ] Core: a picker, which is a list, fuzzy matching (Blood has a `fuzzy` package) and a preview
 - [ ] Plugins: files (`space f`), open files (`space b`), text in files (`space /`), commands (`space ?`)
 

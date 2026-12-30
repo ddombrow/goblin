@@ -152,9 +152,12 @@ pub fn Editor.play(mut e: Editor) {
     e.take(x)
 }
 
-/// What another file that's opened takes over from this one.
+/// What another file that's shown takes over from this one.
 pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
+    to.height = e.height
+    to.width = e.width
     to.registers = std.mem.take(mut e.registers)
+    to.jumps = std.mem.replace(mut e.jumps, Jumps {})
     to.last_search = e.last_search.clone()
     to.last_find = e.last_find
     to.theme = e.theme.clone()

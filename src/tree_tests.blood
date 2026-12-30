@@ -15,8 +15,9 @@ priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process 
     let d = Disk {}
     let plugins = Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/heme" }
     let clipboard = Clipboard {}
+    let files = Files {}
     let grammar = Grammar { dir: "runtime/grammars" }
-    for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+    for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
     plugins.stop()
 }
 

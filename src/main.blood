@@ -1,7 +1,7 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]\n\nPlugins are .heme files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
+priv const USAGE: str = "usage: goblin [FILE]...\n\nPlugins are .heme files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 /// How often to look whether an extension has been built.
@@ -74,11 +74,19 @@ priv fn start() -> u8
     if args.len() == 1 && args[0] == HOST_PLUGINS { return host_plugins(false) }
     if args.len() == 2 && args[0] == HOST_PLUGINS && args[1] == CONFINED && !std.os.linux() { return host_plugins(true) }
     let path = if args.len() > 0 { args[0].clone() } else { "" }
-    if args.len() > 1 || path == "--help" || path == "-h" { std.sys.Stdio.write_out(USAGE)?; return if args.len() > 1 { 2 } else { 0 } }
+    if path == "--help" || path == "-h" { std.sys.Stdio.write_out(USAGE)?; return 0 }
     if path == "--version" { std.sys.Stdio.write_out("goblin $VERSION\n")?; return 0 }
     let (e, d) = if path == "" { (Editor.new([]), Disk {}) } else {
         try { open_file(path)? } catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: $path: ${why(kind)}\n")?; return 1 } }
     }
+    let files = Files {}
+    e.file = files.add_front()
+    for i in 1..args.len() {
+        if real_path(args[i]) == real_path(path) || files.with_path(args[i]) is .Some(_) { continue }
+        let (other, disk) = open_file(args[i]) catch { std.sys.IoError { kind, .. } => { std.sys.Stdio.write_err_bytes("goblin: ${args[i]}: ${why(kind)}\n")?; return 1 } }
+        let _ = files.add(move other, move disk)
+    }
+    files.count(mut e)
     let unsaved = d.leftover
     let said = e.status.clone()
     e.use_settings(load_settings("${config_dir()}/config.toml"))
@@ -92,13 +100,13 @@ priv fn start() -> u8
     }
     let clipboard = find_clipboard()
     let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/heme" }
-    run(mut host, mut e, mut d, mut plugins, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
+    run(mut host, mut e, mut d, mut files, mut plugins, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
     plugins.stop()
     let _ = terminal.Host.close(move host)
     0
 }
 
-priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard, move grammar: Grammar)
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut clipboard: Clipboard, move grammar: Grammar)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
 {
     let size = host.size()
@@ -162,7 +170,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
                 match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
                 done += 1
             } else { break }
-            open = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
+            open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
             e.go_on_hosting(mut plugins)
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }
@@ -177,16 +185,24 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut plugins: Pl
     }
     stop_building(move building)
     // A lost terminal is not a decision to throw the work away.
-    if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d) }
+    if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d); files.drop_all() }
 }
 
 /// Does what the last key asked for. False when it is time to quit.
-pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Clipboard, mut grammar: Grammar) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut clipboard: Clipboard, mut grammar: Grammar) -> bool needs { std.sys.Fs, std.sys.Process } {
     let requests = std.mem.replace(mut e.requests, [])
     for r in requests {
         match r {
-            .Save { path, force } => if !save_file(mut e, mut d, path, force) { return true }
-            .Quit => return false
+            .Save { path, force } => {
+                if path != e.path && files.with_path(path) is .Some(_) { e.complain("$path is open too; close it first, with :bc $path"); return true }
+                if !save_file(mut e, mut d, path, force) { return true }
+            }
+            .SaveAll { force } => if !files.save_all(mut e, mut d, force) { return true }
+            .Quit { force } => return !force && !files.may_quit(mut e, mut d)
+            .OpenBlank => files.open_blank(mut e, mut d)
+            .Show { which, count } => files.go(mut e, mut d, which, count)
+            .Jump { file } => files.jump(mut e, mut d, file)
+            .Close { what, force } => files.close(mut e, mut d, what, force)
             .KeepTheme => e.keep_theme()
             .BuildExtension => e.build_extension(mut plugins)
             .ReadSettings => {
@@ -196,8 +212,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
             }
             .OpenSettings => {
                 let path = e.settings.path.clone()
-                if !e.is_modified() { try { make_folder(path)? } catch { std.sys.IoError { kind, .. } => { e.complain("couldn't make a folder for $path: ${why(kind)}"); continue } } }
-                open_other(mut e, mut d, path, false)
+                try { make_folder(path)? } catch { std.sys.IoError { kind, .. } => { e.complain("couldn't make a folder for $path: ${why(kind)}"); continue } }
+                files.open(mut e, mut d, path, false)
             }
             .Recover { discard } => recover(mut e, mut d, discard)
             .Plugin { name, arg, count, register } => e.run_plugin(mut plugins, name, arg, count, register)
@@ -212,25 +228,10 @@ pub fn serve(mut e: Editor, mut d: Disk, mut plugins: Plugins, mut clipboard: Cl
                 grammar.load(mut e)
                 if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.select_with_plugin(mut plugins, cmd) }
             }
-            .Open { path, force } => open_other(mut e, mut d, path, force)
+            .Open { path, force } => files.open(mut e, mut d, path, force)
         }
     }
     true
-}
-
-/// Opens the file at `path` in place of this one.
-priv fn open_other(mut e: Editor, mut d: Disk, path: str, force: bool) needs { std.sys.Fs, std.sys.Process } {
-    if e.is_modified() && !force { e.complain("unsaved changes; use :o! to discard them"); return }
-    if path == "" { e.complain("no file name"); return }
-    try {
-        let (new, disk) = open_file(path)?
-        drop_recovery(e, mut d)
-        e.hand_over(mut new)
-        // So that nothing kept for the old text, such as its colours, is taken for the new.
-        new.age = e.age + 1
-        e = move new
-        d = move disk
-    } catch { std.sys.IoError { kind, .. } => e.complain("couldn't open $path: ${why(kind)}") }
 }
 
 /// Puts in text that was pasted into the terminal.

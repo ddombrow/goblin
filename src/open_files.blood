@@ -1,0 +1,284 @@
+/// The open files besides the one in front. That one is the `Editor` and `Disk` everything else works on, so another file is
+/// shown by trading places with it. What isn't about one file, such as registers, goes along (`Editor.hand_over`).
+namespace goblin
+
+/// Which file to go to.
+@derive(Copy, Eq, Show)
+pub enum Which { Next, Prev, Last, LastModified }
+
+/// Which files to close. A name is as it was typed.
+@derive(Eq, Show)
+pub enum Closing { This, Named { name: str }, Others, All }
+
+pub struct OpenFile { pub e: Editor, pub d: Disk }
+
+priv fn OpenFile.drop_work(mut o: OpenFile) needs { std.sys.Fs } { drop_recovery(o.e, mut o.d) }
+
+pub struct Files {
+    /// In no order. That's in `Editor.file`, a number that goes up with each file.
+    pub others: Vec<OpenFile> = []
+    last: u64 = 0
+    /// The files that were in front before, the latest at the end, and those that were changed there, the latest first.
+    recent: Vec<u64> = []
+    changed: Vec<u64> = []
+    /// The undo step the file in front was at when it was shown.
+    step: u64 = 0
+}
+
+/// The file itself, whatever links and dots are in `path`. It may not be there yet.
+pub fn real_path(path: str) -> str needs { std.sys.Fs } {
+    let whole = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => "" }
+    if whole != "" { return whole }
+    let cut = path.rfind("/") catch { std.NotFound { .. } => return in_folder(std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "." }, path) }
+    let dir = if cut == 0 { "/" } else { path[0..cut].clone() }
+    in_folder(std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => dir.clone() }, path[cut + 1..path.len()])
+}
+
+priv fn in_folder(dir: str, name: str) -> str { if dir == "/" { "/$name" } else { "$dir/$name" } }
+
+pub fn shown_name(e: Editor) -> str { if e.path == "" { "[scratch]" } else { e.path.clone() } }
+
+priv fn Files.index_of(f: Files, file: u64) -> Option<u64> {
+    for i in 0..f.others.len() { if f.others[i].e.file == file { return .Some(i) } }
+    .None
+}
+
+/// The open files in the order they were opened.
+priv fn Files.in_order(f: Files, e: Editor) -> Vec<u64> {
+    let all: Vec<u64> = [e.file]
+    for o in f.others { all.push(o.e.file) }
+    all.sort_by { a, b => a.cmp(b) }
+    all
+}
+
+/// Says which of how many the file in front is.
+pub fn Files.count(f: Files, mut e: Editor) {
+    let before = 0u64
+    for o in f.others { if o.e.file < e.file { before += 1 } }
+    e.nth = before + 1
+    e.of = f.others.len() + 1
+}
+
+/// Another open file with the same `path`, wherever that's written differently.
+pub fn Files.with_path(f: Files, path: str) -> Option<u64> needs { std.sys.Fs } {
+    if f.others.len() == 0 { return .None }
+    let real = real_path(path)
+    for o in f.others { if o.e.path != "" && (o.e.path == path || real_path(o.e.path) == real) { return .Some(o.e.file) } }
+    .None
+}
+
+/// The number for the file that goblin starts with.
+pub fn Files.add_front(mut f: Files) -> u64 { f.last += 1; f.last }
+
+/// Adds a file, without showing it.
+pub fn Files.add(mut f: Files, move e: Editor, move d: Disk) -> u64 {
+    f.last += 1
+    e.file = f.last
+    f.others.push(OpenFile { e: move e, d: move d })
+    f.last
+}
+
+priv fn Files.forget(mut f: Files, mut e: Editor, file: u64) {
+    e.forget_jumps(file)
+    f.recent.retain { x => x != file }
+    f.changed.retain { x => x != file }
+}
+
+/// Shows an open file. Where we were is remembered to jump back to, unless that's what brings us there.
+pub fn Files.show(mut f: Files, mut e: Editor, mut d: Disk, file: u64, is_jump: bool) needs { std.sys.Fs } {
+    let .Some(i) = f.index_of(file) else { return }
+    let was = e.file
+    // An empty one without a name has done its work.
+    let is_blank = e.path == "" && !e.is_modified()
+    let steps = std.mem.replace(mut e.steps, [])
+    e.leave_all()
+    e.steps = move steps
+    e.mode = .Normal
+    if !is_blank && !is_jump { let _ = e.save_jump() }
+    // It may be a while before we're back.
+    e.status = ""
+    e.is_error = false
+    keep_recovery(mut e, mut d)
+    let trouble = if e.is_error { e.status.clone() } else { "" }
+    e.status = ""
+    if e.at != f.step { f.changed.retain { x => x != was }; f.changed.insert(0, was) catch { _ => {} } }
+    e.hand_over(mut f.others[i].e)
+    // Higher than any the one in front had, so that nothing kept for another text, such as its colours, is taken for this one's.
+    let age = std.num.max(e.age, f.others[i].e.age) + 1
+    if f.others[i].d.kept_age == f.others[i].e.age { f.others[i].d.kept_age = age }
+    f.others[i].e.age = age
+    std.mem.swap(mut e, mut f.others[i].e)
+    std.mem.swap(mut d, mut f.others[i].d)
+    f.step = e.at
+    f.recent.retain { x => x != was && x != file }
+    if is_blank { f.drop_at(i); f.forget(mut e, was) } else { f.recent.push(was) }
+    f.count(mut e)
+    if trouble != "" { e.complain(trouble) }
+}
+
+/// Opens the file at `path`, or shows it if it's open. With `force` it's read again, and what wasn't saved is lost.
+pub fn Files.open(mut f: Files, mut e: Editor, mut d: Disk, path: str, force: bool) needs { std.sys.Fs } {
+    if path == "" { e.complain("no file name"); return }
+    let is_this = e.path != "" && (e.path == path || real_path(e.path) == real_path(path))
+    if !is_this {
+        if f.with_path(path) is .Some(file) { f.show(mut e, mut d, file, false) } else {
+            let (new, disk) = open_file(path) catch { std.sys.IoError { kind, .. } => { e.complain("couldn't open $path: ${why(kind)}"); return } }
+            let file = f.add(move new, move disk)
+            f.show(mut e, mut d, file, false)
+            return
+        }
+    }
+    if force { f.read_again(mut e, mut d) }
+}
+
+priv fn Files.read_again(mut f: Files, mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    let (new, disk) = open_file(e.path) catch { std.sys.IoError { kind, .. } => { e.complain("couldn't open ${e.path}: ${why(kind)}"); return } }
+    // What's there for recovery may be ours, and then it isn't from an earlier session.
+    if d.kept is .Some(_) { disk.leftover = false; new.status = "" }
+    drop_recovery(e, mut d)
+    // They're places in steps that are gone.
+    e.forget_jumps(e.file)
+    e.hand_over(mut new)
+    new.age = e.age + 1
+    new.file = e.file
+    e = move new
+    d = move disk
+    f.step = e.at
+    f.count(mut e)
+}
+
+/// An empty file without a name.
+pub fn Files.open_blank(mut f: Files, mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    if e.path == "" && !e.is_modified() { return }
+    let file = f.add(Editor.new([]), Disk {})
+    f.show(mut e, mut d, file, false)
+}
+
+pub fn Files.go(mut f: Files, mut e: Editor, mut d: Disk, which: Which, count: u64) needs { std.sys.Fs } {
+    if f.others.len() == 0 && (which == .Next || which == .Prev) { e.say("no other files are open"); return }
+    let to = match which {
+        .Next | .Prev => {
+            let all = f.in_order(e)
+            let at = 0u64
+            while all[at] != e.file { at += 1 }
+            let n = std.num.max(count, 1) % all.len()
+            Option<u64>.Some(all[(at + if which == .Next { n } else { all.len() - n }) % all.len()])
+        }
+        .Last => { let before: Option<u64> = .None; if f.recent.len() > 0 { before = .Some(f.recent[f.recent.len() - 1]) }; before }
+        .LastModified => { let found: Option<u64> = .None; for x in f.changed { if x != e.file && found is .None { found = .Some(x) } }; found }
+    }
+    let .Some(file) = to else { e.complain(if which == .Last { "no other file was open here before" } else { "no other file was changed" }); return }
+    // A count can go round to where we are.
+    if file != e.file { f.show(mut e, mut d, file, false) }
+}
+
+/// Goes to the place the jumps are at, in another file.
+pub fn Files.jump(mut f: Files, mut e: Editor, mut d: Disk, file: u64) needs { std.sys.Fs } {
+    f.show(mut e, mut d, file, true)
+    // An empty file is closed by leaving it, and its places with it, so this may have changed.
+    let at = e.jumps.at
+    if e.file == file && at < e.jumps.places.len() { e.go_to_jump(at) }
+}
+
+/// The files with unsaved changes, the one in front first.
+priv fn Files.unsaved(f: Files, e: Editor) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if e.is_modified() { out.push(e.file) }
+    for x in f.in_order(e) { if f.index_of(x) is .Some(i) && f.others[i].e.is_modified() { out.push(x) } }
+    out
+}
+
+/// Shows the first of `files`, unless the one in front is among them, and says that they have unsaved changes.
+priv fn Files.refuse(mut f: Files, mut e: Editor, mut d: Disk, files: Vec<u64>, how: str) needs { std.sys.Fs } {
+    if files.len() == 1 && files[0] == e.file { e.complain("unsaved changes; use $how to discard them"); return }
+    let names = ""
+    for x in files { names = "$names${if names == "" { "" } else { ", " }}${if f.index_of(x) is .Some(i) { shown_name(f.others[i].e) } else { shown_name(e) }}" }
+    if !files.contains(e.file) { f.show(mut e, mut d, files[0], false) }
+    e.complain("unsaved changes in $names; use $how to discard them")
+}
+
+/// Whether goblin may quit. If not, it shows a file that has unsaved changes.
+pub fn Files.may_quit(mut f: Files, mut e: Editor, mut d: Disk) -> bool needs { std.sys.Fs } {
+    let unsaved = f.unsaved(e)
+    if unsaved.len() > 0 { f.refuse(mut e, mut d, unsaved, ":q!") }
+    unsaved.len() == 0
+}
+
+/// Saves every file that needs it. Those without a name can't be. If one wasn't it's shown, as what
+/// there's to do about it is for the file in front. True if all were.
+pub fn Files.save_all(mut f: Files, mut e: Editor, mut d: Disk, force: bool) -> bool needs { std.sys.Fs } {
+    let saved = 0u64
+    let trouble = ""
+    let failed = e.file
+    for x in f.unsaved(e) {
+        let (is_fine, said) = if f.index_of(x) is .Some(i) {
+            let path = f.others[i].e.path.clone()
+            let ok = save_file(mut f.others[i].e, mut f.others[i].d, path, force)
+            let said = f.others[i].e.status.clone()
+            f.others[i].e.status = ""
+            f.others[i].e.is_error = false
+            (ok, move said)
+        } else {
+            let path = e.path.clone()
+            let ok = save_file(mut e, mut d, path, force)
+            (ok, e.status.clone())
+        }
+        if is_fine { saved += 1 } else if trouble == "" { trouble = said; failed = x }
+    }
+    if trouble != "" {
+        if failed != e.file { f.show(mut e, mut d, failed, false) }
+        e.complain(trouble)
+        return false
+    }
+    e.say(if saved == 0 { "nothing to save" } else { "wrote $saved file${if saved == 1 { "" } else { "s" }}" })
+    true
+}
+
+/// Closes files. Those with unsaved changes only with `force`.
+pub fn Files.close(mut f: Files, mut e: Editor, mut d: Disk, what: Closing, force: bool) needs { std.sys.Fs } {
+    let files: Vec<u64> = match what {
+        .This => [e.file]
+        .Named { name } => if e.path != "" && (e.path == name || real_path(e.path) == real_path(name)) { [e.file] } else {
+            let .Some(x) = f.with_path(name) else { e.complain("$name isn't open"); return }
+            [x]
+        }
+        .Others => { let all = f.in_order(e); all.retain { x => x != e.file }; all }
+        .All => f.in_order(e)
+    }
+    let unsaved = f.unsaved(e)
+    let left: Vec<u64> = []
+    // The one in front last, so that we go to one that stays.
+    for x in files {
+        if !force && unsaved.contains(x) { left.push(x); continue }
+        let .Some(i) = f.index_of(x) else { continue }
+        f.others[i].drop_work()
+        f.drop_at(i)
+        f.forget(mut e, x)
+    }
+    if files.contains(e.file) && !left.contains(e.file) { f.close_front(mut e, mut d) }
+    f.count(mut e)
+    if left.len() > 0 { f.refuse(mut e, mut d, left, if what == .This || what is .Named { .. } { ":bc!" } else if what == .All { ":bca!" } else { ":bco!" }) }
+}
+
+priv fn Files.drop_at(mut f: Files, i: u64) { let _ = f.others.swap_remove(i) catch { std.NotFound { .. } => return } }
+
+/// Closes the file in front, and shows the one that was there before.
+priv fn Files.close_front(mut f: Files, mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    let was = e.file
+    let to = if f.recent.len() > 0 { f.recent[f.recent.len() - 1] } else if f.others.len() > 0 { f.first_other() } else { f.add(Editor.new([]), Disk {}) }
+    drop_recovery(e, mut d)
+    // What it had isn't work to keep any more.
+    d.leftover = true
+    f.show(mut e, mut d, to, true)
+    if f.index_of(was) is .Some(i) { f.drop_at(i) }
+    f.forget(mut e, was)
+}
+
+priv fn Files.first_other(f: Files) -> u64 {
+    let out = std.u64.MAX
+    for o in f.others { out = std.num.min(out, o.e.file) }
+    out
+}
+
+/// Removes the recovery files of those that aren't in front, as goblin quits.
+pub fn Files.drop_all(mut f: Files) needs { std.sys.Fs } { for i in 0..f.others.len() { f.others[i].drop_work() } }

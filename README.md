@@ -29,12 +29,19 @@ and `:q` to quit.
 ## What works
 
 Selections, motions, jumps, editing, search, match mode, macros, registers, undo and insert mode follow Helix, and are
-checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: several files at once,
-pickers, LSP, per-language settings, the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
+checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: pickers, LSP
+and the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
-Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing.
+`:o` keeps the other files open, and `goblin A B` opens several. `gn` and `gp` go to the next and the one before, `ga` to
+the last one you were in, and `gm` to the last one you changed. `:bc` closes a file, `:bco` the others and `:bca` all, and
+`:new` starts an empty one. `:wa` saves all and `:wqa` quits after that. `Ctrl-o` and `Ctrl-i` go back and forth between
+files too. With several open, the bottom line says which of them you're in, such as `2/3`. `:o!` reads the file again, and
+what wasn't saved in it is lost.
+
+Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing or when you go to
+another file.
 
 ## The clipboard
 
