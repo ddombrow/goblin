@@ -5,8 +5,8 @@ A modal terminal editor with [Helix](https://helix-editor.com)'s keys, written i
 
 ![goblin with a Roc file open and a few lines selected](docs/screenshot.svg)
 
-It's young. It edits files well and is careful with them, but it only opens one at a time, and it has only been
-used on Linux (x86-64). On macOS and on ARM Linux its tests pass, but nobody has tried it yet.
+It's young. It edits files well and is careful with them, but it has only been used on Linux (x86-64). On
+macOS and on ARM Linux its tests pass, but nobody has tried it yet.
 
 ## Getting started
 
@@ -29,8 +29,8 @@ and `:q` to quit.
 ## What works
 
 Selections, motions, jumps, editing, search, match mode, macros, registers, undo and insert mode follow Helix, and are
-checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: pickers, LSP
-and the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
+checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: searching in
+all files, LSP and the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
@@ -39,6 +39,13 @@ the last one you were in, and `gm` to the last one you changed. `:bc` closes a f
 `:new` starts an empty one. `:wa` saves all and `:wqa` quits after that. `Ctrl-o` and `Ctrl-i` go back and forth between
 files too. With several open, the bottom line says which of them you're in, such as `2/3`. `:o!` reads the file again, and
 what wasn't saved in it is lost.
+
+`space f` lists the files in the project, which is the nearest folder up with a `.git` in it, and `space F` those in the
+folder that goblin runs in. `:o FOLDER` and `goblin FOLDER` list another. Hidden files and what git ignores are left out.
+Type some letters of the name, go up and down with the arrows or `Ctrl-p` and `Ctrl-n`, and open the file with `Enter`.
+`Alt-Enter` opens it and keeps the list, and `Ctrl-t` hides what's shown beside it. `^src`, `.md$`, `'word` and `!test` ask
+for the start, the end, those letters in a row, and what's not to be in the name. `space b` lists the open files, `+`
+being the ones with unsaved changes, and `space '` brings back the last list.
 
 Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing or when you go to
 another file.

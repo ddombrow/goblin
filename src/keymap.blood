@@ -11,7 +11,7 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickAgain, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -192,6 +192,10 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             _ => .Nothing
         }
         "space" => match key {
+            "f" => .PickFile
+            "F" => .PickFileHere
+            "b" => .PickOpen
+            "'" => .PickAgain
             "c" => .ToggleComments
             "y" => .ClipboardYank
             "Y" => .ClipboardYankMain
@@ -275,6 +279,11 @@ pub fn command_named(name: str) -> Option<(Cmd, Option<bool>)> {
         "goto_previous_buffer" => .PrevFile
         "goto_last_accessed_file" => .LastFile
         "goto_last_modified_file" => .LastModifiedFile
+        "file_picker" => .PickFile
+        "file_picker_in_current_directory" => .PickFileHere
+        "file_picker_in_current_buffer_directory" => .PickFileBeside
+        "buffer_picker" => .PickOpen
+        "last_picker" => .PickAgain
         "repeat_last_motion" => .RepeatFind
         "replace" => .Replace
         "replace_with_yanked" => .ReplaceYanked

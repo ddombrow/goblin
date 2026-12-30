@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, Pick { what: Picking }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -36,6 +36,9 @@ pub struct Editor {
     priv asked_text: Vec<u8> = []
     /// The register with the last pattern.
     priv last_search: str = "/"
+    /// The list there is to choose from, and the last one that was closed.
+    pub picker: Option<Picker> = .None
+    pub last_picker: Option<Picker> = .None
     pub requests: Vec<Request> = []
     /// What a tab, or one level of indent, inserts.
     pub indent: str = "\t"
@@ -246,6 +249,7 @@ pub fn Editor.press(mut e: Editor, k: Key) {
     if e.prompt is .Some(_) { e.prompt_key(k); return }
     e.status = ""
     e.is_error = false
+    if e.picker is .Some(_) { e.picker_key(k); return }
     e.handle(k)
     // All that a key stands for is one step to undo.
     if e.mode != .Insert && e.steps.len() == 0 { e.commit() }
@@ -331,7 +335,7 @@ priv fn Editor.start(mut e: Editor, cmd: Cmd) {
 }
 
 /// Whether a command needs a key or a line from whoever is typing.
-pub fn Editor.is_waiting(e: Editor) -> bool { e.wait != .None || e.prompt is .Some(_) }
+pub fn Editor.is_waiting(e: Editor) -> bool { e.wait != .None || e.prompt is .Some(_) || e.picker is .Some(_) }
 
 /// Goes on without the key that was waited for, and without the steps after it.
 pub fn Editor.stop_waiting(mut e: Editor) {
@@ -344,6 +348,7 @@ pub fn Editor.stop_waiting(mut e: Editor) {
 /// Leaves whatever is going on, without Esc, as that may be for something else in the settings.
 pub fn Editor.leave_all(mut e: Editor) {
     if e.prompt is .Some(_) { e.go_back(); e.stop_asking(); e.prompt = .None }
+    e.picker = .None
     e.stop_waiting()
     e.let_go()
     e.is_sticky = false
@@ -519,6 +524,11 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PrevFile => e.requests.push(.Show { which: .Prev, count: n })
         .LastFile => e.requests.push(.Show { which: .Last, count: 1 })
         .LastModifiedFile => e.requests.push(.Show { which: .LastModified, count: 1 })
+        .PickFile => e.requests.push(.Pick { what: .Project })
+        .PickFileHere => e.requests.push(.Pick { what: .Here })
+        .PickFileBeside => e.requests.push(.Pick { what: .Beside })
+        .PickOpen => e.requests.push(.Pick { what: .Open })
+        .PickAgain => e.requests.push(.Pick { what: .Again })
         .Undo => e.undo()
         .Redo => e.redo()
         .Grow | .Shrink | .NextSibling | .PrevSibling | .AllSiblings | .AllChildren | .NodeStart | .NodeEnd => e.requests.push(.Syntax { cmd })

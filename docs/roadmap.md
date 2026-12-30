@@ -95,8 +95,9 @@ could use it to do what only another plugin may.
 ## 5. Several files, and pickers
 
 - [x] Core: several open files, `gn` `gp` `ga` `gm`, `:bc`, jumps between them, and unsaved work kept for each
-- [ ] Core: a picker, which is a list, fuzzy matching (Blood has a `fuzzy` package) and a preview
-- [ ] Plugins: files (`space f`), open files (`space b`), text in files (`space /`), commands (`space ?`)
+- [x] Core: a picker, which is a list, fuzzy matching and a preview, for files (`space f`) and open files (`space b`).
+      These were meant to be plugins, but plugins can't read files, on purpose.
+- [ ] Core: the same for text in files (`space /`) and commands (`space ?`)
 
 This is the point where goblin is usable for a whole project.
 

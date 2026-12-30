@@ -32,12 +32,14 @@ pub fn Editor.paste_text(mut e: Editor, text: str) { e.input(.Paste { text: text
 
 /// Does what `x` is for, whether it was typed or is played.
 priv fn Editor.take(mut e: Editor, x: Input) {
-    let inserting = e.mode == .Insert && e.prompt is .None
+    let inserting = e.mode == .Insert && e.prompt is .None && e.picker is .None
     e.is_new_insert = false
     match x {
         .Key { key } => e.press(key)
         .Paste { text } => e.put_text(text)
     }
+    // A key that opens something is no part of the insert, as `.` would open it again.
+    if e.requests.any({ r => r is .Pick { .. } || r is .Open { .. } }) { return }
     if inserting && !e.is_new_insert { e.last_insert.typed.push(x.clone()) }
 }
 
@@ -158,6 +160,8 @@ pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
     to.width = e.width
     to.registers = std.mem.take(mut e.registers)
     to.jumps = std.mem.replace(mut e.jumps, Jumps {})
+    to.picker = std.mem.replace(mut e.picker, .None)
+    to.last_picker = std.mem.replace(mut e.last_picker, .None)
     to.last_search = e.last_search.clone()
     to.last_find = e.last_find
     to.theme = e.theme.clone()
