@@ -1,0 +1,129 @@
+/// Plugins in Heme, which are text files that the plugin host (`src/sidecar.blood`) runs. goblin starts that before the first
+/// command, gives it each plugin when it's new or has changed, and starts another if anything happens to it.
+namespace goblin
+
+/// How long goblin waits for a command before it goes on, so that a quick one is done before the next key.
+priv const WAIT_NS: u64 = 50000000
+
+/// A command to run.
+pub struct Run { name: str, arg: str, count: u64, register: str }
+
+/// One that's running. `root`, `age` and `selection` are what it was asked about.
+pub struct Running { name: str, told: Told, root: u32, age: u64, selection: Selection }
+
+/// Whether there's an answer to come.
+pub fn Plugins.is_waiting(all: Plugins) -> bool { all.running is .Some(_) }
+
+/// Does what a running command answered, and starts the next one. For the main loop, after each key and now and then.
+pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins, mut hosted: Option<Sidecar>) needs { std.sys.Process, std.sys.Fs } {
+    if all.is_waiting() { e.finish_run(mut all, mut hosted, 0) }
+    let .Some(run) = std.mem.replace(mut all.to_run, .None) else { return }
+    if all.running is .Some(r) { e.complain("${r.name} is still running"); return }
+    all.give_plugins(mut hosted)
+    let .Some(told) = e.input_of(all, run.name, run.arg, run.count, run.register) else { return }
+    let path = ""
+    for p in all.loaded {
+        let has = false
+        for c in p.commands { if c.name == run.name { has = true } }
+        if !has { continue }
+        if !p.is_heme { e.run_program_plugin(all, run.name, told); return }
+        path = p.path.clone()
+        break
+    }
+    let input: Vec<str> = ["run", move path]
+    for x in told.input { input.push(x.clone()) }
+    let fault: Option<HostFault> = .None
+    if std.mem.replace(mut hosted, .None) is .Some(s) {
+        try { s.send(input, PLUGIN_TIMEOUT_NS)? } catch { HostFault { why, is_over } => fault = .Some(HostFault { why, is_over }) }
+        put_host(mut hosted, move s)
+    }
+    if fault is .Some(f) { e.failed_run(mut hosted, run.name, f); return }
+    all.running = .Some(Running { name: run.name.clone(), told: move told, root: e.root, age: e.age, selection: e.selection.clone() })
+    // What comes next in a macro, or after this in the settings, may need it to be done.
+    e.finish_run(mut all, mut hosted, if e.is_playing() { PLUGIN_TIMEOUT_NS } else { WAIT_NS })
+}
+
+/// Does what the running command answered, if that's there within `timeout_ns`.
+priv fn Editor.finish_run(mut e: Editor, mut all: Plugins, mut hosted: Option<Sidecar>, timeout_ns: u64) needs { std.sys.Process } {
+    let answer: Option<Vec<str>> = .None
+    let fault: Option<HostFault> = .None
+    if std.mem.replace(mut hosted, .None) is .Some(s) {
+        try { answer = s.answer(timeout_ns)? } catch { HostFault { why, is_over } => fault = .Some(HostFault { why, is_over }) }
+        put_host(mut hosted, move s)
+    }
+    if answer is .None && fault is .None { return }
+    let .Some(r) = std.mem.replace(mut all.running, .None) else { return }
+    if fault is .Some(f) { e.failed_run(mut hosted, r.name, f); return }
+    if e.root != r.root || e.age != r.age { e.complain("${r.name} wasn't done, as the text has changed since"); return }
+    let actions = decode_actions(answer ?? []) catch { PluginFault { why } => { e.complain("${r.name} failed: $why"); return } }
+    // It's about what was selected then.
+    e.selection = r.selection.clone()
+    e.perform(actions, r.told.spans, r.told.gets)
+    e.say_shared(all, r.name)
+}
+
+priv fn Editor.failed_run(mut e: Editor, mut hosted: Option<Sidecar>, name: str, f: HostFault) needs { std.sys.Process } {
+    if f.is_over { stop_hosting(std.mem.replace(mut hosted, .None)) }
+    e.complain("$name failed: ${f.why}")
+}
+
+/// Gives the host the plugins it doesn't have yet, after starting it if need be, and notes their commands.
+priv fn Plugins.give_plugins(mut all: Plugins, mut hosted: Option<Sidecar>) needs { std.sys.Process, std.sys.Fs } {
+    for i in 0..all.loaded.len() {
+        let one = (all.loaded[i].path.clone(), all.loaded[i].modified)
+        if !all.loaded[i].is_heme || all.loaded[i].is_bad { continue }
+        if hosted is .None {
+            let trouble = start_hosting(all.helper, all.api, mut hosted)
+            if trouble != "" { all.loaded[i].commands = []; all.loaded[i].problem = "couldn't start the plugin host: $trouble"; continue }
+        }
+        let .Some(s) = std.mem.replace(mut hosted, .None) else { continue }
+        if s.has.contains(one) { put_host(mut hosted, move s); continue }
+        let is_over = false
+        all.loaded[i].commands = []
+        all.loaded[i].problem = ""
+        try {
+            let source = lossy(std.sys.Fs.read(one.0)?)
+            all.loaded[i].commands = read_commands(s.ask(["load", one.0.clone(), move source], PLUGIN_TIMEOUT_NS)?)
+        } catch {
+            HostFault { why, is_over: over } => { all.loaded[i].problem = why.clone(); is_over = over }
+            std.sys.IoError { kind, .. } => all.loaded[i].problem = why(kind)
+        }
+        // The next plugin gets another host, and this one none.
+        if is_over { all.loaded[i].is_bad = true; s.stop(); continue }
+        let rest: Vec<(str, i64)> = [one.clone()]
+        for h in s.has { if h.0 != one.0 { rest.push(h.clone()) } }
+        s.has = move rest
+        put_host(mut hosted, move s)
+    }
+}
+
+/// The commands as the host lists them: the name, what each gets, and what it does.
+priv fn read_commands(list: Vec<str>) -> Vec<PluginCommand> {
+    let out: Vec<PluginCommand> = []
+    for i in 0..list.len() / 3 {
+        let gets: Gets = match list[i * 3 + 1] { "selections" => .Selections, "lines" => .Lines, _ => .Everything }
+        out.push(PluginCommand { name: list[i * 3].clone(), gets, doc: list[i * 3 + 2].clone() })
+    }
+    out
+}
+
+/// Starts the host and gives it what plugins can use, from the folder `api`. Returns what's wrong, or nothing.
+priv fn start_hosting(helper: str, api: str, mut hosted: Option<Sidecar>) -> str needs { std.sys.Process, std.sys.Fs } {
+    let input: Vec<str> = ["start"]
+    for (name, file) in [("Editor", "editor"), ("Comments", "comments"), ("", "driver")] {
+        input.push("$name")
+        input.push(lossy(std.sys.Fs.read("$api/$file.heme") catch { std.sys.IoError { kind, .. } => return "$api/$file.heme: ${why(kind)}" }))
+    }
+    let s = start_sidecar(helper) catch { std.sys.IoError { kind, .. } => return why(kind) }
+    let trouble = try { let _ = s.ask(input, PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, .. } => if why == "" { "it said nothing" } else { why.clone() } }
+    if trouble != "" { s.stop(); return trouble }
+    put_host(mut hosted, move s)
+    ""
+}
+
+priv fn put_host(mut hosted: Option<Sidecar>, move s: Sidecar) needs { std.sys.Process } { stop_hosting(std.mem.replace(mut hosted, .Some(move s))) }
+
+/// Ends the host, if there is one.
+pub fn stop_hosting(move hosted: Option<Sidecar>) needs { std.sys.Process } {
+    if move hosted is .Some(s) { s.stop() }
+}

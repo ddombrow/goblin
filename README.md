@@ -46,6 +46,29 @@ Inside rex it does both, as the screen may be on another machine.
 
 ## Plugins
 
+There are two kinds. One in Heme is a text file: save it as `NAME.heme` in `~/.config/goblin/plugins`, and its commands are
+there. One in Roc is compiled, which takes longer to make, but it's faster on big files and can also colour a language.
+
+### In Heme
+
+Heme is a small typed language without side effects. This gives you `:shout`, which puts the selections in capitals:
+
+```fsharp
+let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.texts)]
+
+let commands = [{ name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout }]
+```
+
+What a command is told and can ask for is in `runtime/heme/editor.heme`, and `plugins/comment.heme` is a longer example.
+goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
+and in which line.
+
+These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts with the first command
+and is confined as below, but can't start programs at all. If it crashes, or takes over two seconds, you lose that one
+answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its answer is dropped.
+
+### In Roc
+
 A plugin is a Roc app with a list of `commands`:
 
 ```roc
@@ -87,10 +110,12 @@ The next command uses the new version. On Linux a plugin has all it needs in it,
 afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text
 is left alone.
 
+### Both
+
 If two plugins have the same command, yours gets it, else the first by file name, and goblin says so when you use it.
 
-Plugins are the `.plugin` files in `~/.config/goblin/plugins`, and then those that came with goblin, in `plugins/build`
-beside the program. One of yours with the same file name replaces goblin's. If `$GOBLIN_PLUGINS` is set, it's only the ones
+Plugins are the `.heme` and `.plugin` files in `~/.config/goblin/plugins`, and then those that came with goblin, in `plugins/build`
+beside the program. One of yours with the same name replaces goblin's, and `NAME.heme` goes before `NAME.plugin`. If `$GOBLIN_PLUGINS` is set, it's only the ones
 in there.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter

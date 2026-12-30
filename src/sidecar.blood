@@ -1,0 +1,242 @@
+/// The plugin host: goblin started once more, as `goblin --host-plugins`, to run plugins written in Heme. It's confined
+/// before it's given anything, so that even a plugin that breaks out of Heme's machine has nowhere to go, and if it
+/// crashes that costs one answer. goblin reads the files and sends them, as the host can't.
+///
+/// Both sides are the same program, so what they say can change freely. A message is its length in 4 bytes and then a list
+/// of strings, packed as for other plugins:
+///
+///     start NAME SOURCE ...   what plugins can use, the last without a name being the driver
+///     load NAME SOURCE        compiles a plugin; the answer is its commands
+///     run NAME ...            runs a command, told as `Editor.input_for` does; the answer is what to do
+///
+/// An answer starts with `ok`, or with `problem` and why.
+namespace goblin
+
+pub const HOST_PLUGINS: str = "--host-plugins"
+/// Longer than any message should be.
+priv const MAX_MESSAGE: u64 = 268435456
+/// What one command may do and hold. Steps should run out before goblin's own limit on the time does, as that costs the host.
+priv const RUN_LIMITS: heme.Limits = heme.Limits { max_steps: 200000000, max_bytes: 134217728 }
+
+// The host's side.
+
+priv struct Hosted { host: heme.Host, programs: Vec<(str, heme.Program)> }
+
+/// What the host does until goblin goes away.
+pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel } {
+    let own = std.os.self_path() catch { std.os.Errno { .. } => "" }
+    // The rules are for the file itself.
+    if !std.os.linux() { own = std.sys.Fs.resolve(own) catch { std.sys.IoError { .. } => own } }
+    let trouble = confine_self(own, [HOST_PLUGINS.clone(), "confined"], again)
+    if trouble != "" { let _ = try { std.sys.Stdio.write_out(framed(["problem", trouble.clone()]))?; true } catch { std.sys.IoError { .. } => false }; return 1 }
+    let all = Hosted { host: heme.Host.new(), programs: [] }
+    let input = std.bytes.Bytes.new()
+    let used = 0u64
+    try {
+        while true {
+            while !has_message(input.view_of()[used..input.len()]) { if std.sys.Stdio.read_in_max(mut input, 1048576)? == 0 { return 0 } }
+            let size = std.bytes.load_u32_le(input.view_of(), used).to_u64()
+            let asked = unpack(input.view_of()[used + 4..used + 4 + size]) catch { PluginFault { .. } => return 1 }
+            used += 4 + size
+            if used == input.len() { input = std.bytes.Bytes.new(); used = 0 }
+            let answer: Vec<str> = try { all.answer(asked)? } catch { PluginFault { why } => ["problem", why.clone()] }
+            std.sys.Stdio.write_out(framed(answer))?
+        }
+    } catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+priv fn framed(list: Vec<str>) -> Vec<u8> {
+    let body = pack(list)
+    let out: Vec<u8> = Vec.with_capacity<u8>(body.len() + 4)
+    for i in 0..4u64 { out.push(((body.len() >> (i * 8)) & 0xFF).to_u8()) }
+    out.append_copy(body)
+    out
+}
+
+priv fn has_message(b: [u8]) -> bool { b.len() >= 4 && b.len() - 4 >= std.bytes.load_u32_le(b, 0).to_u64() }
+
+priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { PluginFault } {
+    if asked.len() < 2 { fail PluginFault { why: "it was asked nothing" } }
+    match asked[0] {
+        "start" => {
+            all.host = heme.Host.new()
+            all.programs = []
+            for i in 0..(asked.len() - 1) / 2 {
+                let (name, source) = (asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())
+                if name == "" { all.host.expect("commands", "List<Command>") catch { d => fail PluginFault { why: d.message.clone() } } }
+                let wrong = if name == "" { all.host.driver(source) } else { all.host.module(name, source) }
+                if wrong.len() > 0 { fail PluginFault { why: "$name line ${wrong[0].span.line}: ${wrong[0].message}" } }
+            }
+            ["ok"]
+        }
+        "load" if asked.len() == 3 => {
+            let program = match all.host.compile(asked[2]) {
+                .Ok(p) => p.clone()
+                .Err(wrong) => fail PluginFault { why: "line ${wrong[0].span.line}, column ${wrong[0].span.col}: ${wrong[0].message}" }
+            }
+            let info = program.call("info", [], heme.Limits {}) catch { e => fail PluginFault { why: e.fault.message.clone() } }
+            let out: Vec<str> = ["ok"]
+            if info is .List(list) {
+                for c in list { if c is .Tuple(parts) {
+                    out.push(parts[0].text() ?? "")
+                    out.push(if parts[2] is .Case { name, .. } { name.lower() } else { "" })
+                    out.push(parts[1].text() ?? "")
+                } }
+            }
+            for i in 0..all.programs.len() { if all.programs[i].0 == asked[1] { all.programs[i] = (asked[1].clone(), move program); return out } }
+            all.programs.push((asked[1].clone(), move program))
+            out
+        }
+        "run" => {
+            for p in all.programs {
+                if p.0 != asked[1] { continue }
+                let (command, context) = told_to(asked)?
+                let done = p.1.call("run", [.Str(command), move context], RUN_LIMITS) catch { e => fail PluginFault { why: "${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}" } }
+                return actions_out(done)
+            }
+            fail PluginFault { why: "the host doesn't have it" }
+        }
+        _ => fail PluginFault { why: "it was asked something unknown" }
+    }
+}
+
+priv fn number_of(text: str) -> heme.Value { .Int(std.num.parse_i64(text) ?? 0) }
+
+/// The command and its `Context`, from what `Editor.input_for` says after the plugin's name.
+priv fn told_to(asked: Vec<str>) -> (str, heme.Value) fails { PluginFault } {
+    let command = ""
+    let fields: Vec<(str, heme.Value)> = []
+    let at = 2u64
+    while at < asked.len() {
+        let (what, v) = next_of(asked, mut at)?
+        let one = if v.len() > 0 { v[0].clone() } else { "" }
+        match what {
+            "command" => command = one
+            "count" | "tab" => fields.push((what.clone(), number_of(one)))
+            "comment" => {
+                let marks: Vec<heme.Value> = []
+                for i in 2..v.len() { marks.push(.Str(v[i].clone())) }
+                fields.push(("comment", .Record([("line", .List(move marks)), ("open", .Str(one)), ("close", .Str(if v.len() > 1 { v[1].clone() } else { "" }))])))
+            }
+            "selections" | "texts" => {
+                let list: Vec<heme.Value> = []
+                for i in 0..v.len() / 3 {
+                    let (a, b, c) = (number_of(v[i * 3]), number_of(v[i * 3 + 1]), v[i * 3 + 2].clone())
+                    list.push(.Record(if what == "texts" { [("from", move a), ("line", move b), ("text", .Str(c))] } else { [("from", move a), ("to", move b), ("back", .Bool(c == "back"))] }))
+                }
+                fields.push((what.clone(), .List(move list)))
+            }
+            _ => fields.push((what.clone(), .Str(one)))
+        }
+    }
+    (move command, .Record(move fields))
+}
+
+/// The actions, as other plugins answer them.
+priv fn actions_out(done: heme.Value) -> Vec<str> {
+    let out: Vec<str> = ["ok"]
+    let .List(list) = done else { return out }
+    for one in list {
+        let .Case { name, held } = one else { continue }
+        if held.len() == 0 { continue }
+        out.push(name.lower())
+        match held[0] {
+            .Str(text) => { out.push("1"); out.push(text.clone()) }
+            .List(items) => {
+                out.push(if name == "Replace" { "${items.len()}" } else { "${items.len() * 3}" })
+                for x in items {
+                    if x is .Str(text) { out.push(text.clone()); continue }
+                    for f in ["from", "to"] { out.push(if x.field(f) is .Some(v) { "${v.int() ?? 0}" } else { "" }) }
+                    out.push(if x.field("text") is .Some(v) { v.text() ?? "" } else if x.field("back") is .Some(v) && (v.bool() ?? false) { "back" } else { "" })
+                }
+            }
+            _ => out.push("0")
+        }
+    }
+    out
+}
+
+// goblin's side.
+
+/// How long a full pipe is tried again without a rest. The host mostly has it empty in a fraction of that.
+priv const EAGER_NS: u64 = 200000
+
+/// The host while it runs. After any fault but a plugin's own it's no use any more, and another has to be started.
+pub struct Sidecar {
+    child: std.sys.IoChild
+    /// What there is of the answer, and when all of it has to be there.
+    got: std.bytes.Bytes
+    until: u64 = 0
+    /// The plugins it has been given, and how old they were.
+    pub has: Vec<(str, i64)> = []
+}
+
+/// Why an ask failed, and whether the host is gone or has to be.
+pub struct HostFault { pub why: str, pub is_over: bool }
+
+/// Starts it. `helper` is goblin itself.
+pub fn start_sidecar(helper: str) -> Sidecar needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(helper)
+    cmd.args.push(HOST_PLUGINS.clone())
+    cmd.env = .Some([])
+    cmd.cwd = "/"
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    Sidecar { child: move child, got: std.bytes.Bytes.new() }
+}
+
+/// Asks it something, and waits for the answer.
+pub fn Sidecar.ask(mut s: Sidecar, what: Vec<str>, timeout_ns: u64) -> Vec<str> fails { HostFault } {
+    s.send(what, timeout_ns)?
+    s.answer(timeout_ns)? ?? fail HostFault { why: "it took too long", is_over: true }
+}
+
+/// Asks it something it has to answer within `timeout_ns`. There can be only one thing at a time.
+pub fn Sidecar.send(mut s: Sidecar, what: Vec<str>, timeout_ns: u64) fails { HostFault } {
+    s.until = std.perf.now_ns() + timeout_ns
+    s.got = std.bytes.Bytes.new()
+    let all = framed(what)
+    let at = 0u64
+    let moved = std.perf.now_ns()
+    while at < all.len() {
+        // Not `write_all`, which would wait for a host that doesn't read for as long as it takes.
+        let n = s.child.write_some(all.view_of()[at..all.len()]) catch {
+            std.sys.IoError { kind, .. } => if kind == .WouldBlock { 0 } else { fail HostFault { why: "the plugin host stopped", is_over: true } }
+        }
+        let now = std.perf.now_ns()
+        if n > 0 { at += n; moved = now; continue }
+        if now >= s.until { fail HostFault { why: "it took too long", is_over: true } }
+        if now - moved > EAGER_NS { s.read(1000000)? }
+    }
+}
+
+/// Its answer, if that's there within `timeout_ns`.
+pub fn Sidecar.answer(mut s: Sidecar, timeout_ns: u64) -> Option<Vec<str>> fails { HostFault } {
+    let until = std.num.min(std.perf.now_ns() + timeout_ns, s.until)
+    while !has_message(s.got.view_of()) {
+        let now = std.perf.now_ns()
+        let had = s.got.len()
+        s.read(if now < until { until - now } else { 0 })?
+        if s.got.len() >= 4 && std.bytes.load_u32_le(s.got.view_of(), 0).to_u64() > MAX_MESSAGE { fail HostFault { why: "it returned too much", is_over: true } }
+        if s.got.len() > had { continue }
+        now = std.perf.now_ns()
+        if now >= s.until { fail HostFault { why: "it took too long", is_over: true } }
+        if now >= until { return .None }
+    }
+    let answer = unpack(s.got.view_of()[4..s.got.len()]) catch { PluginFault { why } => fail HostFault { why, is_over: true } }
+    if answer.len() == 0 { fail HostFault { why: "it returned nothing", is_over: true } }
+    if answer[0] != "ok" { fail HostFault { why: if answer.len() > 1 { answer[1].clone() } else { "" }, is_over: false } }
+    let _ = answer.remove(0) ?? ""
+    .Some(move answer)
+}
+
+/// Reads what there is, after waiting for it for at most `timeout_ns`.
+priv fn Sidecar.read(mut s: Sidecar, timeout_ns: u64) fails { HostFault } {
+    let n = s.child.read_stdout_within(mut s.got, timeout_ns) catch { std.sys.IoError { kind, .. } => if kind == .TimedOut { return } else { 0 } }
+    if n == 0 { fail HostFault { why: "the plugin host stopped", is_over: true } }
+}
+
+pub fn Sidecar.stop(move s: Sidecar) needs { std.sys.Process } {
+    let Sidecar { child, .. } = move s
+    std.sys.IoChild.abort(move child)
+}

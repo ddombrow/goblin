@@ -1,6 +1,7 @@
-/// Plugins: small programs, written in Roc, that turn a command and some text into a list of things
+/// Plugins in Roc: small programs that turn a command and some text into a list of things
 /// to do. Each command starts one afresh, so a plugin that crashes or hangs costs nothing but its
-/// own answer, and a rebuilt one is used straight away. `plugins/host` is their side of this.
+/// own answer, and a rebuilt one is used straight away. `plugins/host` is their side of this. Those in Heme are
+/// found here too, but `src/hosted.blood` runs them.
 namespace goblin
 
 /// What `plugins/host` says first is this and a number, which goes up when what crosses over changes.
@@ -10,7 +11,7 @@ priv const HELLO: str = "goblin "
 priv const NEWEST: u64 = 6
 priv const OLDEST: u64 = 6
 /// How long a plugin gets before it is stopped.
-priv const PLUGIN_TIMEOUT_NS: u64 = 2000000000
+pub const PLUGIN_TIMEOUT_NS: u64 = 2000000000
 /// The same for colours, which are wanted at every change.
 priv const TONES_TIMEOUT_NS: u64 = 500000000
 /// More than this from a plugin is a mistake.
@@ -37,6 +38,10 @@ pub struct Plugin {
     pub trees: Vec<str> = []
     /// Why it couldn't be used, if it couldn't.
     pub problem: str = ""
+    /// Whether it's in Heme. Then the plugin host says what its commands are, before the first command after a change.
+    pub is_heme: bool = false
+    /// Whether the host was lost over it, so that it isn't tried again until it changes.
+    is_bad: bool = false
 }
 
 pub struct Plugins {
@@ -47,6 +52,11 @@ pub struct Plugins {
     pub loaded: Vec<Plugin> = []
     /// One to build.
     pub to_build: Option<Job> = .None
+    /// Where what plugins in Heme can use is: `runtime/heme`.
+    pub api: str = ""
+    /// A command to run, once the host has all of the plugins, and one that's running in it.
+    to_run: Option<Run> = .None
+    running: Option<Running> = .None
     /// The last colours asked for, and what they were for.
     priv tones: Vec<Tone> = []
     priv tones_of: str = ""
@@ -151,7 +161,7 @@ pub fn pack(list: Vec<str>) -> Vec<u8> {
 }
 
 /// Takes the next named thing off a list of them, each a name, how many values it has, and those.
-priv fn next_of(list: Vec<str>, mut at: u64) -> (str, Vec<str>) fails { PluginFault } {
+pub fn next_of(list: Vec<str>, mut at: u64) -> (str, Vec<str>) fails { PluginFault } {
     if at + 1 >= list.len() { fail PluginFault { why: "it returned a broken list" } }
     let name = list[at].clone()
     let n = std.num.parse_u64(list[at + 1]) ?? std.u64.MAX
@@ -219,18 +229,20 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let seen: Vec<str> = []
     for dir in all.dirs {
         let names: Vec<str> = []
-        try { for f in std.sys.Fs.list(dir)? { if f.name.ends_with(".plugin") { names.push(f.name.clone()) } } } catch { std.sys.IoError { .. } => {} }
+        try { for f in std.sys.Fs.list(dir)? { if f.name.ends_with(".plugin") || (f.name.ends_with(".heme") && f.name != ".heme") { names.push(f.name.clone()) } } } catch { std.sys.IoError { .. } => {} }
         // Where two have the same command, it's the first by folder and then by name.
         names.sort()
         for name in names {
-            if seen.contains(name) { continue }
+            // Without its ending, so that one in Heme takes the place of the same in Roc.
+            let stem = name[0..name.rfind(".") ?? 0].clone()
+            if seen.contains(stem) { continue }
             let path = "$dir/$name"
             // One that can't be read, such as a dead link, doesn't stop the others.
             let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
-            seen.push(name.clone())
+            seen.push(move stem)
             let known: Option<Plugin> = .None
             for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
-            found.push(known ?? inspect(all.helper, path, modified))
+            found.push(known ?? if name.ends_with(".heme") { Plugin { path: path.clone(), modified, commands: [], is_heme: true } } else { inspect(all.helper, path, modified) })
         }
     }
     all.loaded = move found
@@ -273,7 +285,7 @@ pub fn Plugins.run(all: Plugins, command: str, input: Vec<str>) -> Option<Vec<Ac
 
 /// What to tell a command, as named things like those `next_of` reads. `spans` is where the texts it gets are. `None` if
 /// there are bytes in there that aren't UTF-8.
-priv fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: str, spans: Vec<(u64, u64)>) -> Option<Vec<str>> {
+pub fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: str, spans: Vec<(u64, u64)>) -> Option<Vec<str>> {
     let input: Vec<str> = []
     for (what, value) in [("command", name.clone()), ("arg", arg.clone()), ("path", e.path.clone()), ("count", "$count"), ("register", register.clone()),
         ("eol", if e.crlf { "\r\n" } else { "\n" }), ("tab", "${e.tab}"), ("indent", e.indent.clone())] {
@@ -308,9 +320,19 @@ priv fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: s
     .Some(move input)
 }
 
-/// Runs a plugin command on the editor. What it does is one undo step.
+/// Runs a plugin command on the editor. What it does is one undo step. If there are plugins in Heme, that's left to the next
+/// `go_on_hosting`.
 pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
+    for p in all.loaded { if p.is_heme { all.to_run = .Some(Run { name: name.clone(), arg: arg.clone(), count, register: register.clone() }); return } }
+    if e.input_of(all, name, arg, count, register) is .Some(told) { e.run_program_plugin(all, name, told) }
+}
+
+/// Text for a command: where it is, how it was asked for, and all there is to tell.
+pub struct Told { spans: Vec<(u64, u64)>, gets: Gets, input: Vec<str> }
+
+/// What to tell the command `name`, or `None` if it can't be run, after saying why.
+pub fn Editor.input_of(mut e: Editor, all: Plugins, name: str, arg: str, count: u64, register: str) -> Option<Told> {
     let .Some(command) = all.find(name) else {
         let broken = ""
         for p in all.loaded { if p.problem != "" { broken = " (${p.path}: ${p.problem})" } }
@@ -320,13 +342,22 @@ pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, c
             broken = "$broken)"
         }
         e.complain("no such command: $name$broken")
-        return
+        return .None
     }
     let gets = command.gets
     let spans: Vec<(u64, u64)> = match gets { .Selections => e.selected_spans(), .Lines => e.touched_spans(), .Everything => [(0, e.store.len(e.root))] }
-    let .Some(input) = e.input_for(name, arg, count, register, spans) else { e.complain("can't: there are bytes that aren't UTF-8 in there"); return }
-    try { if all.run(name, input)? is .Some(actions) { e.perform(actions, spans, gets) } } catch { PluginFault { why } => e.complain("$name failed: $why") }
-    // The one that ran may not be the one that was meant.
+    let .Some(input) = e.input_for(name, arg, count, register, spans) else { e.complain("can't: there are bytes that aren't UTF-8 in there"); return .None }
+    .Some(Told { spans: move spans, gets, input: move input })
+}
+
+/// Runs a command of a plugin that's a program.
+pub fn Editor.run_program_plugin(mut e: Editor, all: Plugins, name: str, told: Told) needs { std.sys.Process, std.sys.Fs } {
+    try { if all.run(name, told.input)? is .Some(actions) { e.perform(actions, told.spans, told.gets) } } catch { PluginFault { why } => e.complain("$name failed: $why") }
+    e.say_shared(all, name)
+}
+
+/// Says so if the command that ran may not be the one that was meant.
+pub fn Editor.say_shared(mut e: Editor, all: Plugins, name: str) {
     let shared = all.shared(name)
     if shared != "" { if e.status == "" { e.say(move shared) } else { e.status = "${e.status} ($shared)" } }
 }

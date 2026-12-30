@@ -72,10 +72,17 @@ who only use goblin should need neither Roc nor Blood.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
       pipes (`|` `!` `$`) and formatters (`=`).
-- [ ] **Decide on plugins that stay running,** before Installing, as goblin's half is built into each plugin: one confined
-      process per plugin that answers many requests, with Roc's memory thrown away after each. Starting one takes about
-      0.7 ms now, so it's only worth it if plugins run on every key, asking runs them many times, or they get a way to
-      reuse their last answer for big files. Not one process for all, as a bad plugin could then get at the others.
+- [ ] **Plugins in Heme,** a small typed language without side effects, made to be embedded. A plugin is then a text file:
+      no Roc, no building, and well under 0.1 ms to run on a few lines. They run in a plugin host (`src/sidecar.blood`),
+      which is goblin started once more and confined more tightly than Roc's plugins, as it can't even start a program. It
+      stays running, and if it crashes or hangs goblin starts another. This is instead of keeping each Roc plugin running.
+      - [x] A prototype: the host, confined, with `comment` run in it and killed in the middle of a call
+      - [ ] Heme in a repository of its own, with a version to depend on
+      - [x] goblin uses the host: `.heme` files in the plugins folder, read again when they change, and what's wrong in
+            one shown with its line. Typing waits 50 ms for a plugin at most, and an answer for text that has changed is dropped.
+      - [ ] Try to break out of the host, as `plugins/check_confined.sh` does for the others, and fuzz Heme
+      - [ ] The ones that come with goblin in Heme: `comment` and `increment` are written, `reflow` and `tidy` aren't, and `roc-syntax` to see whether that's quick enough
+      - [ ] Those in Roc become extensions, for what needs the speed, such as colours, or go if nothing does
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
 

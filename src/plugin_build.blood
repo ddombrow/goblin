@@ -20,6 +20,7 @@ pub struct Finding { pub is_error: bool, pub what: str, pub file: str = "", pub 
 /// Has the plugin in the open file built, by the next `go_on_building`.
 pub fn Editor.build_plugin(mut e: Editor, mut all: Plugins) {
     let file = file_name(e.path)
+    if file.ends_with(".heme") { e.complain("there's nothing to build: save it in ${all.dirs[0]} and use its commands"); return }
     if !file.ends_with(".roc") || file == ".roc" { e.complain("this isn't a plugin's source, which is a .roc file"); return }
     if e.is_modified() { e.complain("unsaved changes; save them first"); return }
     all.to_build = .Some(Job { name: file[0..file.len() - 4].clone(), source: source_of(e.path) })

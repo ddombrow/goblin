@@ -1,0 +1,74 @@
+/// The plugin host: that it does what other plugins do, and that nothing it does or that happens to it matters to goblin.
+namespace goblin
+
+priv const SECOND: u64 = 1000000000
+
+/// Asks a new host, and ends it. An answer that's a problem starts with `!`, or `!!` if the host is over with.
+priv fn asked(list: Vec<Vec<str>>, timeout_ns: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let api: Vec<str> = ["start"]
+    for (name, file) in [("Editor", "editor"), ("Comments", "comments"), ("", "driver")] { api.push("$name"); api.push(lossy(std.sys.Fs.read("runtime/heme/$file.heme")?)) }
+    let s = start_sidecar(built_goblin())?
+    let out: Vec<str> = []
+    let first = try { let _ = s.ask(api, 5 * SECOND)?; "" } catch { HostFault { why, .. } => "!start: $why" }
+    if first != "" { out.push(first) }
+    for what in list {
+        out.push(try { let a = s.ask(what, timeout_ns)?; let all = ""; for x in a { all = "$all$x|" }; all } catch { HostFault { why, is_over } => "${if is_over { "!!" } else { "!" }}$why" })
+    }
+    s.stop()
+    out
+}
+
+priv fn with_commands(run: str) -> Vec<str> { ["load", "p", "let run (c: Context) = $run\nlet commands = [{ name = \"x\", doc = \"\", gets = Lines, run = run }]\n"] }
+priv const GO: [str; 5] = ["run", "p", "command", "1", "x"]
+
+test "a plugin in Heme does what the one in Roc does" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let e = Editor.new(std.bytes.of_str("  a\n\n    b\n"))
+        e.path = "a.c"
+        e.keys("%")
+        let spans = e.touched_spans()
+        let input: Vec<str> = ["run", "comment"]
+        for x in e.input_for("comment", "", 1, "\"", spans) ?? [] { input.push(x.clone()) }
+        let got = asked([["load", "comment", lossy(std.sys.Fs.read("plugins/comment.heme")?)], input], 5 * SECOND)?
+        assert got == ["comment|lines|Turn line comments on or off|", "replace|3|  // a||  //   b|"]
+        e.perform(decode_actions(["replace", "3", "  // a", "", "  //   b"])?, spans, .Lines)
+        assert lossy(e.text()) == "  // a\n\n  //   b\n"
+    }
+}
+
+test "a plugin's own faults leave the host as it was" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let go: Vec<str> = []
+        for x in GO { go.push("$x") }
+        let ctx: Vec<str> = go.clone()
+        for x in ["arg", "1", "", "path", "1", "", "count", "1", "1", "register", "1", "", "eol", "1", "", "tab", "1", "4", "indent", "1", "", "comment", "2", "", "", "selections", "0", "texts", "0"] { ctx.push("$x") }
+        let got = asked([
+            ["load", "p", "let x = "], with_commands("[Status 1]"), with_commands("[Status (failwith \"no\")]"), ctx.clone(),
+            with_commands("\n    while true do ()\n    []"), ctx.clone(), with_commands("[Status (Str.repeat 1000000000 \"a\")]"), ctx.clone(),
+            go, ["run", "other"], ["what", ""], with_commands("[Status \"fine\", Insert \"i\", Select [{ from = 1, to = 2, back = true }], Change [{ from = 0, to = 3, text = \"t\" }]]"), ctx.clone(),
+        ], 5 * SECOND)?
+        for i in [0u64, 1] { assert got[i].starts_with("!line ") && !got[i].starts_with("!!") }
+        assert got[2] == "x|lines||" && got[3].starts_with("!") && got[3].contains("no") && !got[3].starts_with("!!")
+        assert got[5].contains("took too long") && !got[5].starts_with("!!") && got[7].contains("too much memory") && !got[7].starts_with("!!")
+        assert got[8].starts_with("!") && !got[8].starts_with("!!") && got[9] == "!the host doesn't have it" && got[10] == "!it was asked something unknown"
+        assert got[12] == "status|1|fine|insert|1|i|select|3|1|2|back|change|3|0|3|t|"
+    }
+}
+
+test "a host that dies in the middle of a call is over, and says so" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = start_sidecar(built_goblin())?
+        let pid = s.child.pid()
+        let kill = std.sys.command("/bin/sh")
+        for a in ["-c", "sleep 0.05; kill -9 $pid"] { kill.args.push(a.clone()) }
+        let killer = try { std.sys.spawn_io(kill, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })? } catch { std.sys.IoError { .. } => { s.stop(); assert false; return } }
+        // It gets half a message, so it's in the middle of one until it's killed.
+        let what = try { s.child.write_all([200, 0, 0, 0, 1])?; let got = std.bytes.Bytes.new(); let n = s.child.read_stdout_within(mut got, 5 * SECOND)?; "$n" } catch { std.sys.IoError { kind, .. } => why(kind) }
+        let after = try { let _ = s.ask(["what", ""], SECOND)?; "" } catch { HostFault { why, is_over } => "$is_over $why" }
+        std.sys.IoChild.abort(move killer)
+        s.stop()
+        assert what == "0" && after == "true the plugin host stopped"
+        // One that takes too long is too, and a new one works.
+        assert asked([["what", ""]], 1)? == ["!!it took too long"] && asked([["what", ""]], SECOND)? == ["!it was asked something unknown"]
+    }
+}
