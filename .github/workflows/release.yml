@@ -12,8 +12,8 @@ on:
       - tools/check_release.py
       - tools/draft_release.sh
       - tools/get-*.sh
-      - plugins/host/**
-      - plugins/platform/**
+      - extensions/host/**
+      - extensions/platform/**
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
       - run: ./build.sh test
       - run: tools/release.sh
       - run: tools/check_release.py dist/*.tar.gz
-      - run: mkdir half && cp -R plugins/platform/targets/* half/
+      - run: mkdir half && cp -R extensions/platform/targets/* half/
       - uses: actions/upload-artifact@v4
         with:
           name: goblin-${{ matrix.os }}
@@ -51,7 +51,7 @@ jobs:
           name: half-${{ matrix.os }}
           path: half
 
-  # For plugin writers: the platforms, with goblin's half for every system.
+  # For extension writers: the platforms, with goblin's half for every system.
   bundle:
     needs: build
     runs-on: ubuntu-latest
@@ -62,10 +62,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: half-*
-          path: plugins/platform/targets
+          path: extensions/platform/targets
           merge-multiple: true
-      - run: plugins/platform/bundle.sh bundles
-      - run: plugins/platform/check_bundle.sh bundles
+      - run: extensions/platform/bundle.sh bundles
+      - run: extensions/platform/check_bundle.sh bundles
       - uses: actions/upload-artifact@v4
         with:
           name: bundles

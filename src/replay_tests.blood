@@ -143,8 +143,8 @@ test "registers for macros" {
 
 test "a macro goes on in the next file" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let a = "plugins/build/test-macro-a"
-        let b = "plugins/build/test-macro-b"
+        let a = "extensions/build/test-macro-a"
+        let b = "extensions/build/test-macro-b"
         std.sys.Fs.write(a, std.bytes.of_str("one\n"))?
         std.sys.Fs.write(b, std.bytes.of_str("two\n"))?
         let (e, d) = open_file(a)?
@@ -154,6 +154,7 @@ test "a macro goes on in the next file" {
         e.registers.insert("@", [std.bytes.of_str("A1<esc>:w<ret>:o $b<ret>.:w<ret>")])
         e.key(named_key("q"))
         while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+        plugins.stop()
         let first = lossy(std.sys.Fs.read(a)?)
         let second = lossy(std.sys.Fs.read(b)?)
         std.sys.Fs.remove(a)?

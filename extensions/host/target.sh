@@ -4,5 +4,5 @@ case "$(uname -sm)" in
     "Linux x86_64") echo x64musl ;;
     "Linux aarch64") echo arm64musl ;;
     "Darwin arm64") echo arm64mac ;;
-    *) echo "plugins can't be built for $(uname -sm)" >&2; exit 1 ;;
+    *) echo "extensions can't be built for $(uname -sm)" >&2; exit 1 ;;
 esac

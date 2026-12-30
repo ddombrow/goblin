@@ -98,9 +98,9 @@ test "starting a plugin that isn't one" {
 
 test "colours from a plugin" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        // Needs `plugins/build.sh` to have been run.
-        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
-        let all = Plugins.new("plugins/build", built_goblin())
+        // Needs `extensions/build.sh` to have been run.
+        if !std.sys.Fs.exists("extensions/build/roc-syntax.extension")? { return }
+        let all = Plugins.new("extensions/build", built_goblin())
         let e = Editor.new([])
         e.path = "a.roc"
         assert letters(e.plugin_tones(mut all, std.bytes.of_str("if x\n\"\u{e9}\" # c\n"))) == "kk...ssss.###.."
@@ -108,6 +108,7 @@ test "colours from a plugin" {
         assert letters(e.plugin_tones(mut all, ['"', 0xFF, 0xC3, '"', ' ', 'i', 'f'])) == "ssss.kk"
         e.path = "a.unknown"
         assert e.plugin_tones(mut all, std.bytes.of_str("if x\n")).len() == 0
+        all.stop()
     }
 }
 
@@ -188,19 +189,8 @@ test "a plugin that gets the whole file" {
     assert lossy(e.text()) == "one two\nthree\n" && e.status.contains("2 texts for 1")
 }
 
-/// What `keys` leave of `text`, with what's selected in brackets, with the plugins we have.
-priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
-    let e = Editor.new(std.bytes.of_str(text))
-    e.path = name.clone()
-    let d = Disk {}
-    let plugins = Plugins.new("plugins/build", built_goblin())
-    let clipboard = Clipboard {}
-    let grammar = Grammar { dir: "runtime/grammars" }
-    for k in parse_keys(keys) {
-        e.key(k.clone())
-        let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
-        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
-    }
+/// The text, with what's selected in brackets, or what went wrong.
+pub fn left_in(e: Editor) -> str {
     if e.is_error { return e.status.clone() }
     let now = lossy(e.text())
     let out = ""
@@ -212,25 +202,46 @@ priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs,
     "$out${now[at..now.len()]}"
 }
 
+/// What `keys` leave of `text`, with what's selected in brackets, with the plugins we have.
+priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = name.clone()
+    let d = Disk {}
+    let plugins = Plugins.new("extensions/build", built_goblin())
+    let clipboard = Clipboard {}
+    let grammar = Grammar { dir: "runtime/grammars" }
+    for k in parse_keys(keys) {
+        e.key(k.clone())
+        let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar)
+        while e.is_playing() { e.play(); let _ = serve(mut e, mut d, mut plugins, mut clipboard, mut grammar) }
+    }
+    plugins.stop()
+    left_in(e)
+}
+
+/// A file, its text, keys and what they should leave of it, for the plugins that come with goblin.
+pub fn plugin_cases() -> Vec<(str, str, str, str)> {
+    [
+        ("a.c", "x = 199;\n", "f9;<C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret><C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>10<C-x>", "x = [189];\n"),
+        ("a.c", "x = 199;\n", "/1<ret><C-a><C-a>u", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>v<C-a>l", "x = 200[;]\n"), ("a.c", "x = 9;\n", "/9<ret>:increment 5<ret>", "x = [14];\n"),
+        ("a.c", "0\n0\n0\n", "%s0<ret>\"#<C-a>", "[1]\n[2]\n[3]\n"), ("a.c", "9 9 x\n", "%s[9x]<ret><C-a>", "[10] [10] [x]\n"), ("a.c", "0x0f\n", "l<C-a>", "[0x10]\n"),
+        ("a.c", "2024-02-28\n", "vglv:increment<ret>", "[2024-02-29]\n"), ("a.c", "1\n", "Q<C-a>Q2q", "[4]\n"), ("a.c", "a\n", "<C-a>", "[a]\n"),
+        // This one is Helix's, with a cursor on `a` and one on `g`.
+        ("", "a b c d e\nf g h\n", "%s[ag]<ret>:reflow 5<ret>", "[a] b c\nd e f\n[g] h\n"),
+        ("a.c", "  // one two\r\n  // three\r\nint x;\r\n", "%:reflow 12<ret>gg", "[ ] // one two\r\n  // three\r\nint x;\r\n"), ("a.c", "  // one two three\r\n", ":reflow 12<ret>", "[ ] // one two\r\n  // three\r\n"),
+        // goblin says what comments look like.
+        ("a.css", "a {}\n", "<C-c>", "[/]* a {} */\n"), ("a.lua", "--- a\n", "4l<C-c>", "[a]\n"), ("a.mli", "a\n", "<C-c>", "[(* a *)]\n"), ("a.new", "a\n", "<C-c>", "# [a]\n"),
+        ("a.txt", "a\n", ":lang vim<ret><C-c>", "\" [a]\n"),
+        ("a.c", "a  \nb\n c\t\n", ":trim<ret>", "[a]\nb\n c\n"),
+    ]
+}
+
 test "increment and reflow" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        // Needs `plugins/build.sh` to have been run.
-        if !std.sys.Fs.exists("plugins/build/increment.plugin")? || !std.sys.Fs.exists("plugins/build/reflow.plugin")? { return }
-        let cases: Vec<(str, str, str, str)> = [
-            ("a.c", "x = 199;\n", "f9;<C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret><C-a>", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>10<C-x>", "x = [189];\n"),
-            ("a.c", "x = 199;\n", "/1<ret><C-a><C-a>u", "x = [200];\n"), ("a.c", "x = 199;\n", "/1<ret>v<C-a>l", "x = 200[;]\n"), ("a.c", "x = 9;\n", "/9<ret>:increment 5<ret>", "x = [14];\n"),
-            ("a.c", "0\n0\n0\n", "%s0<ret>\"#<C-a>", "[1]\n[2]\n[3]\n"), ("a.c", "9 9 x\n", "%s[9x]<ret><C-a>", "[10] [10] [x]\n"), ("a.c", "0x0f\n", "l<C-a>", "[0x10]\n"),
-            ("a.c", "2024-02-28\n", "vglv:increment<ret>", "[2024-02-29]\n"), ("a.c", "1\n", "Q<C-a>Q2q", "[4]\n"), ("a.c", "a\n", "<C-a>", "[a]\n"),
-            // This one is Helix's, with a cursor on `a` and one on `g`.
-            ("", "a b c d e\nf g h\n", "%s[ag]<ret>:reflow 5<ret>", "[a] b c\nd e f\n[g] h\n"),
-            ("a.c", "  // one two\r\n  // three\r\nint x;\r\n", "%:reflow 12<ret>gg", "[ ] // one two\r\n  // three\r\nint x;\r\n"), ("a.c", "  // one two three\r\n", ":reflow 12<ret>", "[ ] // one two\r\n  // three\r\n"),
-            // goblin says what comments look like.
-            ("a.css", "a {}\n", "<C-c>", "[/]* a {} */\n"), ("a.lua", "--- a\n", "4l<C-c>", "[a]\n"), ("a.mli", "a\n", "<C-c>", "[(* a *)]\n"), ("a.new", "a\n", "<C-c>", "# [a]\n"),
-            ("a.txt", "a\n", ":lang vim<ret><C-c>", "\" [a]\n"),
-            ("a.c", "a  \nb\n c\t\n", ":trim<ret>", "[a]\nb\n c\n"),
-        ]
+        // Needs `extensions/build.sh` to have been run.
+        if !std.sys.Fs.exists("extensions/build/increment.extension")? || !std.sys.Fs.exists("extensions/build/reflow.extension")? { return }
         let wrong = ""
-        for (name, text, keys, wanted) in cases {
+        for (name, text, keys, wanted) in plugin_cases() {
             let got = with_plugins(name, text, keys)
             if got != wanted { wrong = "$wrong$keys: $got, not $wanted\n" }
         }
@@ -241,38 +252,43 @@ test "increment and reflow" {
 test "a plugin isn't given bytes that aren't text" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let e = Editor.new([0xFF, 'a', '\n'])
-        let all = Plugins.new("plugins/build", built_goblin())
+        let all = Plugins.new("extensions/build", built_goblin())
         e.run_plugin(mut all, "comment", "", 1, "\"")
         assert e.text() == [0xFF, 'a', '\n'] && e.is_error
         e.run_plugin(mut all, "bogus", "", 1, "\"")
         assert e.status.starts_with("no such command: bogus")
+        all.stop()
     }
 }
 
 test "a plugin that can't be read doesn't hide the others" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
-        let dir = "plugins/build/test-dir"
-        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        if !std.sys.Fs.exists("extensions/build/tidy.extension")? { return }
+        let dir = "extensions/build/test-dir"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.extension; ln -s ../tidy.extension $dir/b.extension; ln -s ../comment.extension $dir/c.extension"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins.new(dir, built_goblin())
         all.refresh()
+        let loaded = all.loaded.clone()
+        all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
-        assert all.loaded.len() == 2 && all.loaded[0].path.ends_with("b.plugin")
+        assert loaded.len() == 2 && loaded[0].path.ends_with("b.extension")
     }
 }
 
 test "your plugins come before goblin's, and hide those with the same file name" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
-        let dir = "plugins/build/test-dirs"
-        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir -p $dir/yours $dir/ours; ln -s /nothing $dir/yours/c.plugin; ln -s ../../tidy.plugin $dir/yours/b.plugin; ln -s ../../comment.plugin $dir/ours/a.plugin; ln -s ../../comment.plugin $dir/ours/b.plugin; ln -s ../../comment.plugin $dir/ours/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        if !std.sys.Fs.exists("extensions/build/tidy.extension")? { return }
+        let dir = "extensions/build/test-dirs"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir -p $dir/yours $dir/ours; ln -s /nothing $dir/yours/c.extension; ln -s ../../tidy.extension $dir/yours/b.extension; ln -s ../../comment.extension $dir/ours/a.extension; ln -s ../../comment.extension $dir/ours/b.extension; ln -s ../../comment.extension $dir/ours/c.extension"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins { dirs: ["$dir/none", "$dir/yours", "$dir/ours"], helper: built_goblin() }
         all.refresh()
+        let loaded = all.loaded.clone()
+        all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         let paths: Vec<str> = []
-        for p in all.loaded { paths.push(p.path.clone()) }
+        for p in loaded { paths.push(p.path.clone()) }
         // A dead link hides nothing.
-        assert paths == ["$dir/yours/b.plugin", "$dir/ours/a.plugin", "$dir/ours/c.plugin"]
+        assert paths == ["$dir/yours/b.extension", "$dir/ours/a.extension", "$dir/ours/c.extension"]
     }
 }
 
@@ -281,19 +297,20 @@ test "two plugins with the same command" {
     let sort = PluginCommand { name: "sort", gets: .Selections }
     let shout = PluginCommand { name: "shout", gets: .Selections }
     all.loaded = [
-        Plugin { path: "p/a.plugin", modified: 0, commands: [shout.clone()] },
-        Plugin { path: "p/b.plugin", modified: 0, commands: [sort.clone(), shout.clone()] },
-        Plugin { path: "p/c.plugin", modified: 0, commands: [shout.clone()] },
+        Plugin { path: "p/a.extension", modified: 0, commands: [shout.clone()] },
+        Plugin { path: "p/b.extension", modified: 0, commands: [sort.clone(), shout.clone()] },
+        Plugin { path: "p/c.extension", modified: 0, commands: [shout.clone()] },
     ]
     assert all.shared("sort") == "" && all.shared("nothing") == ""
-    assert all.shared("shout") == "shout is from a.plugin, but also in b.plugin, c.plugin"
+    assert all.shared("shout") == "shout is from a.extension, but also in b.extension, c.extension"
+    provide { std.sys.SystemProcess } { all.stop() }
 }
 
 test "running a command that two plugins have says so" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
-        let dir = "plugins/build/test-shared"
-        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        if !std.sys.Fs.exists("extensions/build/tidy.extension")? { return }
+        let dir = "extensions/build/test-shared"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.extension $dir/a.extension; ln -s ../tidy.extension $dir/b.extension"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins.new(dir, built_goblin())
         let e = Editor.new(std.bytes.of_str("b\na\n"))
         e.select([Range.new(0, 4)], 0)
@@ -302,9 +319,10 @@ test "running a command that two plugins have says so" {
         // As every key does.
         e.keys("<esc>")
         e.run_plugin(mut all, "shout", "", 1, "\"")
+        all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         assert lossy(e.text()) == "A\nB\n"
-        assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"
-        assert e.status == "shout is from a.plugin, but also in b.plugin" && !e.is_error
+        assert sorted == "sorted (sort is from a.extension, but also in b.extension)"
+        assert e.status == "shout is from a.extension, but also in b.extension" && !e.is_error
     }
 }

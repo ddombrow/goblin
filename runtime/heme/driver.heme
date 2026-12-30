@@ -1,0 +1,40 @@
+// What goblin calls. The functions in `plugin` can't leave a call, so they're found and run in here.
+
+let gets_name gets = match gets with Selections -> "selections" | Lines -> "lines" | Everything -> "everything"
+
+// Each a name, how many values it has, and those.
+let info = Script.plugin |> List.flat_map (fun offer -> match offer with
+    | Command c -> ["command", "3", c.name, gets_name c.gets, c.doc]
+    | Language l -> l.extensions |> List.flat_map (fun x -> ["syntax", "1", x] |> List.append (if Option.is_some l.parts then ["parts", "1", x] else [])))
+
+let run name ctx =
+    match Script.plugin |> List.find (fun offer -> match offer with Command c -> c.name = name | _ -> false) with
+    | Some (Command c) -> c.run ctx
+    | _ -> []
+
+let language ending = Script.plugin |> List.filter_map (fun offer -> match offer with
+    | Language l when List.contains ending l.extensions -> Some l
+    | _ -> None) |> List.first
+
+let letter tone = match tone with
+    | Plain -> "." | Comment -> "#" | Keyword -> "k" | Text -> "s" | Constant -> "c" | Function -> "f" | Type -> "t" | Attribute -> "a" | Special -> "!"
+
+// A letter for every byte of each line.
+let colours ending (lines: List<Str>) =
+    match language ending with
+    | Some l -> lines |> List.map (fun line -> l.highlight line |> List.map (fun s -> Str.repeat s.len (letter s.tone)) |> Str.concat)
+    | None -> []
+
+let thing_number thing = match thing with AFunction -> 0 | AType -> 1 | AnArgument -> 2 | AComment -> 3 | ATest -> 4 | AnEntry -> 5
+
+// Places in `PART_NAMES` in `src/sidecar.blood`.
+let number is = match is with Named -> 0 | Mark -> 1 | Quoted -> 2 | Code -> 3 | All thing -> 4 + thing_number thing | Inside thing -> 10 + thing_number thing
+
+// Three numbers for each part, as there can be very many.
+let parts ending text =
+    match language ending with
+    | Some { parts = Some f } ->
+        let mut out = []
+        for p in f text do out <- out |> List.push (number p.is) |> List.push p.from |> List.push p.to
+        out
+    | _ -> []

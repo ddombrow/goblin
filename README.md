@@ -20,8 +20,8 @@ tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), onc
 ./goblin FILE
 ```
 
-`./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin` and its plugins
-into `~/.config/goblin/plugins`. Without Roc you get the editor and no plugins.
+`./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin`.
+Roc is only for plugins of your own in it: without it you get all of goblin.
 
 If you don't know Helix: `i` to type, `Esc` to stop, `x` to select a line, `d` to delete, `u` to undo, `:w` to save
 and `:q` to quit.
@@ -46,7 +46,43 @@ Inside rex it does both, as the screen may be on another machine.
 
 ## Plugins
 
-A plugin is a Roc app with a list of `commands`:
+A **plugin** is a text file in Heme: save it as `NAME.heme` in `~/.config/goblin/plugins`, and its commands are there.
+An **extension** can do the same, but is written in Roc and compiled. That takes longer to make, and pays off where
+there's much to work out: saying what a file of 400 KB consists of takes 0.04 seconds instead of 0.4.
+
+These come with goblin:
+
+| Plugin | What it does |
+| --- | --- |
+| `comment.heme` | `Ctrl-c` and `Space c` turn line comments on and off |
+| `increment.heme` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
+| `reflow.heme` | `:reflow 100` breaks lines again to fit 100 columns |
+| `tidy.heme` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
+| `heme-syntax.heme` | Colours and syntax for Heme files |
+| `roc-syntax.heme` | The same for Roc files |
+
+### Plugins, in Heme
+
+Heme is a small typed language without side effects. This gives you `:shout`, which puts the selections in capitals:
+
+```fsharp
+let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.texts)]
+
+let plugin = [Command { name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout }]
+```
+
+What a command is told and can ask for is in `runtime/heme/editor.heme`, and `plugins/tidy.heme` has more examples.
+goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
+and in which line.
+
+These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
+something needs a plugin: just after the text is on screen in a file goblin has no grammar for, else with the first command.
+It's confined as below, and on Linux can't even start itself again. If it crashes, or takes over two seconds, you lose that one
+answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its answer is dropped.
+
+### Extensions, in Roc
+
+An extension is a Roc app with a list of `commands`:
 
 ```roc
 commands = [{ name: "shout", doc: "Put the selections in capitals", gets: Selections, run: shout }]
@@ -54,44 +90,41 @@ commands = [{ name: "shout", doc: "Put the selections in capitals", gets: Select
 shout = |c| [Replace(c.texts.map(|t| t.text.with_ascii_uppercased()))]
 ```
 
-`gets` is the text it needs: `Selections`, `Lines` for every line they touch, or `Everything`. `run` turns that, and what
-else it's told (the count, the path, where the selections are), into a list of things to do, such as changing the text or
-selecting some of it. `plugins/platform/Editor.roc` has all of it. If a plugin asks for something that can't be done,
-none of it is. `roc test plugins/tidy.roc` runs a plugin's own tests.
+`gets` is the text it needs: `Selections`, `Lines` for every line they touch, or `Everything`. `run` turns that, and
+what else it's told (the count, the path, where the selections are), into a list of things to do, such as changing the
+text or selecting some of it. `extensions/platform/Editor.roc` has all of it. If an extension asks for something that
+can't be done, none of it is. `roc test extensions/tidy.roc` runs an extension's own tests.
 
-These come with goblin:
-
-| Plugin | What it does |
-| --- | --- |
-| `comment.roc` | `Ctrl-c` and `Space c` turn line comments on and off |
-| `increment.roc` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
-| `reflow.roc` | `:reflow 100` breaks lines again to fit 100 columns |
-| `tidy.roc` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
-| `roc-syntax.roc` | Colours and syntax for Roc files |
-
-A plugin is a program: the Roc, compiled to native code, and a small host written in Blood (`plugins/host`), which
+An extension is a program: the Roc, compiled to native code, and a small host written in Blood (`extensions/host`), which
 `./build.sh` builds first. After that Roc is all it takes to make one:
 
 ```sh
-plugins/build.sh comment.roc                                          # into plugins/build
-roc build plugins/comment.roc --output=plugins/build/comment.plugin   # does the same, without checking the platform
+extensions/build.sh comment.roc                                                # into extensions/build
+roc build extensions/comment.roc --output=extensions/build/comment.extension   # does the same, without checking the platform
 ```
 
-Or open its source in goblin and type `:plugin-build`. If Roc finds something wrong, the cursor goes there. Otherwise goblin
-builds the plugin while you go on typing, which takes a few seconds, and says when it's done. It goes to
-`~/.config/goblin/plugins`, or for goblin's own to `plugins/build`. This also works for one of yours that uses a platform from
-a release, and needs no more than Roc. One that goblin couldn't use never replaces one that works.
+Or open its source in goblin and type `:extension-build`. If Roc finds something wrong, the cursor goes there. Otherwise
+goblin builds the extension while you go on typing, which takes a few seconds, and says when it's done. It goes to
+`~/.config/goblin/extensions`, or for goblin's own to `extensions/build`. This also works for one of yours that uses a
+platform from a release, and needs no more than Roc. One that goblin couldn't use never replaces one that works.
 
-The next command uses the new version. On Linux a plugin has all it needs in it, so it runs on any distribution. For this
-`./build.sh` fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the program
-afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped, and the text
-is left alone.
+The next command uses the new version. On Linux an extension has all it needs in it, so it runs on any distribution. For
+this `./build.sh` fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the
+program afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped,
+and the text is left alone.
 
-If two plugins have the same command, yours gets it, else the first by file name, and goblin says so when you use it.
+`extensions` has goblin's own plugins in Roc as well, as examples. goblin uses those in Heme instead, unless you put one
+of these in your folder.
 
-Plugins are the `.plugin` files in `~/.config/goblin/plugins`, and then those that came with goblin, in `plugins/build`
-beside the program. One of yours with the same file name replaces goblin's. If `$GOBLIN_PLUGINS` is set, it's only the ones
-in there.
+### Both
+
+Here extensions count as plugins. If two have the same command, yours gets it, else the first by file name, and goblin
+says so when you use it.
+
+goblin looks in `~/.config/goblin/plugins` and `~/.config/goblin/extensions`, and then in `plugins` and
+`extensions/build` beside the program for those that came with it. One of yours with the same name replaces goblin's,
+and `NAME.heme` goes before `NAME.extension` in the same place. If `$GOBLIN_PLUGINS` is set, it's only the ones in
+there.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter
 who built it. It can't open your files, use the network, start programs, or see your environment variables. On Linux
@@ -99,8 +132,9 @@ seccomp and Landlock do this, which takes Linux 5.13 or later, and on macOS `san
 plugins don't run, and goblin says why. `src/confine.blood` has the rules.
 
 A plugin can still change the file you use it on, as that's what most are for, so look at what one did before you save.
-`plugins/build.sh` also refuses plugins that aren't on one of the platforms in `plugins/platform`, or in a release. Each
-release has those as packages, so a plugin can be built from anywhere without goblin's source: its notes say how.
+`extensions/build.sh` also refuses extensions that aren't on one of the platforms in `extensions/platform`, or in a
+release. Each release has those as packages, so a plugin can be built from anywhere without goblin's source: its notes
+say how.
 
 ## Settings
 
@@ -158,16 +192,20 @@ and Python's, need that scanner written in Blood first. The package stops at the
 `src/syntax.blood` parses in pieces, starting again after each one, and after a change only the pieces it could have
 affected.
 
-Plugins can colour other languages. Such a plugin lists file `extensions` and has a `highlight` function from one line
-to spans of it, on the platform `plugins/platform/highlighter.roc`. It only sees the lines on screen, one at a time, so
-it can't follow strings or comments that go on over several lines. One that fails or takes over half a second is
-switched off until it's rebuilt.
+Plugins can colour other languages. In Heme such a plugin has a `Language` in its list:
 
-On the platform `plugins/platform/language.roc` a plugin also has a function `parts`, for the keys that go by syntax:
-`A-o` and the like, `mif` and `]f` for functions, and `mm` and `mi(`, which leave out brackets in strings and comments. It
-gets the whole file and returns what's in it, in any order: from which byte up to which, and what that `is`.
-`plugins/platform/Syntax.roc` lists what it can be. goblin works out what is in what. It's only asked when one of those
-keys is pressed, and then has two seconds. `plugins/roc-syntax.roc` does both for Roc.
+```fsharp
+let highlight line = [{ len = Str.len line, tone = if Str.starts_with ";" line then Comment else Plain }]
+
+let plugin = [Language { extensions = ["ini"], highlight = highlight, parts = None }]
+```
+
+`highlight` only sees the lines on screen, one at a time, so it can't know about a comment that started above. If it
+fails or takes over half a second, there are no colours until the plugin changes. With `parts = Some f` it also has a
+function for the keys that go by syntax, which says what the whole file consists of. That's only asked when one of those
+keys is pressed, and then has two seconds. `runtime/heme/syntax.heme` lists what it can say, and
+`plugins/heme-syntax.heme` does both for Heme itself. In Roc the same goes by the platforms `highlighter.roc` and
+`language.roc` in `extensions/platform`.
 
 What a function, an argument or a string is in the built-in languages is in `runtime/grammars/NAME.objects.scm`: Helix's
 queries, followed by goblin's own from `tools/grammars`. After changing those, run `tools/grammars/build.py --objects`.
@@ -196,4 +234,5 @@ it runs on any distribution, which makes it a little slower than one you build y
 
 [MPL-2.0](LICENSE), as much of the editing code, its tests and most of the highlight queries are ported or taken from
 [Helix](https://github.com/helix-editor/helix). `vendor/tree_sitter`, the grammar tables and Blood's highlight query are
-MIT, with their licences beside them.
+MIT, with their licences beside them. So is [Heme](https://github.com/ddombrow/heme), which `package.blood` pins; its
+licence is in `vendor/heme`.

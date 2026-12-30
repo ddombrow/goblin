@@ -1,0 +1,278 @@
+/// Plugins in Heme, used from the editor.
+namespace goblin
+
+priv const PLUGIN: str = """
+let run (c: Context) =
+    match c.arg with
+    | "slow" ->
+        let mut n = 0
+        while n < 6000000 do n <- n + 1
+        [Insert "!"]
+    | "forever" ->
+        while true do ()
+        []
+    | "much" -> [Insert (Str.repeat 1000000000 "a")]
+    | "bad" -> [Change [{ from = 9, to = 5, text = "" }]]
+    | _ -> [Insert c.arg]
+let plugin = [Command { name = "put", doc = "Puts it in", gets = Selections, run = run }]
+"""
+
+/// An editor with the plugins in a folder of its own.
+priv struct Try { e: Editor, all: Plugins, d: Disk = Disk {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "runtime/grammars" } }
+
+priv fn Try.new(name: str, text: str, files: Vec<(str, str)>) -> Try needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "extensions/build/$name"
+    std.sys.Fs.make_dir_all(dir)?
+    for f in std.sys.Fs.list(dir)? { std.sys.Fs.remove("$dir/${f.name}")? }
+    for (file, source) in files { std.sys.Fs.write("$dir/$file", std.bytes.of_str(source))? }
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = "a.c"
+    Try { e: move e, all: Plugins { dirs: [dir], helper: built_goblin(), api: "runtime/heme" } }
+}
+
+/// As the main loop does it.
+priv fn Try.keys(mut t: Try, keys: str) needs { std.sys.Fs, std.sys.Process } {
+    for k in parse_keys(keys) {
+        t.e.key(k.clone())
+        let _ = serve(mut t.e, mut t.d, mut t.all, mut t.clipboard, mut t.grammar)
+        t.e.go_on_hosting(mut t.all)
+        while t.e.is_playing() {
+            t.e.play()
+            let _ = serve(mut t.e, mut t.d, mut t.all, mut t.clipboard, mut t.grammar)
+            t.e.go_on_hosting(mut t.all)
+        }
+    }
+}
+
+priv fn Try.wait(mut t: Try) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while t.all.is_waiting() { std.time.sleep(std.time.millis(5)); t.e.go_on_hosting(mut t.all) }
+}
+
+// Without `?`, as nothing may leave while there's a host.
+priv fn sh(what: str) needs { std.sys.Process } { let _ = ask(["/bin/sh", "-c", what.clone()], [], PLUGIN_TIMEOUT_NS, false) catch { PluginFault { .. } => [] } }
+priv fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write("${t.all.dirs[0]}/$file", std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} } }
+
+/// Ends it, and takes its folder away.
+priv fn Try.end(move t: Try) needs { std.sys.Process } {
+    let Try { all, .. } = move t
+    if all.dirs[0].starts_with("extensions/build/") { sh("rm -rf ${all.dirs[0]}") }
+    all.stop()
+}
+
+priv fn Try.text(t: Try) -> str { lossy(t.e.text()) }
+
+test "a command of a plugin in Heme" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("heme-try", "a\nb\n", [("put.heme", PLUGIN.clone()), ("comment.heme", lossy(std.sys.Fs.read("plugins/comment.heme")?))])?
+        t.keys("<C-c>")
+        let commented = t.text()
+        t.keys("u:put x<ret>")
+        let put = t.text()
+        t.keys("u")
+        let undone = t.text()
+        t.keys(":put bad<ret>")
+        let bad = (t.text(), t.e.status.clone())
+        t.keys(":nothing<ret>")
+        let unknown = t.e.status.clone()
+        // Twice in a macro, where the second needs the first to be done.
+        t.keys("ggQ:put slow<ret>")
+        t.wait()
+        t.keys("dQ")
+        let recorded = t.text()
+        t.keys("q")
+        let played = t.text()
+        assert commented == "// a\nb\n" && put == "xa\nb\n" && undone == "a\nb\n"
+        assert bad.0 == "a\nb\n" && bad.1.contains("no good") && unknown.starts_with("no such command: nothing")
+        assert recorded == "!\nb\n" && played == "!!b\n" && !t.all.is_waiting()
+        t.end()
+    }
+}
+
+test "typing goes on while a plugin runs" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("heme-slow", "ab\n", [("put.heme", PLUGIN.clone())])?
+        t.keys(":put forever<ret>")
+        let is_waiting = t.all.is_waiting()
+        t.keys("l")
+        t.keys(":put x<ret>")
+        let busy = t.e.status.clone()
+        t.wait()
+        let (ended, kept) = (t.e.status.clone(), t.all.hosted is .Some(_))
+        // The cursor went on, but it was for where it was.
+        t.keys("gg:put slow<ret>")
+        let slow = t.all.is_waiting()
+        t.keys("l")
+        t.wait()
+        let moved = t.text()
+        t.keys("ugg:put slow<ret>iz<esc>")
+        t.wait()
+        let (typed, dropped) = (t.text(), t.e.status.clone())
+        t.keys(":put much<ret>")
+        t.wait()
+        let much = t.e.status.clone()
+        assert is_waiting && busy == "put is still running" && ended.contains("took too long") && kept
+        assert !slow || (moved == "!ab\n" && typed == "zab\n" && dropped == "put wasn't done, as the text has changed since")
+        assert much.contains("too much memory")
+        t.end()
+    }
+}
+
+test "a plugin in Heme that's wrong, changed or in the way of another" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("heme-wrong", "a\n", [("put.heme", PLUGIN.clone()), ("wrong.heme", "let x = 1\nlet plugin = [y]\n")])?
+        t.keys(":wrong<ret>")
+        let wrong = t.e.status.clone()
+        t.keys(":put x<ret>")
+        let first = t.text()
+        // The host is killed, which costs nothing but this one's answer.
+        if t.all.hosted is .Some(s) { sh("kill -9 ${s.child.pid()}") }
+        t.keys(":put y<ret>")
+        let killed = (t.text(), t.e.status.clone())
+        t.keys(":put z<ret>")
+        let after = t.text()
+        // Another version, and a new file.
+        std.time.sleep(std.time.millis(20))
+        t.write("wrong.heme", PLUGIN.clone().replace("c.arg]", "\"new\"]").replace("name = \"put\"", "name = \"wrong\""))
+        t.keys(":wrong<ret>")
+        let changed = t.text()
+        t.write("zoo.heme", PLUGIN.clone())
+        t.keys(":put w<ret>")
+        let both = t.e.status.clone()
+        t.all.api = "/nothing"
+        stop_hosting(std.mem.replace(mut t.all.hosted, .None))
+        t.keys(":put w<ret>")
+        let none = t.e.status.clone()
+        assert wrong.contains("wrong.heme: line 2, column 15") && first == "xa\n"
+        assert killed == ("xa\n", "put failed: the plugin host stopped") && after.contains("z") && changed.contains("new")
+        assert both == "put is from put.heme, but also in zoo.heme" && none.contains("couldn't start the plugin host: /nothing/syntax.heme")
+        t.end()
+    }
+}
+
+priv const COLOURED: str = """
+let plugin = [
+    Command { name = "hi", doc = "", gets = Selections, run = fun _ -> [Insert "hi "] }
+    Language { extensions = ["zz"], highlight = fun line -> [{ len = Str.len line, tone = Comment }], parts = None }
+]
+"""
+
+/// Asks for the colours of its text, as the main loop does, and returns how many there are.
+priv fn Try.tones(mut t: Try) -> u64 needs { std.sys.Fs, std.sys.Process } { let raw = t.e.text(); t.e.plugin_tones(mut t.all, raw).len() }
+
+test "a host that's lost over colours leaves the commands" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // With and without another plugin that needs a host.
+        for others in [false, true] {
+            let files: Vec<(str, str)> = [("both.heme", COLOURED.clone())]
+            if others { files.push(("put.heme", PLUGIN.clone())) }
+            let t = Try.new("heme-lost", "a\n", files)?
+            t.e.path = "a.zz"
+            let first = t.tones()
+            if t.all.hosted is .Some(s) { sh("kill -9 ${s.child.pid()}") }
+            t.keys("ib<esc>")
+            let lost = (t.tones(), t.e.status.clone())
+            t.keys(":hi<ret>")
+            t.wait()
+            let (text, waiting) = (t.text(), t.all.is_waiting())
+            // Not asked for again until the plugin changes.
+            let off = t.tones()
+            std.time.sleep(std.time.millis(20))
+            t.write("both.heme", "// new\n${COLOURED}")
+            let back = t.tones()
+            t.end()
+            assert first == 3 && lost == (0, "no colours, the plugin failed: the plugin host stopped") && off == 0
+            assert text == "bhi a\n" || text == "hi ba\n"
+            assert !waiting && back == 7
+        }
+    }
+}
+
+test "a host that can't start is only tried again when it's asked for" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = Try.new("heme-none", "a\n", [("both.heme", COLOURED.clone()), ("put.heme", PLUGIN.clone())])?
+        t.e.path = "a.zz"
+        t.all.api = "/nothing"
+        let none = t.tones()
+        let marked = t.all.loaded.len() == 2 && t.all.loaded[0].problem.starts_with("couldn't start") && t.all.loaded[1].problem.starts_with("couldn't start")
+        // It could now, but a letter isn't a reason to try.
+        t.all.api = "runtime/heme"
+        let still = t.tones()
+        let idle = t.all.hosted is .None
+        t.keys(":hi<ret>")
+        let (text, after) = (t.text(), t.tones())
+        t.end()
+        assert none == 0 && marked && still == 0 && idle && text == "hi a\n" && after == 6
+    }
+}
+
+test "you stay where you went if a slow plugin only says something" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let slow = "let wait _ =\n    let mut n = 0\n    while n < 40000000 do n <- n + 1\n    n\n"
+        let source = "${slow}let c name act = Command { name = name, doc = \"\", gets = Selections, run = fun x -> if wait x > 0 then [act] else [] }\nlet plugin = [c \"tell\" (Status \"told\"), c \"wrong\" (Change [{ from = 9, to = 5, text = \"\" }]), c \"pick\" (Select [{ from = 0, to = 2, back = false }])]\n"
+        let t = Try.new("heme-stay", "abcdef\n", [("tell.heme", source)])?
+        let at: Vec<u64> = []
+        let slow_enough = true
+        for name in ["tell", "wrong", "pick"] {
+            t.keys("gh:$name<ret>")
+            if !t.all.is_waiting() { slow_enough = false }
+            t.keys("lll")
+            t.wait()
+            at.push(t.e.selection.ranges[0].to())
+        }
+        t.end()
+        assert !slow_enough || at == [4, 4, 2]
+    }
+}
+
+test "one in Heme takes the place of the same in Roc" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = Try.new("heme-both", "a\n", [("put.heme", PLUGIN.clone()), ("put.extension", ""), (".heme", "")])?
+        t.all.dirs.push("extensions/build/heme-both")
+        t.all.refresh()
+        assert t.all.loaded.len() == 1 && t.all.loaded[0].is_heme
+        t.end()
+    }
+}
+
+test "the example in the README" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let readme = lossy(std.sys.Fs.read("README.md")?)
+        let from = (readme.find("```fsharp\n") ?? 0) + 10
+        let rest = readme[from..readme.len()].clone()
+        let t = Try.new("heme-readme", "ab\n", [("shout.heme", rest[0..rest.find("```") ?? 0].clone())])?
+        t.keys("vl:shout<ret>")
+        assert t.text() == "AB\n" && !t.e.is_error
+        t.end()
+    }
+}
+
+test "the plugins that come with goblin" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = Try { e: Editor.new([]), all: Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/heme" } }
+        let wrong = ""
+        let cases = plugin_cases()
+        for (text, keys, wanted) in [("b\na\n", "%:sort<ret>", "[a\nb\n]"), ("ab c\n", "vl:shout<ret>", "[AB] c\n"), ("ab c\n", "vl:surround *<ret>", "[*ab*] c\n"), ("a\n", ":trim<ret>", "[a]\n")] {
+            cases.push(("a.c", text.clone(), keys.clone(), wanted.clone()))
+        }
+        // Growing the selection, in Heme itself.
+        for (text, keys, wanted) in [
+            ("type T = { m: Map<Str, Int>, b: Int }\n", "fI;<A-o><A-o>", "type T = { m: [Map<Str, Int>], b: Int }\n"),
+            ("let f (g: Str => Int) = 1\n", "fS;<A-o><A-o>", "let f (g: [Str => Int]) = 1\n"),
+            ("let a = [-1, 2]\n", "f1;<A-o>", "let a = [[-1], 2]\n"),
+            // After the `=` it's no type any more.
+            ("let r = { a = let x: Int = y < 1\n              x, b = 2 }\n", "jfb;<A-o>", "let r = { a = let x: Int = y < 1\n              x, [b = 2] }\n"),
+        ] { cases.push(("a.heme", text.clone(), keys.clone(), wanted.clone())) }
+        for (name, text, keys, wanted) in cases {
+            let age = t.e.age + 1
+            t.e = Editor.new(std.bytes.of_str(text))
+            // As when another file is opened, so that this isn't taken for the text before.
+            t.e.age = age
+            t.e.path = name.clone()
+            t.keys(keys)
+            let got = left_in(t.e)
+            if got != wanted { wrong = "$wrong$keys: $got, not $wanted\n" }
+        }
+        assert wrong == ""
+        t.end()
+    }
+}

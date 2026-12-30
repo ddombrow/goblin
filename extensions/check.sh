@@ -1,8 +1,8 @@
 #!/bin/sh
-# Refuses a plugin that isn't on one of goblin's own platforms. A platform is what lets Roc do things such as reading
-# files, so on goblin's a plugin can't, and on any other it may.
+# Refuses an extension that isn't on one of goblin's own platforms. A platform is what lets Roc do things such as reading
+# files, so on goblin's an extension can't, and on any other it may.
 #
-#     plugins/check.sh FILE...
+#     extensions/check.sh FILE...
 #
 # The header has to be just what is expected, from the start of the file, so there's no hiding another platform in a
 # string or a comment. Comments may be on lines of their own.

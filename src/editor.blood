@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildPlugin }
+pub enum Request { Save { path: str, force: bool }, Open { path: str, force: bool }, Quit, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -1316,7 +1316,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "theme" => e.pick_theme(arg)
         "lang" | "set-language" => e.pick_language(arg)
         "config-open" => e.requests.push(.OpenSettings)
-        "plugin-build" => e.requests.push(.BuildPlugin)
+        "extension-build" => e.requests.push(.BuildExtension)
         "config-reload" => e.requests.push(.ReadSettings)
         "recover" => e.requests.push(.Recover { discard: false })
         "recover!" => e.requests.push(.Recover { discard: true })

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds a plugin for every system from bundles that bundle.sh made in OUT, downloading them as somebody without goblin's
+# Builds an extension for every system from bundles that bundle.sh made in OUT, downloading them as somebody without goblin's
 # source would. Roc's usual limit on how big a package may be applies.
 #
-#     plugins/platform/check_bundle.sh OUT
+#     extensions/platform/check_bundle.sh OUT
 set -eu
 out=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
@@ -31,17 +31,17 @@ highlight = |line| [{ len: line.to_utf8().len(), tone: Comment }]
 END
 cp comment.roc roc-syntax.roc "$tmp/"
 for pair in comment:main quiet:highlighter roc-syntax:language; do
-    plugin=${pair%:*} platform=${pair#*:}
+    extension=${pair%:*} platform=${pair#*:}
     url=http://127.0.0.1:$port/$(cd "$out" && ls "$platform"/*.tar.zst)
-    sed "s|platform/$platform\.roc|$url|" "$tmp/$plugin.roc" > "$tmp/$plugin.new"
-    mv "$tmp/$plugin.new" "$tmp/$plugin.roc"
+    sed "s|platform/$platform\.roc|$url|" "$tmp/$extension.roc" > "$tmp/$extension.new"
+    mv "$tmp/$extension.new" "$tmp/$extension.roc"
     for target in x64musl arm64musl arm64mac; do
-        roc build "$tmp/$plugin.roc" --target=$target --output="$tmp/$plugin.$target" > "$tmp/said" 2>&1 || { cat "$tmp/said" >&2; exit 1; }
+        roc build "$tmp/$extension.roc" --target=$target --output="$tmp/$extension.$target" > "$tmp/said" 2>&1 || { cat "$tmp/said" >&2; exit 1; }
     done
 done
 # Those for this system also have to run.
 target=$(host/target.sh)
-"$tmp/comment.$target" commands | grep -q "Turn line comments" || { echo "the plugin doesn't work" >&2; exit 1; }
+"$tmp/comment.$target" commands | grep -q "Turn line comments" || { echo "the extension doesn't work" >&2; exit 1; }
 "$tmp/quiet.$target" commands | grep -q quiet || { echo "the highlighter doesn't work" >&2; exit 1; }
 "$tmp/roc-syntax.$target" commands | grep -q roc || { echo "the language doesn't work" >&2; exit 1; }
-echo "Plugins can be built from the bundles for every system."
+echo "Extensions can be built from the bundles for every system."

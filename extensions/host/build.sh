@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds goblin's half of a plugin for this system, into ../platform/targets. With that there, `roc build` makes a whole
-# plugin by itself. This needs Blood and clang.
+# Builds goblin's half of an extension for this system, into ../platform/targets. With that there, `roc build` makes a whole
+# extension by itself. This needs Blood and clang.
 set -eu
 cd "$(dirname "$0")"
 name=$(./target.sh)
@@ -24,7 +24,7 @@ if [ "$(uname -s)" = Linux ]; then
         [ -z "$decimal" ] || ar d "$new/libgcc.a" $decimal
     fi
 fi
-../../blood build plugin_host --emit staticlib $target -o "$new/libhost.a"
+../../blood build extension_host --emit staticlib $target -o "$new/libhost.a"
 clang -O2 -fPIC -Wall -Wextra -Werror ${BLOOD_MUSL_SYSROOT:+-nostdinc -isystem "$BLOOD_MUSL_SYSROOT/include"} -c start.c -o "$new/start.o"
 rm -rf "$targets/$name"
 mv "$new" "$targets/$name"
