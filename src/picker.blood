@@ -49,7 +49,7 @@ pub fn Picker.of_files(dir: str, ignore: Option<str>) -> Picker needs { std.sys.
     let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
     let slash = if p.root == "/" { "/" } else { "${p.root}/" }
     p.before = if p.root == here { "" } else if here != "" && p.root.starts_with("$here/") { slash[here.len() + 1..slash.len()].clone() } else { slash }
-    let options = walk.Options.new([p.root.clone()])
+    let options = walk.Options.new([std.path.OsPath.from_str(p.root)])
     options.excludes = [walk.Glob.parse(PACKED)]
     options.global_ignore = ignore.clone()
     p.walk = .Some(walk.Walk.new(options))
@@ -63,7 +63,8 @@ pub fn Picker.look(mut p: Picker, ns: u64) needs { std.sys.Fs } {
     let i = 0u64
     while true {
         let .Some(x) = w.next() else { return }
-        if x.kind == .File || (x.kind == .Symlink && p.leads_out(x.path)) { p.names.push(x.rel.clone()) }
+        let name = x.rel.to_str() ?? continue
+        if x.kind == .File || (x.kind == .Symlink && p.leads_out("${p.root}/$name")) { p.names.push(name.clone()) }
         i += 1
         if ns > 0 && i % 64 == 0 && std.perf.now_ns() >= until { break }
     }
