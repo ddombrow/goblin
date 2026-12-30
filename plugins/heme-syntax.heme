@@ -180,8 +180,8 @@ type Token = { kind: Kind, from: Int, to: Int, left: Int, spaced: Bool, fresh: B
 // `ends` has for each opening bracket where what's in it ends.
 type Code = { t: List<Token>, ends: List<Int> }
 
-// The token we're at, and the parts so far.
-type State = { i: Int, out: List<Part> }
+// The token we're at, the column of the cases of the `match` we're in (-1 without any), and the parts so far.
+type State = { i: Int, cases: Int, out: List<Part> }
 
 // How many `{` are open in a hole, and where the hole and its text start.
 type Hole = { depth: Int, from: Int, start: Int }
@@ -531,11 +531,12 @@ and call c hi start =
             is_call <- true
         if is_call then whole c s from else s
 
-// The cases of a `match`. One on a line further to the left than the first belongs to a `match` around this one.
+// The cases of a `match`. The first to start a line says in which column those that do start, and it's to the right of the
+// cases of a `match` around this one. One further to the left belongs to that.
 and cases c hi start =
-    let edge = column c start.i
-    let is_fresh = fresh c start.i
-    let mut s = start
+    let old = start.cases
+    let mut edge = if fresh c start.i then column c start.i else -1
+    let mut s = { start with cases = max old edge }
     let mut going = s.i < hi
     while going do
         let before = s.i
@@ -543,8 +544,11 @@ and cases c hi start =
         let left = pattern c hi { s with i = from }
         let guarded = if kind c hi left.i = When then expr c hi (step left) 0 else left
         s <- if kind c hi guarded.i = Arrow then whole c (block c hi (step guarded)) from else guarded
-        going <- s.i > before && kind c hi s.i = Bar && (not (fresh c s.i) || is_fresh && column c s.i >= edge)
-    s
+        going <- s.i > before && kind c hi s.i = Bar && (not (fresh c s.i) || column c s.i >= (if edge >= 0 then edge else old + 1))
+        if going && fresh c s.i && edge < 0 then
+            edge <- column c s.i
+            s <- { s with cases = edge }
+    { s with cases = old }
 
 // `r.x.y`, `List.map` or something without anything after it.
 and value c hi start =
@@ -575,7 +579,7 @@ and group c s = whole c (group_parts c s) s.i
 and group_parts c start =
     let hi = end_of c start.i
     let opening = kind c (List.len c.t) start.i
-    let mut s = step start
+    let mut s = { (step start) with cases = -1 }
     while s.i < hi do
         let before = s.i
         if kind c hi before = Comma then s <- step s
@@ -583,7 +587,7 @@ and group_parts c start =
             let to = max (before + 1) (reach c hi before true)
             s <- { (element c to s opening) with i = to }
             if opening = Square || opening = Curly then s <- mark c s before (All AnEntry)
-    { s with i = past_group c start.i }
+    { s with i = past_group c start.i, cases = start.cases }
 
 // Something in brackets: `x`, `x: T`, or in a record `x = 1`, which can come after `r with`.
 and element c hi start opening =
@@ -634,6 +638,6 @@ and type_one c hi start =
 
 let parts text =
     let (t, out) = tokens text (Str.bytes text)
-    (statements { t = t, ends = pair_up t } (List.len t) { i = 0, out = out }).out
+    (statements { t = t, ends = pair_up t } (List.len t) { i = 0, cases = -1, out = out }).out
 
 let plugin = [Language { extensions = ["heme"], highlight = highlight, parts = Some parts }]

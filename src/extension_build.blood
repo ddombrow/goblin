@@ -32,7 +32,7 @@ priv fn source_of(path: str) -> str { if path.starts_with("/") { path.clone() } 
 /// Puts what has been built where it goes, and starts what's to be built. For the main loop, now and then.
 pub fn Editor.go_on_building(mut e: Editor, mut all: Plugins, mut building: Option<Build>) needs { std.sys.Process, std.sys.Fs } {
     // First, as one that's done isn't in the way of the next.
-    let is_done = e.finish_build(all.helper, mut building)
+    let is_done = e.finish_build(mut all, mut building)
     let .Some(job) = std.mem.replace(mut all.to_build, .None) else { return }
     let done = if is_done { "${e.status}; " } else { "" }
     if building is .Some(b) && b.job.source != job.source { e.complain("still building ${b.job.name}"); return }
@@ -73,7 +73,7 @@ priv fn Editor.checked(mut e: Editor, job: Job) -> Option<Vec<Finding>> needs { 
 }
 
 /// Puts the extension that was being built where it goes, if it's done, and returns whether it is.
-priv fn Editor.finish_build(mut e: Editor, helper: str, mut building: Option<Build>) -> bool needs { std.sys.Process, std.sys.Fs } {
+priv fn Editor.finish_build(mut e: Editor, mut all: Plugins, mut building: Option<Build>) -> bool needs { std.sys.Process, std.sys.Fs } {
     let .Some(b) = std.mem.replace(mut building, .None) else { return false }
     let state = try { b.child.try_wait()? } catch { std.sys.IoError { kind, .. } => {
         e.complain("${b.job.name} wasn't built${if kind == .TimedOut { ", as it took too long" } else { ": ${why(kind)}" }}")
@@ -81,7 +81,7 @@ priv fn Editor.finish_build(mut e: Editor, helper: str, mut building: Option<Bui
         return true
     } }
     let .Some(exit) = state else { put_in(mut building, move b); return false }
-    let problem = try { e.use_built(helper, b, exit)? } catch { std.sys.IoError { kind, .. } => "${b.job.name} wasn't built: ${why(kind)}" }
+    let problem = try { e.use_built(mut all, b, exit)? } catch { std.sys.IoError { kind, .. } => "${b.job.name} wasn't built: ${why(kind)}" }
     if problem != "" { e.complain(problem) }
     clear_up(move b)
     true
@@ -100,7 +100,7 @@ priv fn start_build(move job: Job, all: Plugins, move findings: Vec<Finding>) ->
 }
 
 /// Puts what was built in its place, if goblin can use it. Returns what's wrong, or nothing.
-priv fn Editor.use_built(mut e: Editor, helper: str, b: Build, exit: std.sys.Exit) -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+priv fn Editor.use_built(mut e: Editor, mut all: Plugins, b: Build, exit: std.sys.Exit) -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
     let name = b.job.name.clone()
     if !(match exit { .Code { code } => code == 0 || code == 2, _ => false }) {
         let text = lossy(std.sys.Fs.read(b.said)?)
@@ -108,10 +108,13 @@ priv fn Editor.use_built(mut e: Editor, helper: str, b: Build, exit: std.sys.Exi
         return "$name wasn't built${if found.len() > 0 { told(found, true) } else { ": ${first_line(text)}" }}"
     }
     // It's asked what it is like any other, so confined, and only then used.
-    let made = inspect(helper, b.made, 0)
+    let made = inspect(all.helper, b.made, 0)
     if made.problem != "" { return "$name was built, but goblin can't use it: ${made.problem}" }
     std.sys.Fs.rename(b.made, b.to)?
-    e.say("built ${described(name, made)}${told(b.findings, false)}")
+    all.refresh()
+    let hidden = ""
+    for p in all.loaded { if p.path == b.to { hidden = ""; break } else if stem_of(p.path) == name { hidden = "; ${p.path} goes before it" } }
+    e.say("built ${described(name, made)}$hidden${told(b.findings, false)}")
     ""
 }
 
@@ -158,6 +161,8 @@ priv fn described(name: str, p: Plugin) -> str {
     for i in 0..has.len() { out = "$out${if i == 0 { ": " } else { ", " }}${has[i]}" }
     out
 }
+
+priv fn stem_of(path: str) -> str { let name = file_name(path); name[0..name.rfind(".") ?? name.len()].clone() }
 
 /// How many errors or warnings there are, and the first.
 priv fn told(findings: Vec<Finding>, errors: bool) -> str {

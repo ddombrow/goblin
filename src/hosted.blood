@@ -19,7 +19,7 @@ pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins) needs { std.sys.Pro
     if all.is_waiting() { e.finish_run(mut all, 0) }
     let .Some(run) = std.mem.replace(mut all.to_run, .None) else { return }
     if all.running is .Some(r) { e.complain("${r.name} is still running"); return }
-    all.give_plugins()
+    all.give_plugins(true)
     let .Some(told) = e.input_of(all, run.name, run.arg, run.count, run.register) else { return }
     let path = ""
     for p in all.loaded {
@@ -32,8 +32,9 @@ pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins) needs { std.sys.Pro
     }
     let input: Vec<str> = ["run", move path]
     for x in told.input { input.push(x.clone()) }
-    let fault: Option<HostFault> = .None
+    let fault: Option<HostFault> = .Some(HostFault { why: "there's no plugin host", is_over: true })
     if std.mem.replace(mut all.hosted, .None) is .Some(s) {
+        fault = .None
         try { s.send(input, PLUGIN_TIMEOUT_NS)? } catch { HostFault { why, is_over } => fault = .Some(HostFault { why, is_over }) }
         put_host(mut all, move s)
     }
@@ -56,9 +57,10 @@ priv fn Editor.finish_run(mut e: Editor, mut all: Plugins, timeout_ns: u64) need
     if fault is .Some(f) { e.failed_run(mut all, r.name, f); return }
     if e.root != r.root || e.age != r.age { e.complain("${r.name} wasn't done, as the text has changed since"); return }
     let actions = decode_actions(answer ?? []) catch { PluginFault { why } => { e.complain("${r.name} failed: $why"); return } }
-    // It's about what was selected then.
-    e.selection = r.selection.clone()
+    // It's about what was selected then. If it leaves that and the text alone, or can't be done, you stay where you've gone.
+    let now = std.mem.replace(mut e.selection, r.selection.clone())
     e.perform(actions, r.told.spans, r.told.gets)
+    if e.root == r.root && e.selection == r.selection { e.selection = move now }
     e.say_shared(all, r.name)
 }
 
@@ -67,16 +69,33 @@ priv fn Editor.failed_run(mut e: Editor, mut all: Plugins, name: str, f: HostFau
     e.complain("$name failed: ${f.why}")
 }
 
-/// Gives the host the plugins it doesn't have yet, after starting it if need be, and notes their commands.
-pub fn Plugins.give_plugins(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
+/// Gives the host the plugins it doesn't have yet, after starting it if need be, and notes their commands. If it couldn't be
+/// started before, that's only tried again if it's `asked` for, or if there's a plugin that's new or has changed.
+pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Process, std.sys.Fs } {
     // It can only do one thing at a time.
     if all.is_waiting() { return }
+    if all.is_hostless && !asked {
+        let is_new = false
+        for p in all.loaded { if p.is_heme && p.problem == "" { is_new = true } }
+        if !is_new { return }
+    }
     for i in 0..all.loaded.len() {
         let one = (all.loaded[i].path.clone(), all.loaded[i].modified)
         if !all.loaded[i].is_heme || all.loaded[i].is_bad { continue }
         if all.hosted is .None {
             let trouble = all.start_hosting()
-            if trouble != "" { all.loaded[i].commands = []; all.loaded[i].problem = "couldn't start the plugin host: $trouble"; continue }
+            all.is_hostless = trouble != ""
+            if trouble != "" {
+                // It would be the same for the others.
+                for k in 0..all.loaded.len() {
+                    if !all.loaded[k].is_heme || all.loaded[k].is_bad { continue }
+                    all.loaded[k].commands = []
+                    all.loaded[k].syntaxes = []
+                    all.loaded[k].trees = []
+                    all.loaded[k].problem = "couldn't start the plugin host: $trouble"
+                }
+                return
+            }
         }
         let .Some(s) = std.mem.replace(mut all.hosted, .None) else { continue }
         if s.has.contains(one) { put_host(mut all, move s); continue }
@@ -93,6 +112,9 @@ pub fn Plugins.give_plugins(mut all: Plugins) needs { std.sys.Process, std.sys.F
             HostFault { why, is_over: over } => { all.loaded[i].problem = why.clone(); is_over = over }
             std.sys.IoError { kind, .. } => all.loaded[i].problem = why(kind)
         }
+        // What the host was lost over isn't asked for again.
+        if all.loaded[i].lost.contains("colours") { all.loaded[i].syntaxes = [] }
+        if all.loaded[i].lost.contains("parts") { all.loaded[i].trees = [] }
         // The next plugin gets another host, and this one none.
         if is_over { all.loaded[i].is_bad = true; s.stop(); continue }
         let rest: Vec<(str, i64)> = [one.clone()]
@@ -105,7 +127,7 @@ pub fn Plugins.give_plugins(mut all: Plugins) needs { std.sys.Process, std.sys.F
 /// Asks the plugin at `i`, which is for the open file, something about its language.
 pub fn Editor.ask_language(e: Editor, mut all: Plugins, i: u64, what: str, rest: Vec<str>, timeout_ns: u64) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     let input: Vec<str> = [what.clone()]
-    if all.loaded[i].is_heme { input.push(all.loaded[i].path.clone()); input.push(e.ending_for(all.loaded[i].syntaxes) ?? "") }
+    if all.loaded[i].is_heme { input.push(all.loaded[i].path.clone()); input.push(e.ending_for(if what == "parts" { all.loaded[i].trees.clone() } else { all.loaded[i].syntaxes.clone() }) ?? "") }
     for x in rest { input.push(x.clone()) }
     if !all.loaded[i].is_heme { return unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), timeout_ns)?)? }
     if all.running is .Some(r) { fail PluginFault { why: "${r.name} is still running" } }
@@ -114,7 +136,12 @@ pub fn Editor.ask_language(e: Editor, mut all: Plugins, i: u64, what: str, rest:
     let answer: Vec<str> = []
     try { answer = s.ask(input, timeout_ns)? } catch { HostFault { why, is_over } => fault = .Some(HostFault { why, is_over }) }
     if fault is .Some(f) {
-        if f.is_over { all.loaded[i].is_bad = true; s.stop() } else { put_host(mut all, move s) }
+        if f.is_over {
+            // Its commands still work, in another host.
+            all.loaded[i].lost.push(what.clone())
+            if what == "parts" { all.loaded[i].trees = [] } else { all.loaded[i].syntaxes = [] }
+            s.stop()
+        } else { put_host(mut all, move s) }
         fail PluginFault { why: f.why.clone() }
     }
     put_host(mut all, move s)

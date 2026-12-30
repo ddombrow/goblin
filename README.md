@@ -75,8 +75,9 @@ What a command is told and can ask for is in `runtime/heme/editor.heme`, and `pl
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.
 
-These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts with the first command
-and is confined as below, but can't start programs at all. If it crashes, or takes over two seconds, you lose that one
+These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
+something needs a plugin: just after the text is on screen in a file goblin has no grammar for, else with the first command.
+It's confined as below, and on Linux can't even start itself again. If it crashes, or takes over two seconds, you lose that one
 answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its answer is dropped.
 
 ### Extensions, in Roc

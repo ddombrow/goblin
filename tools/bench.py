@@ -128,6 +128,10 @@ def measure(command, env, folder):
     source("large C file", path("large.c", c_file(1500, False)))
     source("large C file with errors", path("errors.c", c_file(1500, True)))
 
+    # Coloured by a plugin, which has to start first.
+    with open(os.path.join(HOME, "plugins/heme-syntax.heme")) as f:
+        source("Heme file", path("a.heme", "// stdio\n" + f.read()))
+
     e = Editor(command, path("cursors.txt", "some words on a line\n" * 20000), env)
     e.opened(b"words")
     e.key(b"%", 0.05)
@@ -188,6 +192,10 @@ LIMITS = {
     "large C file with errors: move down": 6,
     "large C file with errors: type a letter": 8,
     "large C file with errors: memory": 80,
+    "Heme file: open": 50,
+    "Heme file: move down": 10,
+    "Heme file: type a letter": 10,
+    "Heme file: memory": 80,
     "20,000 cursors: make them": 200,
     "20,000 cursors: type a letter": 50,
     "20,000 cursors: memory": 200,
@@ -217,7 +225,7 @@ def main():
         with open(os.path.join(folder, "config/helix/config.toml"), "w") as f:
             f.write("[editor.lsp]\nenable = false\n")
         env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor", GOBLIN_RUNTIME=os.path.join(HOME, "runtime"),
-                   GOBLIN_PLUGINS=os.path.join(HOME, "extensions/build"))
+                   GOBLIN_PLUGINS=os.path.join(HOME, "plugins"))
         for name in ("CONFIG", "CACHE", "STATE", "DATA"):
             env[f"XDG_{name}_HOME"] = os.path.join(folder, name.lower())
         ours = measure(goblin, env, folder)

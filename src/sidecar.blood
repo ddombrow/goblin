@@ -15,6 +15,7 @@
 namespace goblin
 
 pub const HOST_PLUGINS: str = "--host-plugins"
+pub const CONFINED: str = "confined"
 /// Longer than any message should be.
 priv const MAX_MESSAGE: u64 = 268435456
 /// What one command may do and hold. Steps should run out before goblin's own limit on the time does, as that costs the host.
@@ -29,11 +30,15 @@ priv const PART_NAMES: [str; 16] = ["named", "mark", "text", "code", "+f", "+t",
 priv struct Hosted { host: heme.Host, programs: Vec<(str, heme.Program)> }
 
 /// What the host does until goblin goes away.
+/// `again` is whether it's confined already, as on macOS it has to start itself once more for that.
 pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel } {
-    let own = std.os.self_path() catch { std.os.Errno { .. } => "" }
-    // The rules are for the file itself.
-    if !std.os.linux() { own = std.sys.Fs.resolve(own) catch { std.sys.IoError { .. } => own } }
-    let trouble = confine_self(own, [HOST_PLUGINS.clone(), "confined"], again)
+    let own = ""
+    if !std.os.linux() && !again {
+        own = std.os.self_path() catch { std.os.Errno { .. } => "" }
+        // The rules are for the file itself.
+        own = std.sys.Fs.resolve(own) catch { std.sys.IoError { .. } => own }
+    }
+    let trouble = confine_self(own, [HOST_PLUGINS.clone(), CONFINED.clone()], again)
     if trouble != "" { let _ = try { std.sys.Stdio.write_out(framed(["problem", trouble.clone()]))?; true } catch { std.sys.IoError { .. } => false }; return 1 }
     let all = Hosted { host: heme.Host.new(), programs: [] }
     let input = std.bytes.Bytes.new()
@@ -218,13 +223,18 @@ pub fn Sidecar.send(mut s: Sidecar, what: Vec<str>, timeout_ns: u64) fails { Hos
     while at < all.len() {
         // Not `write_all`, which would wait for a host that doesn't read for as long as it takes.
         let n = s.child.write_some(all.view_of()[at..all.len()]) catch {
-            std.sys.IoError { kind, .. } => if kind == .WouldBlock { 0 } else { fail HostFault { why: "the plugin host stopped", is_over: true } }
+            // It may have said why before it went.
+            std.sys.IoError { kind, .. } => if kind == .WouldBlock { 0 } else { fail HostFault { why: s.last_words(), is_over: true } }
         }
         let now = std.perf.now_ns()
         if n > 0 { at += n; moved = now; continue }
         if now >= s.until { fail HostFault { why: "it took too long", is_over: true } }
         if now - moved > EAGER_NS { s.read(1000000)? }
     }
+}
+
+priv fn Sidecar.last_words(mut s: Sidecar) -> str {
+    try { let _ = s.answer(100000000)?; "the plugin host stopped" } catch { HostFault { why, .. } => why.clone() }
 }
 
 /// Its answer, if that's there within `timeout_ns`.
@@ -240,7 +250,9 @@ pub fn Sidecar.answer(mut s: Sidecar, timeout_ns: u64) -> Option<Vec<str>> fails
         if now >= s.until { fail HostFault { why: "it took too long", is_over: true } }
         if now >= until { return .None }
     }
-    let answer = unpack(s.got.view_of()[4..s.got.len()]) catch { PluginFault { why } => fail HostFault { why, is_over: true } }
+    let size = std.bytes.load_u32_le(s.got.view_of(), 0).to_u64()
+    if s.got.len() != 4 + size { fail HostFault { why: "it said more than it was asked", is_over: true } }
+    let answer = unpack(s.got.view_of()[4..4 + size]) catch { PluginFault { why } => fail HostFault { why, is_over: true } }
     if answer.len() == 0 { fail HostFault { why: "it returned nothing", is_over: true } }
     if answer[0] != "ok" { fail HostFault { why: if answer.len() > 1 { answer[1].clone() } else { "" }, is_over: false } }
     let _ = answer.remove(0) ?? ""

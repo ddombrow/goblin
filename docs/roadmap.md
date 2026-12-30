@@ -75,7 +75,7 @@ who only use goblin should need neither Roc nor Blood.
       pipes (`|` `!` `$`) and formatters (`=`).
 - [ ] **Plugins in Heme,** a small typed language without side effects, made to be embedded. A plugin is then a text file:
       no Roc, no building, and well under 0.1 ms to run on a few lines. They run in a plugin host (`src/sidecar.blood`),
-      which is goblin started once more and confined more tightly than extensions, as it can't even start a program. It
+      which is goblin started once more and confined like extensions, and on Linux more tightly, as it can't start any program. It
       stays running, and if it crashes or hangs goblin starts another. This is instead of keeping each extension running.
       - [x] A prototype: the host, confined, with `comment` run in it and killed in the middle of a call
       - [ ] Heme in a repository of its own, with a version to depend on

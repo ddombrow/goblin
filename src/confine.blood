@@ -212,8 +212,9 @@ pub fn become_plugin(path: str, what: str) -> str needs { std.sys.Fs, std.os.Lib
     "${become([path.clone(), what.clone()])}. On Linux it has to be linked statically, as extensions/build.sh does"
 }
 
-/// The same for this process, which goes on as it is. It can't start anything after this, not even itself, and there's no
-/// limit on its time, as it's to stay. On macOS it has to become itself once more for this, which `again` says it did.
+/// The same for this process, which goes on as it is. On Linux it can't start anything after this, not even itself. On macOS
+/// it has to become itself once more for this, which `again` says it did, so there it still may, as confined as it is.
+/// There's no limit on its time, as it's to stay.
 /// Returns why it can't, or nothing.
 pub fn confine_self(self_path: str, args: Vec<str>, again: bool) -> str needs { std.sys.Fs, std.os.Libc, Kernel } {
     if std.os.linux() { return confine_linux("") }

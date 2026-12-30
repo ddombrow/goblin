@@ -7,6 +7,7 @@ namespace goblin
 pub struct Range { pub anchor: u64, pub head: u64, pub col: Option<u64> = .None }
 
 /// One or more ranges in order, never overlapping.
+@derive(Eq)
 pub struct Selection { pub ranges: Vec<Range>, pub primary: u64 }
 
 /// Replaces `from..to` with `text`. A list of edits is in order, doesn't overlap, and gives every

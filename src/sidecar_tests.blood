@@ -55,6 +55,21 @@ test "a plugin's own faults leave the host as it was" {
     }
 }
 
+test "a host that goes at once has said why" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // In place of goblin: it says `problem` and `no way`, and is gone before it's asked anything.
+        let path = "extensions/build/test-gone.sh"
+        std.sys.Fs.write(path, std.bytes.of_str("#!/bin/sh\nprintf '\\025\\0\\0\\0\\007\\0\\0\\0problem\\006\\0\\0\\0no way'\n"))?
+        let _ = ask(["/bin/sh", "-c", "chmod +x $path"], [], PLUGIN_TIMEOUT_NS, false) catch { PluginFault { .. } => [] }
+        let s = start_sidecar(std.sys.Fs.resolve(path)?)?
+        std.time.sleep(std.time.millis(200))
+        let said = try { let _ = s.ask(["start"], PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, .. } => why.clone() }
+        s.stop()
+        std.sys.Fs.remove(path)?
+        assert said == "no way"
+    }
+}
+
 test "a host that dies in the middle of a call is over, and says so" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let s = start_sidecar(built_goblin())?

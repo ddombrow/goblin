@@ -149,6 +149,81 @@ test "a plugin in Heme that's wrong, changed or in the way of another" {
     }
 }
 
+priv const COLOURED: str = """
+let plugin = [
+    Command { name = "hi", doc = "", gets = Selections, run = fun _ -> [Insert "hi "] }
+    Language { extensions = ["zz"], highlight = fun line -> [{ len = Str.len line, tone = Comment }], parts = None }
+]
+"""
+
+/// Asks for the colours of its text, as the main loop does, and returns how many there are.
+priv fn Try.tones(mut t: Try) -> u64 needs { std.sys.Fs, std.sys.Process } { let raw = t.e.text(); t.e.plugin_tones(mut t.all, raw).len() }
+
+test "a host that's lost over colours leaves the commands" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // With and without another plugin that needs a host.
+        for others in [false, true] {
+            let files: Vec<(str, str)> = [("both.heme", COLOURED.clone())]
+            if others { files.push(("put.heme", PLUGIN.clone())) }
+            let t = Try.new("heme-lost", "a\n", files)?
+            t.e.path = "a.zz"
+            let first = t.tones()
+            if t.all.hosted is .Some(s) { sh("kill -9 ${s.child.pid()}") }
+            t.keys("ib<esc>")
+            let lost = (t.tones(), t.e.status.clone())
+            t.keys(":hi<ret>")
+            t.wait()
+            let (text, waiting) = (t.text(), t.all.is_waiting())
+            // Not asked for again until the plugin changes.
+            let off = t.tones()
+            std.time.sleep(std.time.millis(20))
+            t.write("both.heme", "// new\n${COLOURED}")
+            let back = t.tones()
+            t.end()
+            assert first == 3 && lost == (0, "no colours, the plugin failed: the plugin host stopped") && off == 0
+            assert text == "bhi a\n" || text == "hi ba\n"
+            assert !waiting && back == 7
+        }
+    }
+}
+
+test "a host that can't start is only tried again when it's asked for" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = Try.new("heme-none", "a\n", [("both.heme", COLOURED.clone()), ("put.heme", PLUGIN.clone())])?
+        t.e.path = "a.zz"
+        t.all.api = "/nothing"
+        let none = t.tones()
+        let marked = t.all.loaded.len() == 2 && t.all.loaded[0].problem.starts_with("couldn't start") && t.all.loaded[1].problem.starts_with("couldn't start")
+        // It could now, but a letter isn't a reason to try.
+        t.all.api = "runtime/heme"
+        let still = t.tones()
+        let idle = t.all.hosted is .None
+        t.keys(":hi<ret>")
+        let (text, after) = (t.text(), t.tones())
+        t.end()
+        assert none == 0 && marked && still == 0 && idle && text == "hi a\n" && after == 6
+    }
+}
+
+test "you stay where you went if a slow plugin only says something" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let slow = "let wait _ =\n    let mut n = 0\n    while n < 40000000 do n <- n + 1\n    n\n"
+        let source = "${slow}let c name act = Command { name = name, doc = \"\", gets = Selections, run = fun x -> if wait x > 0 then [act] else [] }\nlet plugin = [c \"tell\" (Status \"told\"), c \"wrong\" (Change [{ from = 9, to = 5, text = \"\" }]), c \"pick\" (Select [{ from = 0, to = 2, back = false }])]\n"
+        let t = Try.new("heme-stay", "abcdef\n", [("tell.heme", source)])?
+        let at: Vec<u64> = []
+        let slow_enough = true
+        for name in ["tell", "wrong", "pick"] {
+            t.keys("gh:$name<ret>")
+            if !t.all.is_waiting() { slow_enough = false }
+            t.keys("lll")
+            t.wait()
+            at.push(t.e.selection.ranges[0].to())
+        }
+        t.end()
+        assert !slow_enough || at == [4, 4, 2]
+    }
+}
+
 test "one in Heme takes the place of the same in Roc" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let t = Try.new("heme-both", "a\n", [("put.heme", PLUGIN.clone()), ("put.extension", ""), (".heme", "")])?

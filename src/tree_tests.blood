@@ -126,5 +126,11 @@ test "selecting in Heme, with a plugin in it" {
             ("/g<ret>maf", "[${text[0..text.len() - 12]}]"), ("/2<ret><A-o>", "[let e = 2]")] {
             assert "$keys ${selected_in("a.heme", text, keys)}" == "$keys $wanted"
         }
+        // Cases that start on the line of the `match`, and one inside another.
+        let cases = "let f a b = match a with 1 -> match b with 5 -> 6\n                                    | _ -> 7\n    | 2 -> 3\n"
+        let inner = "match b with 5 -> 6\n                                    | _ -> 7"
+        for (keys, wanted) in [("/3<ret><A-o>", "[2 -> 3]"), ("/3<ret><A-o><A-o>", "[${cases[12..cases.len() - 1]}]"), ("/7<ret><A-o><A-o>", "[$inner]")] {
+            assert "$keys ${selected_in("a.heme", cases, keys)}" == "$keys $wanted"
+        }
     }
 }

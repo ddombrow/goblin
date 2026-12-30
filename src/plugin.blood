@@ -40,8 +40,10 @@ pub struct Plugin {
     pub problem: str = ""
     /// Whether it's in Heme. Then the plugin host says what its commands are, before the first command after a change.
     pub is_heme: bool = false
-    /// Whether the host was lost over it, so that it isn't tried again until it changes.
+    /// Whether the host was lost over reading it, so that it isn't tried again until it changes.
     is_bad: bool = false
+    /// The same for what it was asked about its language: `colours` or `parts`.
+    lost: Vec<str> = []
 }
 
 pub struct Plugins {
@@ -56,6 +58,8 @@ pub struct Plugins {
     pub api: str = ""
     /// What runs those. `Plugins.stop` ends it.
     pub hosted: Option<Sidecar> = .None
+    /// Whether that couldn't be started the last time.
+    is_hostless: bool = false
     /// A command to run, once the host has all of the plugins, and one that's running in it.
     to_run: Option<Run> = .None
     running: Option<Running> = .None
@@ -392,8 +396,10 @@ priv fn tone_letter(c: u8) -> Tone {
 /// The tone of each byte of `raw`, which is whole lines of the file, if a plugin has colours for
 /// it. Asks again only when the text or the plugin has changed.
 pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<Tone> needs { std.sys.Process, std.sys.Fs } {
+    // Then it's no language that a plugin could be for.
+    if e.path == "" && e.chosen_language is .None { return [] }
     all.refresh()
-    all.give_plugins()
+    all.give_plugins(false)
     let text = lossy(raw)
     for i in 0..all.loaded.len() {
         if all.loaded[i].problem != "" || !e.is_for_plugin(all.loaded[i].syntaxes) { continue }
@@ -454,7 +460,7 @@ priv fn decode_part(line: str, text: str) -> (u64, u64, str) fails { PluginFault
 /// Makes `given` what the open file consists of, unless it already is. False if there's no plugin for files like it.
 pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     all.refresh()
-    all.give_plugins()
+    all.give_plugins(true)
     for i in 0..all.loaded.len() {
         let p = all.loaded[i].clone()
         if !e.is_for_plugin(p.trees) { continue }
