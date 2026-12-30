@@ -1,5 +1,5 @@
 #!/bin/sh
-# Downloads musl, a small C library, and builds it into .tools/musl (10 seconds or so). Plugins on Linux are linked with it,
+# Downloads musl, a small C library, and builds it into .tools/musl (10 seconds or so). Extensions on Linux are linked with it,
 # so that they need nothing from the system: goblin doesn't let them open any files, not even libraries. Roc makes programs
 # that can be loaded anywhere in memory, hence -fPIC.
 set -eu

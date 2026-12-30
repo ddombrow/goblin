@@ -1,4 +1,5 @@
-// Tries to do what a plugin mustn't, for check_confined.sh. Each line it writes is what it tried, and whether that worked.
+// Tries to do what an extension mustn't, for check_confined.sh. Each line it writes is what it tried, and
+// whether that worked.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -54,11 +55,11 @@ static int maps(int how) {
 }
 #endif
 
-// The arguments are what goblin gives a plugin. The folder it may try to use is named after the program.
+// The arguments are what goblin gives an extension. The folder it may try to use is named after the program.
 int main(int count, char **args) {
     (void)count;
 #if defined(__x86_64__) && defined(__linux__)
-    // Calls with other numbers, which end a plugin before it can say what came of them. Both are getpid.
+    // Calls with other numbers, which end an extension before it can say what came of them. Both are getpid.
     if (!strcmp(args[1], "x32")) return tried("an x32 call", syscall(0x40000000 | 39)), 0;
     if (!strcmp(args[1], "32-bit")) {
         long r;

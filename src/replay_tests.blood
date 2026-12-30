@@ -143,8 +143,8 @@ test "registers for macros" {
 
 test "a macro goes on in the next file" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let a = "plugins/build/test-macro-a"
-        let b = "plugins/build/test-macro-b"
+        let a = "extensions/build/test-macro-a"
+        let b = "extensions/build/test-macro-b"
         std.sys.Fs.write(a, std.bytes.of_str("one\n"))?
         std.sys.Fs.write(b, std.bytes.of_str("two\n"))?
         let (e, d) = open_file(a)?

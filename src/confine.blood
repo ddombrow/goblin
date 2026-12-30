@@ -5,7 +5,7 @@
 ///
 /// On Linux there are two layers. The kernel refuses every system call but the few that a program needs to start, use
 /// memory, and read and write what is already open (seccomp). That leaves out sockets, other processes, and opening any
-/// file or asking about one. For that a plugin can't use the system's libraries, so `plugins/build.sh` links it with all it
+/// file or asking about one. For that a plugin can't use the system's libraries, so `extensions/build.sh` links it with all it
 /// needs. And the one program it can become is itself (Landlock, from Linux 5.13).
 ///
 /// What's left is that a plugin can tell whether a file is there, but nothing more, by trying to become it: the answer is
@@ -209,7 +209,7 @@ pub fn become_plugin(path: str, what: str) -> str needs { std.sys.Fs, std.os.Lib
     }
     let trouble = confine_linux(path)
     if trouble != "" { return trouble }
-    "${become([path.clone(), what.clone()])}. On Linux it has to be linked statically, as plugins/build.sh does"
+    "${become([path.clone(), what.clone()])}. On Linux it has to be linked statically, as extensions/build.sh does"
 }
 
 /// The same for this process, which goes on as it is. It can't start anything after this, not even itself, and there's no

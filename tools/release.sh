@@ -17,7 +17,7 @@ mkdir -p dist
 tmp=$(cd "$(mktemp -d dist/new.XXXXXX)" && pwd)
 trap 'rm -rf "$tmp"' EXIT
 to=$tmp/$name
-mkdir -p "$to/plugins/build" "$to/licences"
+mkdir -p "$to/plugins" "$to/licences"
 if [ "$(uname -s)" = Linux ]; then
     BLOOD_MUSL_SYSROOT="$(pwd)/.tools/musl" ./blood build goblin.main --target "$(uname -m)-unknown-linux-musl" -o "$to/goblin"
     cp .tools/musl/COPYRIGHT "$to/licences/musl.txt"
@@ -25,8 +25,11 @@ else
     cp goblin "$to/goblin"
 fi
 cp plugins/*.heme "$to/plugins/"
-# Those that aren't in Heme too.
-for f in plugins/*.roc; do name_of=$(basename "$f" .roc); [ -e "plugins/$name_of.heme" ] || cp "plugins/build/$name_of.plugin" "$to/plugins/build/"; done
+# Extensions that aren't there as plugins in Heme too.
+for f in extensions/*.roc; do
+    name_of=$(basename "$f" .roc)
+    [ -e "plugins/$name_of.heme" ] || { mkdir -p "$to/extensions/build"; cp "extensions/build/$name_of.extension" "$to/extensions/build/"; }
+done
 cp -R runtime "$to/"
 cp LICENSE "$to/"
 cp vendor/tree_sitter/LICENSE "$to/licences/tree_sitter.txt"
@@ -41,7 +44,7 @@ Keep this folder together, wherever you like, and link the program to somewhere 
 
     ln -s "\$PWD/goblin" ~/.local/bin/goblin
 
-goblin comes with the plugins in plugins and plugins/build. Put others in ~/.config/goblin/plugins.
+goblin comes with the plugins in plugins. Put others in ~/.config/goblin/plugins, and extensions in ~/.config/goblin/extensions.
 
 On a Mac: if you downloaded this with a browser, macOS won't open it, as it isn't signed. This allows it:
 

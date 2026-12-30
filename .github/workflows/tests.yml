@@ -26,6 +26,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: tools/get-blood.sh
       - run: tools/get-roc.sh && echo "$PWD/.tools/roc" >> "$GITHUB_PATH"
-      # Without Roc, build.sh would leave the plugins and their tests out.
+      # Without Roc, build.sh would leave the extensions and their tests out.
       - run: roc version
       - run: ./build.sh test

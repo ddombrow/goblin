@@ -98,9 +98,9 @@ test "starting a plugin that isn't one" {
 
 test "colours from a plugin" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        // Needs `plugins/build.sh` to have been run.
-        if !std.sys.Fs.exists("plugins/build/roc-syntax.plugin")? { return }
-        let all = Plugins.new("plugins/build", built_goblin())
+        // Needs `extensions/build.sh` to have been run.
+        if !std.sys.Fs.exists("extensions/build/roc-syntax.extension")? { return }
+        let all = Plugins.new("extensions/build", built_goblin())
         let e = Editor.new([])
         e.path = "a.roc"
         assert letters(e.plugin_tones(mut all, std.bytes.of_str("if x\n\"\u{e9}\" # c\n"))) == "kk...ssss.###.."
@@ -207,7 +207,7 @@ priv fn with_plugins(name: str, text: str, keys: str) -> str needs { std.sys.Fs,
     let e = Editor.new(std.bytes.of_str(text))
     e.path = name.clone()
     let d = Disk {}
-    let plugins = Plugins.new("plugins/build", built_goblin())
+    let plugins = Plugins.new("extensions/build", built_goblin())
     let clipboard = Clipboard {}
     let grammar = Grammar { dir: "runtime/grammars" }
     for k in parse_keys(keys) {
@@ -238,8 +238,8 @@ pub fn plugin_cases() -> Vec<(str, str, str, str)> {
 
 test "increment and reflow" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        // Needs `plugins/build.sh` to have been run.
-        if !std.sys.Fs.exists("plugins/build/increment.plugin")? || !std.sys.Fs.exists("plugins/build/reflow.plugin")? { return }
+        // Needs `extensions/build.sh` to have been run.
+        if !std.sys.Fs.exists("extensions/build/increment.extension")? || !std.sys.Fs.exists("extensions/build/reflow.extension")? { return }
         let wrong = ""
         for (name, text, keys, wanted) in plugin_cases() {
             let got = with_plugins(name, text, keys)
@@ -252,7 +252,7 @@ test "increment and reflow" {
 test "a plugin isn't given bytes that aren't text" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let e = Editor.new([0xFF, 'a', '\n'])
-        let all = Plugins.new("plugins/build", built_goblin())
+        let all = Plugins.new("extensions/build", built_goblin())
         e.run_plugin(mut all, "comment", "", 1, "\"")
         assert e.text() == [0xFF, 'a', '\n'] && e.is_error
         e.run_plugin(mut all, "bogus", "", 1, "\"")
@@ -263,23 +263,23 @@ test "a plugin isn't given bytes that aren't text" {
 
 test "a plugin that can't be read doesn't hide the others" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
-        let dir = "plugins/build/test-dir"
-        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin; ln -s ../comment.plugin $dir/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        if !std.sys.Fs.exists("extensions/build/tidy.extension")? { return }
+        let dir = "extensions/build/test-dir"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s /nothing $dir/a.extension; ln -s ../tidy.extension $dir/b.extension; ln -s ../comment.extension $dir/c.extension"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins.new(dir, built_goblin())
         all.refresh()
         let loaded = all.loaded.clone()
         all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
-        assert loaded.len() == 2 && loaded[0].path.ends_with("b.plugin")
+        assert loaded.len() == 2 && loaded[0].path.ends_with("b.extension")
     }
 }
 
 test "your plugins come before goblin's, and hide those with the same file name" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
-        let dir = "plugins/build/test-dirs"
-        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir -p $dir/yours $dir/ours; ln -s /nothing $dir/yours/c.plugin; ln -s ../../tidy.plugin $dir/yours/b.plugin; ln -s ../../comment.plugin $dir/ours/a.plugin; ln -s ../../comment.plugin $dir/ours/b.plugin; ln -s ../../comment.plugin $dir/ours/c.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        if !std.sys.Fs.exists("extensions/build/tidy.extension")? { return }
+        let dir = "extensions/build/test-dirs"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir -p $dir/yours $dir/ours; ln -s /nothing $dir/yours/c.extension; ln -s ../../tidy.extension $dir/yours/b.extension; ln -s ../../comment.extension $dir/ours/a.extension; ln -s ../../comment.extension $dir/ours/b.extension; ln -s ../../comment.extension $dir/ours/c.extension"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins { dirs: ["$dir/none", "$dir/yours", "$dir/ours"], helper: built_goblin() }
         all.refresh()
         let loaded = all.loaded.clone()
@@ -288,7 +288,7 @@ test "your plugins come before goblin's, and hide those with the same file name"
         let paths: Vec<str> = []
         for p in loaded { paths.push(p.path.clone()) }
         // A dead link hides nothing.
-        assert paths == ["$dir/yours/b.plugin", "$dir/ours/a.plugin", "$dir/ours/c.plugin"]
+        assert paths == ["$dir/yours/b.extension", "$dir/ours/a.extension", "$dir/ours/c.extension"]
     }
 }
 
@@ -297,20 +297,20 @@ test "two plugins with the same command" {
     let sort = PluginCommand { name: "sort", gets: .Selections }
     let shout = PluginCommand { name: "shout", gets: .Selections }
     all.loaded = [
-        Plugin { path: "p/a.plugin", modified: 0, commands: [shout.clone()] },
-        Plugin { path: "p/b.plugin", modified: 0, commands: [sort.clone(), shout.clone()] },
-        Plugin { path: "p/c.plugin", modified: 0, commands: [shout.clone()] },
+        Plugin { path: "p/a.extension", modified: 0, commands: [shout.clone()] },
+        Plugin { path: "p/b.extension", modified: 0, commands: [sort.clone(), shout.clone()] },
+        Plugin { path: "p/c.extension", modified: 0, commands: [shout.clone()] },
     ]
     assert all.shared("sort") == "" && all.shared("nothing") == ""
-    assert all.shared("shout") == "shout is from a.plugin, but also in b.plugin, c.plugin"
+    assert all.shared("shout") == "shout is from a.extension, but also in b.extension, c.extension"
     provide { std.sys.SystemProcess } { all.stop() }
 }
 
 test "running a command that two plugins have says so" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        if !std.sys.Fs.exists("plugins/build/tidy.plugin")? { return }
-        let dir = "plugins/build/test-shared"
-        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.plugin $dir/a.plugin; ln -s ../tidy.plugin $dir/b.plugin"), PLUGIN_TIMEOUT_NS, true)?
+        if !std.sys.Fs.exists("extensions/build/tidy.extension")? { return }
+        let dir = "extensions/build/test-shared"
+        let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir; mkdir $dir; ln -s ../tidy.extension $dir/a.extension; ln -s ../tidy.extension $dir/b.extension"), PLUGIN_TIMEOUT_NS, true)?
         let all = Plugins.new(dir, built_goblin())
         let e = Editor.new(std.bytes.of_str("b\na\n"))
         e.select([Range.new(0, 4)], 0)
@@ -322,7 +322,7 @@ test "running a command that two plugins have says so" {
         all.stop()
         let _ = ask(["/bin/sh", "-s"], std.bytes.of_str("rm -rf $dir"), PLUGIN_TIMEOUT_NS, true)?
         assert lossy(e.text()) == "A\nB\n"
-        assert sorted == "sorted (sort is from a.plugin, but also in b.plugin)"
-        assert e.status == "shout is from a.plugin, but also in b.plugin" && !e.is_error
+        assert sorted == "sorted (sort is from a.extension, but also in b.extension)"
+        assert e.status == "shout is from a.extension, but also in b.extension" && !e.is_error
     }
 }

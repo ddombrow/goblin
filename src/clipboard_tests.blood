@@ -26,7 +26,7 @@ priv fn result(text: str, mut c: Clipboard, keys: str) -> str needs { std.sys.Pr
 
 test "copying to the clipboard and pasting from it" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-a"
+        let path = "extensions/build/test-clipboard-a"
         let c = in_file(path)
         let started = std.perf.now_ns()
         assert result("one two\n", mut c, "e<space>y") == "one two\n" && std.sys.Fs.read_text(path)? == "one"
@@ -48,7 +48,7 @@ test "copying to the clipboard and pasting from it" {
 
 test "what we copied stays as many texts as it was" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-b"
+        let path = "extensions/build/test-clipboard-b"
         let c = in_file(path)
         assert result("a b\n", mut c, "%s\\w<ret><space>y<space>p") == "aa bb\n"
         // But not once something else is there.
@@ -68,7 +68,7 @@ test "what we copied stays as many texts as it was" {
 
 test "the clipboard in macros and with ." {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-c"
+        let path = "extensions/build/test-clipboard-c"
         let c = in_file(path)
         std.sys.Fs.write(path, std.bytes.of_str("x"))?
         // The next keys wait for it.
@@ -88,7 +88,7 @@ test "the clipboard in macros and with ." {
 
 test "a clipboard with nothing to paste" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-d"
+        let path = "extensions/build/test-clipboard-d"
         let png: Vec<u8> = [137, 80, 78, 71]
         let nothing: Vec<u8> = []
         for (raw, want) in [(png, "what's on the clipboard isn't text"), (nothing, "there's no text on the clipboard")] {
@@ -110,7 +110,7 @@ test "a clipboard with nothing to paste" {
 
 test "copying to where the screen is, too" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-e"
+        let path = "extensions/build/test-clipboard-e"
         let c = in_file(path)
         c.far = true
         assert result("hi\n", mut c, "e<space>y<space>p") == "hihi\n"
@@ -130,7 +130,7 @@ test "copying through the terminal" {
 
 test "searching for what's on the clipboard" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-f"
+        let path = "extensions/build/test-clipboard-f"
         let c = in_file(path)
         std.sys.Fs.write(path, std.bytes.of_str("tw."))?
         for keys in ["\"+/<ret>", "\"+n", "%\"+s<ret>", "\"+/on<esc>\"+/<ret>"] {
@@ -150,7 +150,7 @@ test "searching for what's on the clipboard" {
 
 test "when the clipboard has nothing, neither does ." {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-g"
+        let path = "extensions/build/test-clipboard-g"
         let c = in_file(path)
         let e = Editor.new(std.bytes.of_str("a\nb\n"))
         press_all(mut e, mut c, "<space>y")
@@ -168,7 +168,7 @@ test "when the clipboard has nothing, neither does ." {
 
 test "copying too much for the terminal" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
-        let path = "plugins/build/test-clipboard-h"
+        let path = "extensions/build/test-clipboard-h"
         let much: Vec<u8> = Vec.filled<u8>(terminal.CLIPBOARD_MAX_BYTES + 1, 'a')
         let e = Editor.new(much)
         let c = in_file(path)

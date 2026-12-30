@@ -14,10 +14,10 @@ url() { echo "$base/$(cd "$bundles/$1" && ls ./*.tar.zst | sed 's|^\./||')"; }
 (cd "$tmp" && sha256sum ./*.tar.* | sed 's|\./||' > SHA256SUMS)
 cat > "$tmp/notes.md" <<END
 Download the one for your system, unpack it, and link \`goblin\` to somewhere on your \`PATH\`. The README in it says more,
-also about what macOS says to a download that isn't signed. Linux needs to be 5.13 or later for plugins.
+also about what macOS says to a download that isn't signed. Linux needs to be 5.13 or later for plugins and extensions.
 
-To write a plugin you only need [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0). Start it with one of these,
-and build it with \`roc build NAME.roc --output=NAME.plugin\`:
+To write an extension you only need [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0). Start it with one of these,
+and build it with \`roc build NAME.roc --output=NAME.extension\`:
 
 \`\`\`roc
 app [commands] { pf: platform "$(url main)" }

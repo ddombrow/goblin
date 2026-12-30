@@ -1,11 +1,11 @@
 /// What Roc needs from its host, and lists of strings in and out.
 ///
-///     PLUGIN commands         writes "goblin 6" and then the plugin's commands
-///     PLUGIN run              reads a command and its texts, writes the actions
+///     EXTENSION commands      writes "goblin 6" and then the extension's commands
+///     EXTENSION run           reads a command and its texts, writes the actions
 ///
 /// A list is each string's length (4 bytes, little-endian) followed by its bytes. goblin starts a
-/// plugin afresh for each of these, so nothing has to be cleaned up after Roc.
-namespace plugin_host
+/// extension afresh for each of these, so nothing has to be cleaned up after Roc.
+namespace extension_host
 
 /// goblin checks this. Change it here and in `src/plugin.blood` when what crosses over changes.
 priv const HELLO: str = "goblin 6"
@@ -121,7 +121,7 @@ priv fn first_argument(count: i32, args: u64) -> str needs { C } {
 
 /// What `start.c` calls. This is built as a library, and Blood makes a library's function return 0 if it
 /// crashes, so here that means it failed.
-@export("goblin_plugin") pub fn plugin(count: i32, args: u64) -> i32 {
+@export("goblin_extension") pub fn extension(count: i32, args: u64) -> i32 {
     provide { std.sys.SystemStdio, C, App } {
         let limits: Vec<u64> = [MAX_MEMORY, MAX_MEMORY]
         let _ = C.limit(RLIMIT_DATA, limits)
@@ -136,7 +136,7 @@ priv fn first_argument(count: i32, args: u64) -> str needs { C } {
             try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { .. } => return 0 }
             from_roc(App.run(to_roc(input.view_of())), mut out)
         } else {
-            die("this is a goblin plugin: put it in ~/.config/goblin/plugins")
+            die("this is a goblin extension: put it in ~/.config/goblin/extensions")
         }
         try { std.sys.Stdio.write_out(out)?; 1 } catch { std.sys.IoError { .. } => 0 }
     }

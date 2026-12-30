@@ -1,10 +1,10 @@
-/// Plugins in Roc: small programs that turn a command and some text into a list of things
-/// to do. Each command starts one afresh, so a plugin that crashes or hangs costs nothing but its
-/// own answer, and a rebuilt one is used straight away. `plugins/host` is their side of this. Those in Heme are
-/// found here too, but `src/hosted.blood` runs them.
+/// Plugins, and extensions, which are the same in Roc: small programs that turn a command and some text into a list of things
+/// to do. Each command starts one afresh, so one that crashes or hangs costs nothing but its
+/// own answer, and a rebuilt one is used straight away. `extensions/host` is their side of this. Plugins in Heme
+/// are found here too, but `src/hosted.blood` runs them. Where the two do the same, both are called plugins in the code.
 namespace goblin
 
-/// What `plugins/host` says first is this and a number, which goes up when what crosses over changes.
+/// What `extensions/host` says first is this and a number, which goes up when what crosses over changes.
 priv const HELLO: str = "goblin "
 /// The newest one, and the oldest that still works. Being told more doesn't trouble a plugin, as it passes over what it
 /// doesn't know, so only other changes need the oldest to go up.
@@ -176,7 +176,7 @@ pub fn next_of(list: Vec<str>, mut at: u64) -> (str, Vec<str>) fails { PluginFau
 
 priv fn place(text: str) -> u64 fails { PluginFault } { std.num.parse_u64(text) ?? fail PluginFault { why: "it returned a broken place" } }
 
-/// Reads what `run_for_host` in `plugins/platform/main.roc` makes of its actions.
+/// Reads what `run_for_host` in `extensions/platform/main.roc` makes of its actions.
 pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
     let out: Vec<Action> = []
     let at = 0u64
@@ -235,21 +235,27 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let found: Vec<Plugin> = []
     let seen: Vec<str> = []
     for dir in all.dirs {
-        let names: Vec<str> = []
-        try { for f in std.sys.Fs.list(dir)? { if f.name.ends_with(".plugin") || (f.name.ends_with(".heme") && f.name != ".heme") { names.push(f.name.clone()) } } } catch { std.sys.IoError { .. } => {} }
-        // Where two have the same command, it's the first by folder and then by name.
+        // The name without its ending, and whether it's in Roc.
+        let names: Vec<(str, bool)> = []
+        try {
+            for f in std.sys.Fs.list(dir)? {
+                for (ending, in_roc) in [(".heme", false), (".extension", true)] {
+                    if f.name.ends_with(ending) && f.name != ending { names.push((f.name[0..f.name.len() - ending.len()].clone(), in_roc)) }
+                }
+            }
+        } catch { std.sys.IoError { .. } => {} }
+        // Where two have the same command, it's the first by folder and then by name. One in Heme comes before the same in
+        // Roc, and takes its place.
         names.sort()
-        for name in names {
-            // Without its ending, so that one in Heme takes the place of the same in Roc.
-            let stem = name[0..name.rfind(".") ?? 0].clone()
+        for (stem, in_roc) in names {
             if seen.contains(stem) { continue }
-            let path = "$dir/$name"
+            let path = "$dir/$stem${if in_roc { ".extension" } else { ".heme" }}"
             // One that can't be read, such as a dead link, doesn't stop the others.
             let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
-            seen.push(move stem)
+            seen.push(stem.clone())
             let known: Option<Plugin> = .None
             for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
-            found.push(known ?? if name.ends_with(".heme") { Plugin { path: path.clone(), modified, commands: [], is_heme: true } } else { inspect(all.helper, path, modified) })
+            found.push(known ?? if !in_roc { Plugin { path: path.clone(), modified, commands: [], is_heme: true } } else { inspect(all.helper, path, modified) })
         }
     }
     all.loaded = move found
@@ -431,7 +437,7 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
 }
 
 /// Reads a line of a plugin's answer: what it says there is, and from where up to where in `text`. It has to be whole
-/// characters. For what it can be, see `Is` in `plugins/platform/Syntax.roc`.
+/// characters. For what it can be, see `Is` in `extensions/platform/Syntax.roc`.
 priv fn decode_part(line: str, text: str) -> (u64, u64, str) fails { PluginFault } {
     let first = line.find(" ") ?? 0
     let space = line.rfind(" ") ?? 0

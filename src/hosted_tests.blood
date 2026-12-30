@@ -21,7 +21,7 @@ let plugin = [Command { name = "put", doc = "Puts it in", gets = Selections, run
 priv struct Try { e: Editor, all: Plugins, d: Disk = Disk {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "runtime/grammars" } }
 
 priv fn Try.new(name: str, text: str, files: Vec<(str, str)>) -> Try needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = "plugins/build/$name"
+    let dir = "extensions/build/$name"
     std.sys.Fs.make_dir_all(dir)?
     for f in std.sys.Fs.list(dir)? { std.sys.Fs.remove("$dir/${f.name}")? }
     for (file, source) in files { std.sys.Fs.write("$dir/$file", std.bytes.of_str(source))? }
@@ -55,7 +55,7 @@ priv fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } { std.sys.F
 /// Ends it, and takes its folder away.
 priv fn Try.end(move t: Try) needs { std.sys.Process } {
     let Try { all, .. } = move t
-    if all.dirs[0].starts_with("plugins/build/") { sh("rm -rf ${all.dirs[0]}") }
+    if all.dirs[0].starts_with("extensions/build/") { sh("rm -rf ${all.dirs[0]}") }
     all.stop()
 }
 
@@ -151,8 +151,8 @@ test "a plugin in Heme that's wrong, changed or in the way of another" {
 
 test "one in Heme takes the place of the same in Roc" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        let t = Try.new("heme-both", "a\n", [("put.heme", PLUGIN.clone()), ("put.plugin", ""), (".heme", "")])?
-        t.all.dirs.push("plugins/build/heme-both")
+        let t = Try.new("heme-both", "a\n", [("put.heme", PLUGIN.clone()), ("put.extension", ""), (".heme", "")])?
+        t.all.dirs.push("extensions/build/heme-both")
         t.all.refresh()
         assert t.all.loaded.len() == 1 && t.all.loaded[0].is_heme
         t.end()

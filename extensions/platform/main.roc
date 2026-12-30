@@ -19,8 +19,8 @@ platform ""
 import Editor
 import Comments
 
-# The editor and the plugin only ever pass each other a list of strings: a name, how many values it has, those, and then the
-# next name. Here is where that becomes the types plugins see. What isn't known here is passed over, so that a later goblin
+# The editor and the extension only ever pass each other a list of strings: a name, how many values it has, those, and then the
+# next name. Here is where that becomes the types extensions see. What isn't known here is passed over, so that a later goblin
 # can say more.
 commands_for_host : {} -> List(Str)
 commands_for_host = |{}| commands.map(|c| ["command", "3", c.name, gets(c.gets), c.doc]).join()

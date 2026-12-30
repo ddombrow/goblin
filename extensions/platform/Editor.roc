@@ -1,6 +1,6 @@
 Editor := [].{
 
-	## What a plugin's `commands` is a list of. `name` is what to type after `:`, and `doc` says in a few words what it does.
+	## What an extension's `commands` is a list of. `name` is what to type after `:`, and `doc` says in a few words what it does.
 	Command : { name : Str, doc : Str, gets : Gets, run : Context -> List(Action) }
 
 	## Which text a command is given: that of each selection, every line a selection touches (whole, but without its line

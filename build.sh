@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds everything: the editor (./goblin) and the plugins (plugins/build/*.plugin).
+# Builds everything: the editor (./goblin) and the extensions (extensions/build/*.extension).
 #
 #     ./build.sh            build
 #     ./build.sh test       build, then run all the tests
@@ -11,17 +11,17 @@ here=$(pwd)
 # Downloads the Blood packages in package.lock, the first time.
 ./blood pkg fetch
 ./blood build goblin.main -o goblin
-# Some tests write here, plugins or not.
-mkdir -p plugins/build
-if command -v roc >/dev/null; then plugins/host/build.sh; plugins/build.sh; else echo "roc isn't installed, so no plugins were built" >&2; fi
+# Some tests write here, extensions or not.
+mkdir -p extensions/build
+if command -v roc >/dev/null; then extensions/host/build.sh; extensions/build.sh; else echo "roc isn't installed, so no extensions were built" >&2; fi
 
 case "${1:-}" in
     "") ;;
     test)
         ./blood test
-        plugins/check_tests.sh
-        plugins/check_confined.sh
-        if command -v roc >/dev/null; then for f in plugins/*.roc; do roc test "$f"; done; fi ;;
+        extensions/check_tests.sh
+        extensions/check_confined.sh
+        if command -v roc >/dev/null; then for f in extensions/*.roc; do roc test "$f"; done; fi ;;
     install)
         mkdir -p "$HOME/.local/bin"
         # A link, so the next build is used straight away. Anything else that is there is left alone.

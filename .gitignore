@@ -3,6 +3,6 @@
 .cache/
 /goblin
 /dist/
-plugins/build/
-plugins/platform/targets/
+extensions/build/
+extensions/platform/targets/
 .*.goblin-recovery

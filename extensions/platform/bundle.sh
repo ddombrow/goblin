@@ -1,7 +1,7 @@
 #!/bin/sh
-# Packs goblin's platforms, so that a plugin can be built from anywhere with only Roc:
+# Packs goblin's platforms, so that an extension can be built from anywhere with only Roc:
 #
-#     plugins/platform/bundle.sh OUT
+#     extensions/platform/bundle.sh OUT
 #
 # Roc loads a bundle from its main.roc, so each platform gets its own: OUT/main/HASH.tar.zst and the same for the others.
 # This needs goblin's half (../host/build.sh) for every system in `targets`, each built on its own.

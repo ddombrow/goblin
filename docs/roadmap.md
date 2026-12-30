@@ -1,7 +1,8 @@
 # Roadmap
 
 The aim is **basic parity with Helix**: someone who uses Helix for everyday coding could switch to goblin for a day and
-not have to go back. And **whatever isn't core to the editor should be a Roc plugin**.
+not have to go back. And **whatever isn't core to the editor should be a plugin** in Heme, or an
+extension in Roc where it needs the speed.
 
 ## What is core?
 
@@ -15,7 +16,7 @@ Everything else is a plugin. Where a feature is part one and part the other, the
 (a list to pick from) and a plugin the rest (which files are in it). If a plugin can't do something, the first question
 is what the plugin API lacks, not how to add it to the core.
 
-| Core (Blood) | Plugins (Roc) |
+| Core (Blood) | Plugins (Heme) and extensions (Roc) |
 | --- | --- |
 | Search, regex selection, match mode, macros, jumps | Comments, increment, sort, reflow (all done), case styles |
 | Open files, and the picker's list and matching | What's in each picker: files, open files, text in files, symbols |
@@ -27,7 +28,7 @@ is what the plugin API lacks, not how to add it to the core.
 
 Small, and best done before there are more plugins.
 
-- [x] `plugins/build.sh` refuses a plugin whose platform isn't one of goblin's.
+- [x] `extensions/build.sh` refuses an extension whose platform isn't one of goblin's.
 - [x] Say so when two plugins have the same command.
 - [x] Tests on GitHub for pull requests and `main`, on Linux and macOS.
 - [x] Tests for drawing.
@@ -65,26 +66,26 @@ who only use goblin should need neither Roc nor Blood.
 - [x] **No compilers needed:**
       - [x] Plugins on Linux need nothing from the system, so one build runs on any distribution, and they can't open
             any file.
-      - [x] Building a plugin with only Roc, with goblin's half built already.
+      - [x] Building an extension with only Roc, with goblin's half built already.
       - [x] Releases with our plugins built in.
 - [x] **Settings:** a file for the theme, key bindings (also to plugin commands, and by language), indentation and what a
-      comment looks like by language, and `:plugin-build` for the plugin you're editing.
+      comment looks like by language, and `:extension-build` for the extension you're editing.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
       pipes (`|` `!` `$`) and formatters (`=`).
 - [ ] **Plugins in Heme,** a small typed language without side effects, made to be embedded. A plugin is then a text file:
       no Roc, no building, and well under 0.1 ms to run on a few lines. They run in a plugin host (`src/sidecar.blood`),
-      which is goblin started once more and confined more tightly than Roc's plugins, as it can't even start a program. It
-      stays running, and if it crashes or hangs goblin starts another. This is instead of keeping each Roc plugin running.
+      which is goblin started once more and confined more tightly than extensions, as it can't even start a program. It
+      stays running, and if it crashes or hangs goblin starts another. This is instead of keeping each extension running.
       - [x] A prototype: the host, confined, with `comment` run in it and killed in the middle of a call
       - [ ] Heme in a repository of its own, with a version to depend on
       - [x] goblin uses the host: `.heme` files in the plugins folder, read again when they change, and what's wrong in
             one shown with its line. Typing waits 50 ms for a plugin at most, and an answer for text that has changed is dropped.
-      - [ ] Try to break out of the host, as `plugins/check_confined.sh` does for the others, and fuzz Heme
+      - [ ] Try to break out of the host, as `extensions/check_confined.sh` does for the others, and fuzz Heme
       - [x] `comment`, `increment`, `reflow` and `tidy` in Heme. The ones in Roc are only there to compare them with.
       - [x] Colours and syntax from Heme, for Roc and for Heme itself. For Roc it says the same as the one in Roc did: in
             0.6 ms rather than 1.0 for the colours of 50 lines, and 23 ms rather than 5 for what 1,175 lines consist of.
-      - [ ] Plugins in Roc become **extensions,** for what needs the speed: language servers and heavy computing
+      - [x] Plugins in Roc are now **extensions,** for what needs the speed: language servers and heavy computing
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
 
@@ -109,14 +110,15 @@ This is the point where goblin is usable for a whole project.
 
 ## 7. Language servers
 
-The largest piece, and the best test of the plugin API. The aim is for the protocol to be a Roc plugin, with the core
+The largest piece, and the best test of the plugin API. The aim is for the protocol to be an extension, with the core
 only running the server and drawing what comes back.
 
-- [ ] Plugins that keep running and are sent events, unlike today's, which start afresh for each command
+- [ ] Extensions that keep running, are sent events and may talk to a server, unlike today's, which start
+      afresh for each command
 - [ ] Core: marks beside and under the text, and a small popup. Git changes can then use the marks too.
-- [ ] Plugin: problems (`]d`), `gd` `gr`, hover (`space k`), rename, then completion
+- [ ] Extension: problems (`]d`), `gd` `gr`, hover (`space k`), rename, then completion
 
-If typing can't stay quick this way, the protocol moves to the core and the choices about it stay in the plugin.
+If typing can't stay quick this way, the protocol moves to the core and the choices about it stay in the extension.
 
 ## Not part of basic parity
 

@@ -1,13 +1,13 @@
 #!/bin/sh
-# Tests plugins/check.sh.
+# Tests extensions/check.sh.
 set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
-try() { # yes|no, and the start of a plugin
-    printf '%b\nimport pf.Editor\n' "$2" > "$tmp/plugin.roc"
-    if ./check.sh "$tmp/plugin.roc" 2>/dev/null; then got=yes; else got=no; fi
+try() { # yes|no, and the start of an extension
+    printf '%b\nimport pf.Editor\n' "$2" > "$tmp/extension.roc"
+    if ./check.sh "$tmp/extension.roc" 2>/dev/null; then got=yes; else got=no; fi
     [ "$got" = "$1" ] || { echo "check.sh said $got to: $2" >&2; failed=1; }
 }
 ours='pf: platform "platform/main.roc"'
@@ -38,5 +38,5 @@ try no "# \rapp [commands] { pf: platform \"other/main.roc\" }\napp [commands] {
 try yes "# A comment\r\napp [commands] { $ours }\r"
 try no "x = 1\napp [commands] { $ours }"
 ./check.sh ./*.roc || failed=1
-[ $failed = 0 ] && echo "All plugin platform tests passed."
+[ $failed = 0 ] && echo "All extension platform tests passed."
 exit $failed

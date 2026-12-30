@@ -217,7 +217,7 @@ def main():
         with open(os.path.join(folder, "config/helix/config.toml"), "w") as f:
             f.write("[editor.lsp]\nenable = false\n")
         env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor", GOBLIN_RUNTIME=os.path.join(HOME, "runtime"),
-                   GOBLIN_PLUGINS=os.path.join(HOME, "plugins/build"))
+                   GOBLIN_PLUGINS=os.path.join(HOME, "extensions/build"))
         for name in ("CONFIG", "CACHE", "STATE", "DATA"):
             env[f"XDG_{name}_HOME"] = os.path.join(folder, name.lower())
         ours = measure(goblin, env, folder)

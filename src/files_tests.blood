@@ -69,7 +69,7 @@ test "recovery files stay with their names" {
 test "opening again" {
     provide { std.sys.SystemProcess, std.sys.SystemFs } {
         // The same length and shape, so only `age` tells the new text from the old.
-        let path = "plugins/build/test-open.c"
+        let path = "extensions/build/test-open.c"
         std.sys.Fs.write(path, std.bytes.of_str("int a;"))?
         let (e, d) = open_file(path)?
         let grammar = Grammar { dir: "" }
