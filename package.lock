@@ -11,10 +11,10 @@ Lock {
     LockedDep {
       name: "heme"
       url: "https://github.com/ddombrow/heme.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.1.0"
-      commit: "dd5f96ec888d0ab22e6af2638bc8642a92dfca9a"
-      hash: "blake3:609145cfdbbe123e24fec4365092daf9743118996838ac8d8166ac841ad4d233"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "e3d50ea8f17e024edb8737d3a87842cb9f62761a"
+      hash: "blake3:1976d6fa5a1a5f1b086c4f15440320dd169ab5eceffc79e8f42784e45dff2cb6"
       path: "heme"
     }
     LockedDep {
