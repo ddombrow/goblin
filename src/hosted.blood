@@ -4,6 +4,9 @@ namespace goblin
 
 /// How long goblin waits for a command before it goes on, so that a quick one is done before the next key.
 priv const WAIT_NS: u64 = 50000000
+/// How long a command may take. One that never ends is out of steps in about 1.5 s on a desktop, and this leaves a slower
+/// or busy computer the time for that too, as going over this costs the host. You can type meanwhile.
+priv const RUN_TIMEOUT_NS: u64 = 5000000000
 
 /// A command to run.
 pub struct Run { name: str, arg: str, count: u64, register: str }
@@ -35,13 +38,13 @@ pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins) needs { std.sys.Pro
     let fault: Option<HostFault> = .Some(HostFault { why: "there's no plugin host", is_over: true })
     if std.mem.replace(mut all.hosted, .None) is .Some(s) {
         fault = .None
-        try { s.send(input, PLUGIN_TIMEOUT_NS)? } catch { HostFault { why, is_over } => fault = .Some(HostFault { why, is_over }) }
+        try { s.send(input, RUN_TIMEOUT_NS)? } catch { HostFault { why, is_over } => fault = .Some(HostFault { why, is_over }) }
         put_host(mut all, move s)
     }
     if fault is .Some(f) { e.failed_run(mut all, run.name, f); return }
     all.running = .Some(Running { name: run.name.clone(), told: move told, root: e.root, age: e.age, selection: e.selection.clone() })
     // What comes next in a macro, or after this in the settings, may need it to be done.
-    e.finish_run(mut all, if e.is_playing() { PLUGIN_TIMEOUT_NS } else { WAIT_NS })
+    e.finish_run(mut all, if e.is_playing() { RUN_TIMEOUT_NS } else { WAIT_NS })
 }
 
 /// Does what the running command answered, if that's there within `timeout_ns`.

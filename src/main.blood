@@ -97,6 +97,8 @@ priv fn start() -> u8
     // That there's unsaved work matters more than what's wrong in the settings.
     if unsaved { e.say(said) }
     if is_dir { files.pick(mut e, .In { dir: path.clone() }) }
+    // Before it's opened, as that's also how signals are left when it fails, and a shell that ends sends this one twice.
+    outlive_terminal()
     let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
     if !host.is_tty() {
         let _ = terminal.Host.close(move host)

@@ -35,6 +35,32 @@ def edit(goblin, path, keys, home):
         return f.read()
 
 
+def hang_up(goblin, path, home):
+    """Types into the file, closes the terminal at once, and returns what goblin kept of it."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        os.execve(goblin, [goblin, path], {"HOME": home, "TERM": "xterm-256color", "PATH": "/usr/bin:/bin"})
+    seen, end = b"", time.time() + 30
+    # Well before the second after which it's kept anyway.
+    for key, quiet in [(b"", 1.0), (b"ikept", 0.2)]:
+        os.write(fd, key)
+        while time.time() < end and select.select([fd], [], [], quiet)[0]:
+            seen += os.read(fd, 1 << 16)
+    os.close(fd)
+    while not (gone := os.waitpid(pid, os.WNOHANG)[0]) and time.time() < end:
+        time.sleep(0.02)
+    if not gone:
+        os.kill(pid, 9)
+        return f"goblin went on without a terminal. It showed: {seen[-2000:]!r}"
+    folder, name = os.path.split(path)
+    try:
+        with open(os.path.join(folder, f".{name}.goblin-recovery")) as f:
+            return f.read()
+    except FileNotFoundError:
+        return "nothing"
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="goblin release ") as folder:
         with tarfile.open(sys.argv[1]) as t:
@@ -66,7 +92,13 @@ def main():
             got = edit(goblin, path, keys, home)
             print(f"{what}: {'works' if got == wanted else f'{got!r} instead of {wanted!r}'}")
             failed |= got != wanted
-        sys.exit(failed)
+        path = os.path.join(home, "e.txt")
+        with open(path, "w") as f:
+            f.write("\n")
+        got = hang_up(goblin, path, home)
+        is_kept = got == "kept\n"
+        print(f"closing the terminal: {'works' if is_kept else f'{got!r} instead of the text'}")
+        sys.exit(failed or not is_kept)
 
 
 main()
