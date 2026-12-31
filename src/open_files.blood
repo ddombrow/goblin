@@ -146,6 +146,7 @@ priv fn Files.read_again(mut f: Files, mut e: Editor, mut d: Disk) needs { std.s
     e.hand_over(mut new)
     new.age = e.age + 1
     new.file = e.file
+    new.saves = e.saves
     e = move new
     d = move disk
     f.step = e.at

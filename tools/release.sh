@@ -30,6 +30,8 @@ for f in extensions/*.roc; do
     name_of=$(basename "$f" .roc)
     [ -e "plugins/$name_of.heme" ] || { mkdir -p "$to/extensions/build"; cp "extensions/build/$name_of.extension" "$to/extensions/build/"; }
 done
+mkdir -p "$to/extensions/build"
+cp extensions/build/lsp.extension "$to/extensions/build/"
 cp -R runtime "$to/"
 cp LICENSE "$to/"
 cp vendor/tree_sitter/LICENSE "$to/licences/tree_sitter.txt"

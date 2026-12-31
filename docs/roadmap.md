@@ -115,11 +115,12 @@ This is the point where goblin is usable for a whole project.
 The largest piece, and the best test of the plugin API. The aim is for the protocol to be an extension, with the core
 only running the server and drawing what comes back.
 
-- [ ] Extensions that keep running, are sent events and may talk to a server, unlike today's, which start
-      afresh for each command
-- [ ] Core: marks beside and under the text, and a small popup. Git changes can then use the marks too.
-- [ ] Extension: problems (`]d`), `gd` `gr`, hover (`space k`), rename, then completion
-
+- [x] Extensions that keep running, are sent events and may talk to a server, unlike the others, which start
+      afresh for each command. This one is written in Blood.
+- [x] Core: marks beside and under the text
+- [x] Extension: problems (`]d`), `gd` and hover (`space k`), with a server for each project
+- [ ] Core: a small popup, for hover and then for completion. Git changes can use the marks too.
+- [ ] Extension: `gr`, the lists of problems and symbols, rename, formatting, then completion
 - [ ] Then the host for plugins in Heme as an extension like that, written in Blood and using Heme as it is. The core is left
       with one kind of thing outside it, and another language can be added without changing it.
 

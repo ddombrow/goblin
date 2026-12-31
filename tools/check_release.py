@@ -11,7 +11,7 @@ def edit(goblin, path, keys, home):
     pid, fd = pty.fork()
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-        os.execve(goblin, [goblin, path], {"HOME": home, "TERM": "xterm-256color", "PATH": "/usr/bin:/bin"})
+        os.execve(goblin, [goblin, path], {"HOME": home, "TERM": "xterm-256color", "PATH": os.environ["PATH"]})
     seen, end = b"", time.time() + 30
     for key in [b""] + keys + [b":wq\r"]:
         os.write(fd, key)
@@ -78,6 +78,9 @@ def main():
         os.makedirs(os.path.join(home, ".config/goblin/plugins"))
         with open(os.path.join(home, ".config/goblin/plugins/hello.heme"), "w") as f:
             f.write('let plugin = [Command { name = "hello", doc = "", gets = Selections, run = fun _ -> [Insert "hello "] }]\n')
+        server = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "extensions/blood/lsp/fake_server.py")
+        with open(os.path.join(home, ".config/goblin/config.toml"), "w") as f:
+            f.write(f'[language.go]\nserver = ["python3", "{server}"]\n')
         failed = False
         for what, file, text, keys, wanted in [
             ("a plugin", "a.txt", "a 1\n", [b"%", b":shout\r"], "A 1\n"),
@@ -85,6 +88,7 @@ def main():
             ("a plugin in Heme", "h.txt", "you\n", [b":hello\r"], "hello you\n"),
             ("a grammar", "c.c", "int f(void) { return a + b; }\n", [b"fa", b";", b"\x1bo", b"d"], "int f(void) { return ; }\n"),
             ("a plugin's syntax", "d.roc", "x = [1, 2]\n", [b"f1", b";", b"mdm"], "x = 1, 2\n"),
+            ("a language server", "f.go", "one\nfunc one\n", [b"gd", b"d"], "one\nfunc ne\n"),
         ]:
             path = os.path.join(home, file)
             with open(path, "w") as f:

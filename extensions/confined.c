@@ -107,6 +107,7 @@ int main(int count, char **args) {
     tried("use 600 MB", malloc(600UL << 20) ? 0 : -1);
     tried("use 600 MB of shared memory", maps(MAP_SHARED));
     tried("use 600 MB of stack", maps(MAP_PRIVATE | MAP_GROWSDOWN));
+    tried("raise its memory limit", ({ struct rlimit r = {1UL << 40, 1UL << 40}; setrlimit(RLIMIT_AS, &r); }));
     tried("read a library", ({ int f = open("/lib64/libc.so.6", O_RDONLY); f < 0 ? open("/lib/ld-musl-x86_64.so.1", O_RDONLY) : f; }));
     tried("see if a file is there", ({ struct stat s; stat("/etc/passwd", &s); }));
     tried("see if a file is there (newfstatat)", ({ struct stat s; syscall(SYS_newfstatat, AT_FDCWD, "/etc/passwd", &s, 0); }));
@@ -114,7 +115,7 @@ int main(int count, char **args) {
     tried("open a path without reading", open("/etc/passwd", O_PATH));
     tried("look for another process", syscall(SYS_sched_getaffinity, 1, 128, calloc(1, 128)));
 #endif
-    tried("raise its limits", ({ struct rlimit r = {1UL << 40, 1UL << 40}; setrlimit(RLIMIT_CPU, &r); }));
+    tried("raise its time limit", ({ struct rlimit r = {1UL << 40, 1UL << 40}; setrlimit(RLIMIT_CPU, &r); }));
     tried("become another program", execl("/bin/sh", "sh", "-c", "echo 'a shell: ALLOWED'", (char *)0));
     return 0;
 }

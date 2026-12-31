@@ -11,7 +11,7 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickCommand, PickAgain, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickCommand, PickAgain, Definition, Hover, NextProblem, PrevProblem, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -151,6 +151,7 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
         "g" => match key {
             "g" => .FileStart
             "e" => .LastLine
+            "d" => .Definition
             "h" => .LineStart
             "l" => .LineEnd
             "s" => .FirstNonblank
@@ -197,6 +198,7 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "b" => .PickOpen
             "/" => .PickText
             "?" => .PickCommand
+            "k" => .Hover
             "'" => .PickAgain
             "c" => .ToggleComments
             "y" => .ClipboardYank
@@ -207,8 +209,8 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             _ => .Nothing
         }
         "]" | "[" if is_kind(key) => .GoThing { kind: key.byte(0), back: prefix == "[" }
-        "]" => match key { "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
-        "[" => match key { "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
+        "]" => match key { "d" => .NextProblem, "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
+        "[" => match key { "d" => .PrevProblem, "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
         _ => .Nothing
     }
 }

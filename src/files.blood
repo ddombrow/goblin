@@ -75,6 +75,7 @@ pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool nee
             d.leftover = std.sys.Fs.exists(recovery_path(path)) catch { std.sys.IoError { .. } => false }
         }
         e.saved = e.root
+        e.saves += 1
         e.say("wrote $size bytes to $path${if d.leftover { "; it has unsaved work from an earlier session, see :recover" } else { "" }}")
         d.seen = seen_now(path)?
         true

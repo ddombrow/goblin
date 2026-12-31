@@ -29,8 +29,8 @@ and `:q` to quit.
 ## What works
 
 Selections, motions, jumps, editing, search, match mode, macros, registers, undo and insert mode follow Helix, and are
-checked against Helix's own integration tests. `space ?` lists every command and its keys. Not there yet: LSP and
-the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
+checked against Helix's own integration tests. `space ?` lists every command and its keys. Not there yet: completion
+and the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
@@ -57,6 +57,26 @@ of the name or words from the description, and `Enter` runs it. The names are th
 
 Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing or when you go to
 another file.
+
+## Language servers
+
+goblin starts the language server that `~/.config/goblin/config.toml` has for a file's language:
+
+```toml
+[language.go]
+server = ["gopls"]
+
+[language.rust]
+server = ["rust-analyzer"]
+```
+
+Lines with a problem get a `●`, and the bottom line says what it is when you're there. `]d` and `[d` go to the next one and
+the one before, `gd` to where something is defined, and `space k` says what it is. There's one server for each project,
+which is the folder with its `go.work` or `go.mod`, its `Cargo.lock` or `Cargo.toml`, or else its `.git`, and it knows what
+isn't saved in all your open files. It's stopped when you close the last of them.
+
+The protocol is in an extension (`extensions/blood/lsp`), which is confined like the others: goblin starts the server and
+passes on what they say to each other. The server itself isn't confined, and may do whatever you may.
 
 ## The clipboard
 

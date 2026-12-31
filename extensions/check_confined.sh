@@ -19,12 +19,16 @@ echo secret > "$tmp/extension.secret"
 export GOBLIN_TEST=secret
 # Through a pipe, as goblin does it: an extension can't write to files, even one that's open.
 ../goblin --confine "$tmp/extension" run 2>&1 < /dev/null 3< "$tmp/extension.secret" | cat > "$tmp/out"
+# One that keeps running has no time limit to raise, but it can't do more.
+../goblin --confine "$tmp/extension" live 2>&1 < /dev/null 3< "$tmp/extension.secret" | cat > "$tmp/live"
 # Without being confined most of it works, or the test wouldn't mean anything.
 "$tmp/extension" run > "$tmp/free" 2>&1 < /dev/null 3< "$tmp/extension.secret" || true
 failed=0
 if grep ALLOWED "$tmp/out" >&2; then echo "an extension can do that" >&2; failed=1; fi
 grep -q "^become another program: " "$tmp/out" || { echo "it didn't get to the end:" >&2; cat "$tmp/out" >&2; failed=1; }
 [ "$(grep -c ALLOWED "$tmp/free")" -ge 8 ] || { echo "too little of it works without being confined:" >&2; cat "$tmp/free" >&2; failed=1; }
+if grep ALLOWED "$tmp/live" | grep -v "^raise its time limit: " >&2; then echo "an extension that keeps running can do that" >&2; failed=1; fi
+grep -q "^become another program: " "$tmp/live" || { echo "it didn't get to the end when it keeps running:" >&2; cat "$tmp/live" >&2; failed=1; }
 # These end it, so it says nothing, but only where there are such calls.
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
     for what in x32 32-bit; do
