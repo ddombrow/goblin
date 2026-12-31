@@ -12,6 +12,9 @@ priv struct Serving {
     grammar: Grammar = Grammar { dir: "" }
 }
 
+/// What the popup says.
+priv fn Editor.shown(e: Editor) -> str { if e.popup is .Some(p) { p.text.clone() } else { "" } }
+
 /// With the first of `texts` open, in a folder of its own, where they're `a.go`, `b.go` and so on. `options` are for the server.
 priv fn Serving.new(name: str, options: str, texts: Vec<str>) -> Serving needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     sh("rm -rf 'extensions/build/$name'")
@@ -97,7 +100,7 @@ test "problems, a definition and hovering" {
             s.keys("ggjjglgd")
             assert s.until { s => s.e.main_line() == 1 }
             s.keys("<space>k")
-            assert s.until { s => s.e.status == "word: two" }
+            assert s.until { s => s.e.shown() == "word: two" }
             // Back to where it was asked.
             s.keys("<C-o>")
             assert s.e.main_line() == 2
@@ -251,7 +254,7 @@ test "asking again before there's an answer" {
         s.keys("jgd")
         assert s.until { s => s.e.main_line() != 1 } && s.e.main_line() == 4
         s.keys("gg<space>kj<space>k")
-        assert s.until { s => s.e.status != "" } && s.e.status == "word: two"
+        assert s.until { s => s.e.shown() != "" } && s.e.shown() == "word: two"
         s.end()
     }
 }
@@ -364,7 +367,7 @@ test "a server that wants to be asked again" {
         let s = Serving.new("lsp-busy", "--busy 3 --markdown", ["two\nfunc two\n"])?
         assert s.until { s => s.dump("") != "" }
         s.keys("<space>k")
-        assert s.until { s => s.e.status != "" } && s.e.status == "word: two and more"
+        assert s.until { s => s.e.shown() != "" } && s.e.shown() == "word: two\n\nand more"
         s.keys("gd")
         assert s.until { s => s.e.main_line() == 1 }
         s.end()
@@ -373,6 +376,23 @@ test "a server that wants to be asked again" {
         assert s.until { s => s.dump("") != "" }
         s.keys("gd")
         assert s.until { s => s.e.is_error && s.e.status.contains("busy") }
+        s.end()
+    }
+}
+
+test "hovering in several parts, and while typing something else" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-parts", "--parts", ["two\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("<space>k")
+        assert s.until { s => s.e.shown() != "" } && s.e.shown() == "  word: two\n\nand more"
+        // It's no use in a prompt.
+        for keys in ["<space>k:", "<space>k/"] {
+            s.keys(keys)
+            let _ = s.until { s => s.live.asked is .None }
+            assert s.live.asked is .None && s.e.popup is .None && s.e.prompt is .Some(_)
+            s.keys("<esc>")
+        }
         s.end()
     }
 }

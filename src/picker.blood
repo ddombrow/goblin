@@ -388,7 +388,7 @@ pub fn Files.draw_picker(mut f: Files, mut g: terminal.Grid, mut e: Editor, mut 
     e.picker = .Some(move p)
 }
 
-priv fn draw_box(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, theme: Theme) {
+pub fn draw_box(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, theme: Theme) {
     let b = terminal.border_glyphs(.Single)
     let look = theme.hush()
     terminal.clear_rect(mut g, terminal.rect(x, y, w, h), theme.text)
@@ -502,7 +502,7 @@ priv fn Picker.letters(mut p: Picker, i: u64) -> Vec<bool> {
     out
 }
 
-priv fn width_of(s: str) -> u64 {
+pub fn width_of(s: str) -> u64 {
     let out = 0u64
     let at = 0u64
     while at < s.len() {

@@ -1,0 +1,209 @@
+/// A box with some text beside the cursor, for what a language server says about what's there. It's gone with the next key,
+/// as in Helix, except for those that scroll it.
+namespace goblin
+
+/// The most it takes up, as in Helix.
+priv const MOST_COLS: u64 = 120
+priv const MOST_ROWS: u64 = 26
+/// More text than this is of no use there.
+priv const MOST_TEXT: u64 = 65536
+
+pub struct Popup {
+    text: str
+    /// The first line in it, how many fit, and how many there are.
+    top: u64 = 0
+    rows: u64 = 1
+    count: u64 = 0
+}
+
+/// Shows `text`, without the empty lines around it. Nothing if there's nothing in it.
+pub fn Editor.pop_up(mut e: Editor, text: str) {
+    e.popup = .None
+    let (from, at) = (0u64, 0u64)
+    while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t' || text.byte(at) == '\r' || text.byte(at) == '\n') {
+        at += 1
+        if text.byte(at - 1) == '\n' { from = at }
+    }
+    let end = std.num.min(text.len(), from + MOST_TEXT)
+    while end < text.len() && text.byte(end) & 0xC0 == 0x80 { end -= 1 }
+    let shown = text[from..end].trim_end()
+    if shown.trim() != "" { e.popup = .Some(Popup { text: shown }) }
+}
+
+/// Has the popup take a key, if it's for that. Any other closes it, and does what it always does.
+pub fn Editor.popup_key(mut e: Editor, k: Key) -> bool {
+    let .Some(p) = std.mem.replace(mut e.popup, .None) else { return false }
+    // Then this key is the end of something else.
+    if e.prefix != "" { return false }
+    let half = std.num.max(p.rows / 2, 1)
+    match k.name {
+        "esc" | "C-c" => return true
+        "C-d" | "pagedown" => p.top = std.num.min(p.top + half, p.count - std.num.min(p.rows, p.count))
+        "C-u" | "pageup" => p.top -= std.num.min(half, p.top)
+        _ => return false
+    }
+    e.popup = .Some(move p)
+    true
+}
+
+/// `text` in lines of `cols` at most, broken between words where it can be. Those of code keep their indentation,
+/// up to half of that.
+pub fn wrapped(text: str, cols: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = clean_line(raw)
+        let blanks = 0u64
+        while blanks < line.len() && line.byte(blanks) == ' ' { blanks += 1 }
+        if blanks > cols / 2 { line = line[blanks - cols / 2..line.len()].clone() }
+        // `space` is after the last blank in this part, and the part's width up to there.
+        let (start, at, wide, space, before) = (0u64, 0u64, 0u64, 0u64, 0u64)
+        let is_blank = true
+        while at < line.len() {
+            let next = std.text.next_grapheme(line, at)
+            let w = cell_width(std.bytes.of_str(line[at..next]), 0, 1)
+            if line.byte(at) == ' ' { if !is_blank { space = next; before = wide + w } } else {
+                is_blank = false
+                if wide + w > cols && at > start {
+                    if space > start { out.push(line[start..space].trim_end()); start = space; wide -= before } else { out.push(line[start..at].clone()); start = at; wide = 0 }
+                    space = start
+                }
+            }
+            wide += w
+            at = next
+        }
+        out.push(line[start..line.len()].trim_end())
+    }
+    out
+}
+
+/// Without what a terminal can't show in one place.
+priv fn clean_line(raw: str) -> str {
+    let out = ""
+    for c in raw.trim_end().chars() { if c == 9 { out.push("    ") } else if c < 0x20 || c == 0x7F { out.push(control(c.to_u8())) } else { out.push_char(c) } }
+    out
+}
+
+/// Without room for a popup there's the bottom line, which was drawn already.
+priv fn say_instead(mut g: terminal.Grid, mut e: Editor, text: str, theme: Theme) {
+    e.say(one_line(text))
+    if g.rows >= 2 && g.cols >= 4 { status_line(mut g, e, g.rows - 1, g.cols, e.main_column(), theme) }
+}
+
+/// Draws the popup under the main cursor, or above it if that's where there's room. Helix goes by whether there are six
+/// lines below, however many it needs.
+pub fn draw_popup(mut g: terminal.Grid, mut e: Editor, theme: Theme) {
+    let .Some(p) = std.mem.replace(mut e.popup, .None) else { return }
+    let (cols, rows) = (g.cols, g.rows)
+    if cols < 12 || rows < 6 { say_instead(mut g, mut e, p.text, theme); return }
+    let lines = wrapped(p.text, std.num.min(cols, MOST_COLS) - 4)
+    let line = e.main_line() - e.top
+    let col = std.num.min(std.num.min(e.gutter(), cols - 1) + e.main_column() - e.left, cols - 1)
+    let below = rows - 1 - std.num.min(line + 1, rows - 1)
+    let wanted = std.num.min(lines.len() + 2, MOST_ROWS)
+    let is_below = wanted <= below || below >= line
+    let h = std.num.min(wanted, if is_below { below } else { line })
+    if h < 3 { say_instead(mut g, mut e, p.text, theme); return }
+    let wide = 0u64
+    for x in lines { wide = std.num.max(wide, width_of(x)) }
+    let w = std.num.min(wide + 4, std.num.min(cols, MOST_COLS))
+    let x = std.num.min(col, cols - w)
+    let y = if is_below { line + 1 } else { line - h }
+    p.rows = h - 2
+    p.count = lines.len()
+    // There may be more room than before.
+    p.top = std.num.min(p.top, p.count - std.num.min(p.rows, p.count))
+    draw_box(mut g, x, y, w, h, theme)
+    for i in 0..std.num.min(p.rows, p.count) { let _ = terminal.put_str_clipped(mut g, x + 2, y + 1 + i, w - 4, lines[p.top + i], theme.text) }
+    if p.count > p.rows {
+        let where_at = " ${std.num.min(p.top + p.rows, p.count)}/${p.count} "
+        if where_at.len() + 2 <= w { let _ = terminal.put_str(mut g, x + w - 1 - where_at.len(), y + h - 1, where_at, theme.hush()) }
+    }
+    e.popup = .Some(move p)
+}
+
+test "breaking lines for the popup" {
+    assert wrapped("one two three", 7) == ["one two", "three"] && wrapped("one two", 7) == ["one two"]
+    // Blanks at the break are left out, and those before code kept.
+    assert wrapped("one   two", 4) == ["one", "two"] && wrapped("  if x {\n\ty\n", 20) == ["  if x {", "    y", ""]
+    assert wrapped("abcdefgh ij", 3) == ["abc", "def", "gh", "ij"] && wrapped("", 5) == [""]
+    // Too much indentation leaves half for the rest.
+    assert wrapped("          x", 8) == ["    x"]
+    // Some characters take two cells.
+    assert wrapped("\u{65E5}\u{672C}\u{8A9E}", 5) == ["\u{65E5}\u{672C}", "\u{8A9E}"]
+    assert wrapped("a\u{1B}[31m", 20) == ["a\u{241B}[31m"]
+}
+
+/// The rows of a screen with the popup on it.
+priv fn popped(mut e: Editor, cols: u64, rows: u64) -> Vec<str> {
+    let g = terminal.new_grid(cols, rows)
+    e.fit(rows)
+    e.fit_columns(cols)
+    draw(mut g, e, [], sixteen())
+    draw_popup(mut g, mut e, sixteen())
+    let out: Vec<str> = []
+    for y in 0..rows {
+        let row = ""
+        for x in 0..cols { if x < g.cols && y < g.rows { row.push(terminal.cell_text(g, x, y)) } }
+        out.push(row.trim_end())
+    }
+    out
+}
+
+test "where the popup goes" {
+    let e = Editor.new(std.bytes.of_str("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n"))
+    e.pop_up("hi\nyou\n")
+    let r = popped(mut e, 30, 11)
+    assert r[0] == "   1 a" && r[1].contains("\u{250C}") && r[2].contains("\u{2502} hi  \u{2502}") && r[3].contains("you") && r[4].contains("\u{2514}")
+    // Above when there's no room below.
+    e.keys("ge")
+    e.pop_up("hi\nyou\nthere")
+    let r = popped(mut e, 30, 11)
+    let at = e.main_line() - e.top
+    assert r[at - 1].contains("\u{2514}") && r[at - 5].contains("\u{250C}")
+    // It stays on the screen, and on one that's too small it's at the bottom.
+    e.pop_up("a long line that is wider than there is room for")
+    for row in popped(mut e, 20, 11) { assert width_of(row) <= 20 }
+    e.pop_up("hi\nyou")
+    assert popped(mut e, 30, 4)[3].contains("hi you") && e.popup is .None
+    // However wide the screen is, and whatever the text starts with.
+    let e = Editor.new(std.bytes.of_str("a\n"))
+    e.pop_up("${" ".repeat(300)}x")
+    let r = popped(mut e, 200, 12)
+    assert r[1].contains("\u{250C}")
+    for row in r[0..11] { assert width_of(row) <= 5 + MOST_COLS }
+}
+
+test "what isn't worth a popup" {
+    let e = Editor.new(std.bytes.of_str("a\n"))
+    e.pop_up(" \n\t\n")
+    assert e.popup is .None
+    // Empty lines before it go, and the indentation of its first line stays.
+    e.pop_up("\n \n  if x {\n    y\n\n")
+    assert e.popup is .Some(p) && p.text == "  if x {\n    y"
+    // It's for where the cursor was when it came.
+    e.pop_up("x")
+    e.steps = [.Do { cmd: .Right, extend: .None }]
+    e.do_steps()
+    assert e.popup is .None
+}
+
+test "keys for the popup" {
+    let e = Editor.new(std.bytes.of_str("a\nb\nc\n"))
+    e.pop_up("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12")
+    let _ = popped(mut e, 30, 10)
+    e.keys("<C-d>")
+    assert e.popup is .Some(p) && p.top == p.rows / 2 && e.main_line() == 0
+    e.keys("<C-d><C-d><C-d><C-d><C-d><C-d>")
+    assert e.popup is .Some(p) && p.top == p.count - p.rows
+    e.keys("<C-u><C-u><C-u><C-u><C-u><C-u><C-u>")
+    assert e.popup is .Some(p) && p.top == 0
+    // Escape only closes it, and others also do what they do.
+    e.keys("v")
+    assert e.popup is .None && e.mode == .Select
+    e.pop_up("x")
+    e.keys("<esc>")
+    assert e.popup is .None && e.mode == .Select
+    e.pop_up("x")
+    e.keys("<esc>j")
+    assert e.popup is .None && e.main_line() == 1
+}

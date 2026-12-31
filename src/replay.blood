@@ -32,6 +32,8 @@ pub fn Editor.paste_text(mut e: Editor, text: str) { e.input(.Paste { text: text
 
 /// Does what `x` is for, whether it was typed or is played.
 priv fn Editor.take(mut e: Editor, x: Input) {
+    if x is .Key { key } { if e.popup_key(key) { return } }
+    e.popup = .None
     let inserting = e.mode == .Insert && e.prompt is .None && e.picker is .None
     e.is_new_insert = false
     match x {
