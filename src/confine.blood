@@ -46,6 +46,7 @@ extern service Kernel {
     fn limits(which: i32, @ptr mut both: [u64]) -> i32 = "getrlimit"
     fn limit(which: i32, @ptr both: [u64]) -> i32 = "setrlimit"
     fn close(fd: i32) -> i32 = "close"
+    fn on_signal(which: i32, what: u64) -> u64 = "signal"
     fn uname(@ptr mut out: [u8]) -> i32 = "uname"
     fn get_memory(n: u64) -> u64 = "malloc"
     fn copy_in(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy"
@@ -166,6 +167,10 @@ priv fn closed_the_rest() -> bool needs { std.sys.Fs, Kernel } {
     }
     true
 }
+
+/// Goes on when the terminal goes away. Reading from it fails then, so goblin ends as it always does: it keeps what isn't
+/// saved, and stops what it started. What it starts ignores the signal too.
+pub fn outlive_terminal() needs { Kernel } { let _ = Kernel.on_signal(std.os.SIGHUP, std.os.SIG_IGN) }
 
 /// Limits what this process may use. Returns which limit was refused, or nothing. Limits that are lower already stay as
 /// they are.

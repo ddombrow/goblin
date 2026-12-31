@@ -6,7 +6,7 @@ let run (c: Context) =
     match c.arg with
     | "slow" ->
         let mut n = 0
-        while n < 6000000 do n <- n + 1
+        while n < 20000000 do n <- n + 1
         [Insert "!"]
     | "forever" ->
         while true do ()
@@ -114,6 +114,20 @@ test "typing goes on while a plugin runs" {
         assert !slow || (moved == "!ab\n" && typed == "zab\n" && dropped == "put wasn't done, as the text has changed since")
         assert much.contains("too much memory")
         t.end()
+    }
+}
+
+test "a busy computer doesn't cost the host" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("heme-busy", "ab\n", [("put.heme", PLUGIN.clone())])?
+        t.keys(":put slow<ret>")
+        // As if others had the processor for a while.
+        let pid = if t.all.hosted is .Some(s) { "${s.child.pid()}" } else { "" }
+        sh("kill -STOP $pid; (sleep 2.1; kill -CONT $pid) >/dev/null 2>&1 &")
+        t.wait()
+        let (text, kept) = (t.text(), t.all.hosted is .Some(_))
+        t.end()
+        assert pid != "" && text == "!ab\n" && kept
     }
 }
 

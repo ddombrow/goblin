@@ -91,8 +91,9 @@ and in which line.
 
 These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
 something needs a plugin: just after the text is on screen in a file goblin has no grammar for, else with the first command.
-It's confined as below, and on Linux can't even start itself again. If it crashes, or takes over two seconds, you lose that one
-answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its answer is dropped.
+It's confined as below, and on Linux can't even start itself again. If it crashes, or a command takes over five seconds,
+you lose that one answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its
+answer is dropped.
 
 ### Extensions, in Roc
 
