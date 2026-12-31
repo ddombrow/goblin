@@ -120,6 +120,9 @@ only running the server and drawing what comes back.
 - [ ] Core: marks beside and under the text, and a small popup. Git changes can then use the marks too.
 - [ ] Extension: problems (`]d`), `gd` `gr`, hover (`space k`), rename, then completion
 
+- [ ] Then the host for plugins in Heme as an extension like that, written in Blood and using Heme as it is. The core is left
+      with one kind of thing outside it, and another language can be added without changing it.
+
 If typing can't stay quick this way, the protocol moves to the core and the choices about it stay in the extension.
 
 ## Not part of basic parity
