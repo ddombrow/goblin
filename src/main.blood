@@ -218,6 +218,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .GoTo { file } => if file != e.file { files.show(mut e, mut d, file, false); files.list_again(mut e) }
             .OpenAt { path, line, last } => files.open_at(mut e, mut d, path, line, last)
             .Pick { what } => files.pick(mut e, what)
+            .PickCommand { count, register } => e.pick_command(mut plugins, count, register)
             .Close { what, force } => files.close(mut e, mut d, what, force)
             .KeepTheme => e.keep_theme()
             .BuildExtension => e.build_extension(mut plugins)
@@ -253,7 +254,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
 }
 
 /// Pasted text for a line that's being typed, with blanks for what can't be in one.
-priv fn one_line(text: str) -> str {
+pub fn one_line(text: str) -> str {
     let out = ""
     let i = 0u64
     while i < text.len() {

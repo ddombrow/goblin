@@ -98,7 +98,7 @@ could use it to do what only another plugin may.
 - [x] Core: a picker, which is a list, fuzzy matching and a preview, for files (`space f`) and open files (`space b`).
       These were meant to be plugins, but plugins can't read files, on purpose.
 - [x] Core: the same for text in files (`space /`)
-- [ ] Core: and for commands (`space ?`)
+- [x] Core: and for commands (`space ?`), with their keys, and plugins' among them
 
 This is the point where goblin is usable for a whole project.
 

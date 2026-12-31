@@ -39,7 +39,7 @@ priv fn Editor.take(mut e: Editor, x: Input) {
         .Paste { text } => e.put_text(text)
     }
     // A key that opens something is no part of the insert, as `.` would open it again.
-    if e.requests.any({ r => r is .Pick { .. } || r is .Open { .. } }) { return }
+    if e.requests.any({ r => r is .Pick { .. } || r is .PickCommand { .. } || r is .Open { .. } }) { return }
     if inserting && !e.is_new_insert { e.last_insert.typed.push(x.clone()) }
 }
 
@@ -181,7 +181,7 @@ pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
 }
 
 /// Helix's notation for a key's name, with `>` and the like spelled out.
-priv fn notation(name: str) -> str {
+pub fn notation(name: str) -> str {
     let cut = 0u64
     while name.len() - cut > 2 && name.byte(cut + 1) == '-' { cut += 2 }
     let last = match name[cut..name.len()] { "<" => "lt", ">" => "gt", "-" => "minus", other => other }
