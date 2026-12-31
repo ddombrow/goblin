@@ -1,0 +1,181 @@
+/// The list of commands.
+namespace goblin
+
+priv struct Listing { e: Editor, d: Disk = Disk {}, files: Files = Files {}, plugins: Plugins, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "" } }
+
+priv fn Listing.new(settings: str, text: str, dir: str) -> Listing needs { std.sys.Fs } {
+    let l = Listing { e: Editor.new(std.bytes.of_str(text)), plugins: Plugins { dirs: [dir.clone()], helper: built_goblin(), api: "runtime/heme" } }
+    l.e.file = l.files.add_front()
+    l.e.use_settings(read_settings(settings))
+    l
+}
+
+/// Presses `keys` as the main loop does, and gives the text.
+priv fn Listing.keys(mut l: Listing, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    for k in parse_keys(keys) {
+        l.e.key(k)
+        l.serve()
+        while l.e.is_playing() { l.e.play(); l.serve() }
+    }
+    lossy(l.e.text())
+}
+
+priv fn Listing.serve(mut l: Listing) needs { std.sys.Fs, std.sys.Process } {
+    let _ = serve(mut l.e, mut l.d, mut l.files, mut l.plugins, mut l.clipboard, mut l.grammar)
+    l.e.go_on_hosting(mut l.plugins)
+    while l.plugins.is_waiting() { l.e.go_on_hosting(mut l.plugins) }
+}
+
+/// The keys that the list has for `name`, or `None` if it isn't there.
+priv fn Listing.keys_of(l: Listing, name: str) -> Option<str> {
+    let .Some(p) = l.e.picker else { return .None }
+    let .Some(o) = p.offers else { return .None }
+    for i in 0..p.names.len() { if p.names[i] == name { return .Some(o.all[i].keys.clone()) } }
+    .None
+}
+
+/// The first in the list.
+priv fn Listing.first(mut l: Listing) -> str needs { std.sys.Fs } {
+    while l.files.go_on_picking(mut l.e) {}
+    if l.e.picker is .Some(p) { if p.count() > 0 { return p.names[p.nth(0)].clone() } }
+    ""
+}
+
+test "every command has one name and is known" {
+    let seen: Vec<str> = []
+    for n in NAMED {
+        assert !seen.contains(n.name)
+        seen.push(n.name.clone())
+        // One without a description is another name for one that has it, or does nothing.
+        if n.doc == "" && n.cmd != .Nothing { assert NAMED.any({ x => x.doc != "" && x.cmd == n.cmd }) }
+    }
+    for t in TYPED {
+        for name in t.names.split(" ") {
+            assert !seen.contains(name)
+            seen.push(name.clone())
+            let e = Editor.new([])
+            e.command("$name something")
+            // Not left to the plugins, which is what's done with one that goblin doesn't know.
+            assert !e.requests.any({ r => r is .Plugin { .. } })
+        }
+    }
+}
+
+test "every key's command is in the list" {
+    let without: Vec<str> = []
+    for mode in [Mode.Normal, .Select, .Insert] {
+        for (path, cmd) in default_keys(mode) { if cmd != .StickyView && !NAMED.any({ x => x.doc != "" && x.cmd == cmd }) { without.push("$path in $mode") } }
+    }
+    assert without == []
+}
+
+test "choosing a command" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let l = Listing.new("", "one two\nthree\nfour\n", "/nothing")
+        assert l.keys("<space>?delete_selection") == "one two\nthree\nfour\n" && l.first() == "delete_selection" && l.keys_of("delete_selection") == .Some("d")
+        assert l.keys("<ret>") == "ne two\nthree\nfour\n" && l.e.picker is .None && l.e.count == 0
+        // It's undone by itself.
+        assert l.keys("u") == "one two\nthree\nfour\n"
+        // The count and the register were for the command.
+        assert l.keys("2<space>?move_line_down<ret>") != "" && l.e.main_line() == 2
+        assert l.keys("gg\"a<space>?^yank$$<ret>") != "" && l.keys("\"ap") == "oone two\nthree\nfour\n"
+        l.keys("ugg")
+        // One that waits for a key, one that inserts, which `.` does again, and one that asks for a line.
+        assert l.keys("<space>?find_next_char<ret>t") != "" && l.keys("d") == "wo\nthree\nfour\n"
+        assert l.keys("<space>?append_mode<ret>!<esc>") == "w!o\nthree\nfour\n" && l.e.mode == .Normal && l.keys("j.") == "w!o\nth!ree\nfour\n"
+        assert l.keys("<space>?^:open$$<ret>") != "" && l.e.prompt == .Some("open ")
+        l.keys("<esc>")
+        // Esc does nothing, and the list doesn't come back as the last one.
+        assert l.keys("<space>?undo<esc>") == "w!o\nth!ree\nfour\n" && l.keys("<space>'") != "" && l.e.is_error && l.e.picker is .None
+        l.keys("<space>?^:theme$$<ret>terminal<ret>")
+        assert l.e.theme == "terminal"
+        // By what it does, not by its name.
+        l.keys("<space>?clipboard before")
+        assert l.first() == "paste_clipboard_before"
+        l.keys("<C-u><C-w><C-w>upper case")
+        assert l.first() == "switch_to_uppercase" || l.first() == "switch_case"
+        l.plugins.stop()
+    }
+}
+
+test "keys in the list" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let l = Listing.new("[keys.normal]\nC-l = 'select_all'\nd = 'no_op'\nz = 'undo'\nF5 = ':theme terminal'\nF6 = ':bn'\nF7 = ['yank', 'undo']\nF8 = 'extend_char_left'\n[keys.normal.space]\nq = ':quit'\n[language.c.keys.normal]\nF9 = 'redo'\nC-l = 'yank'\n", "one\n", "/nothing")
+        l.keys("<space>?")
+        for (name, keys) in [("select_all", "% <C-l>"), ("delete_selection", ""), ("undo", "u z"), ("align_view_top", ""), (":theme", ""), (":buffer-next", "<F6>"), ("yank", "y"), (":quit", "<space>q"), ("move_char_left", "h <left>"),
+            ("extend_char_left", "<F8>"), ("file_picker", "<space>f"), ("command_palette", "<space>?"), ("goto_file_start", "gg"), ("unindent", "<lt>"), ("jump_forward", "<C-i> <tab>"), ("redo", "U")] {
+            assert "$name: ${l.keys_of(name) ?? "not there"}" == "$name: $keys"
+        }
+        assert l.keys_of("no_op") is .None
+        // By the language, and in select mode.
+        l.keys("<esc>v:lang c<ret><space>?")
+        assert l.keys_of("extend_char_left") == .Some("h <left>") && l.keys_of("move_char_left") == .Some("") && l.keys_of("redo") == .Some("U")
+        l.keys("<esc><esc><space>?")
+        assert l.keys_of("redo") == .Some("U <F9>") && l.keys_of("yank") == .Some("y <C-l>") && l.keys_of("select_all") == .Some("%")
+        l.plugins.stop()
+    }
+}
+
+test "keys that something shorter took" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let l = Listing.new("[keys.normal.space]\nq = ':quit'\n[keys.normal.X.Y]\nF9 = 'redo'\nF8 = 'undo'\n[keys.normal]\nF7 = 'undo'\n[language.c.keys.normal]\nspace = 'yank'\nF5 = ':command-list'\nF6 = 'command_palette'\n[language.c.keys.normal.X]\nY = 'yank'\n", "one\n", "/nothing")
+        l.keys("<space>?")
+        // By the place in the settings.
+        assert l.keys_of(":quit") == .Some("<space>q") && l.keys_of("redo") == .Some("U XY<F9>") && l.keys_of("undo") == .Some("u XY<F8> <F7>")
+        l.keys("<esc>:lang c<ret><F6>")
+        assert l.keys_of(":quit") == .Some("") && l.keys_of("redo") == .Some("U") && l.keys_of("yank") == .Some("y <space> XY") && l.keys_of("file_picker") == .Some("")
+        l.plugins.stop()
+    }
+}
+
+test "the count and register for a plugin's command" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let l = Listing.new("[keys.normal]\nF5 = ':increment'\n", "1\n", "plugins")
+        assert l.keys("3<space>?^:increment$$<ret>") == "4\n"
+        assert l.keys("3<F5>") == "7\n" && l.keys("<F5>") == "8\n"
+        // As in Helix, one that's typed goes without.
+        assert l.keys("3:increment<ret>") == "9\n"
+        l.plugins.stop()
+        // With `#` it adds one more to each number after the first.
+        l = Listing.new("", "1\n1\n", "plugins")
+        assert l.keys("C\"#<space>?^:increment$$<ret>") == "2\n3\n" && l.e.register == "\""
+        l.plugins.stop()
+    }
+}
+
+test "a macro that chooses a command" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let l = Listing.new("[keys.normal]\nX = ['command_palette', 'goto_line_end']\n", "abc\nabc\nabc\n", "/nothing")
+        assert l.keys("Q<space>?^delete_selection$$<ret>jQ") == "bc\nabc\nabc\n" && l.keys("2q") == "bc\nbc\nbc\n"
+        // What's after it for a key waits until it's done.
+        assert l.keys("ggX^delete_selection$$<ret>") == "c\nbc\nbc\n" && l.keys("X^switch_to_uppercase$$<ret>d") == "\nbc\nbc\n"
+        l.plugins.stop()
+    }
+}
+
+test "plugins' commands in the list" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let l = Listing.new("[keys.normal]\nF5 = ':trim'\n", "one  \ntwo\n", "plugins")
+        l.keys("<space>?")
+        assert l.keys_of(":trim") == .Some("<F5>") && l.keys_of(":reflow") is .Some(_)
+        assert l.keys("^:trim$$<ret>") == "one\ntwo\n"
+        l.plugins.stop()
+    }
+}
+
+test "the list of commands on screens of any size" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let l = Listing.new("", "one\n", "/nothing")
+        l.keys("<space>?")
+        let f = Files {}
+        for typed in ["", "zzzzz", "yank"] {
+            if std.mem.replace(mut l.e.picker, .None) is .Some(p) { p.type_in(typed); l.e.picker = .Some(move p) }
+            for cols in 1..130u64 { for rows in [1u64, 2, 5, 9, 30] {
+                let g = terminal.new_grid(cols, rows)
+                let v = Preview { grammar: Grammar { dir: "" } }
+                f.draw_picker(mut g, mut l.e, mut v, sixteen())
+            } }
+        }
+        l.plugins.stop()
+    }
+}

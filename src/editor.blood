@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -529,6 +529,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PickFileBeside => e.requests.push(.Pick { what: .Beside })
         .PickOpen => e.requests.push(.Pick { what: .Open })
         .PickText => { let register = e.search_register(); e.requests.push(.Pick { what: .Text { dir: ".", register } }) }
+        .PickCommand => e.requests.push(.PickCommand { count: e.count, register: e.register.clone() })
         .PickAgain => e.requests.push(.Pick { what: .Again })
         .Undo => e.undo()
         .Redo => e.redo()
@@ -1315,7 +1316,7 @@ priv fn Editor.prompt_key(mut e: Editor, k: Key) {
 /// Has the plugin command `name` run once the key is done.
 priv fn Editor.ask_plugin_for(mut e: Editor, name: str) { e.requests.push(.Plugin { name: name.clone(), arg: "", count: e.n(), register: e.register.clone() }) }
 
-/// Runs what was typed after `:`.
+/// Runs what was typed after `:`, or is for a key. Then there may be a count and a register, which plugins are told.
 pub fn Editor.command(mut e: Editor, line: str) {
     let text = line.trim()
     if text == "" { return }
@@ -1356,7 +1357,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {
             let number = std.num.parse_u64(name) ?? 0
-            if number > 0 { let _ = e.save_jump(); e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg, count: 1, register: "\"" }) }
+            if number > 0 { let _ = e.save_jump(); e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg, count: e.n(), register: e.register.clone() }) }
         }
     }
 }

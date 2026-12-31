@@ -1,0 +1,379 @@
+/// Every command there is, by Helix's name for it, and the list of them to choose from (`space ?`).
+namespace goblin
+
+/// A command for a key. `extend` is whether it always extends the selection or never does. Without either it goes by the mode.
+/// Those without a `doc` are other names for one that has it, and aren't listed.
+pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub doc: str }
+
+/// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
+pub struct Typed { pub names: str, needs: bool, pub doc: str }
+
+pub const NAMED: [Named; 189] = [
+    Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
+    Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
+    Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
+    Named { name: "move_line_down", cmd: .Down, extend: .Some(false), doc: "Move down" },
+    Named { name: "extend_char_left", cmd: .Left, extend: .Some(true), doc: "Extend to the left" },
+    Named { name: "extend_char_right", cmd: .Right, extend: .Some(true), doc: "Extend to the right" },
+    Named { name: "extend_line_up", cmd: .Up, extend: .Some(true), doc: "Extend up" },
+    Named { name: "extend_line_down", cmd: .Down, extend: .Some(true), doc: "Extend down" },
+    Named { name: "move_next_word_start", cmd: .WordNext, extend: .Some(false), doc: "Move to the start of the next word" },
+    Named { name: "move_next_word_end", cmd: .WordEnd, extend: .Some(false), doc: "Move to the end of the next word" },
+    Named { name: "move_prev_word_start", cmd: .WordPrev, extend: .Some(false), doc: "Move to the start of the previous word" },
+    Named { name: "move_next_long_word_start", cmd: .LongNext, extend: .Some(false), doc: "Move to the start of the next long word" },
+    Named { name: "move_next_long_word_end", cmd: .LongEnd, extend: .Some(false), doc: "Move to the end of the next long word" },
+    Named { name: "move_prev_long_word_start", cmd: .LongPrev, extend: .Some(false), doc: "Move to the start of the previous long word" },
+    Named { name: "extend_next_word_start", cmd: .WordNext, extend: .Some(true), doc: "Extend to the start of the next word" },
+    Named { name: "extend_next_word_end", cmd: .WordEnd, extend: .Some(true), doc: "Extend to the end of the next word" },
+    Named { name: "extend_prev_word_start", cmd: .WordPrev, extend: .Some(true), doc: "Extend to the start of the previous word" },
+    Named { name: "extend_next_long_word_start", cmd: .LongNext, extend: .Some(true), doc: "Extend to the start of the next long word" },
+    Named { name: "extend_next_long_word_end", cmd: .LongEnd, extend: .Some(true), doc: "Extend to the end of the next long word" },
+    Named { name: "extend_prev_long_word_start", cmd: .LongPrev, extend: .Some(true), doc: "Extend to the start of the previous long word" },
+    Named { name: "find_next_char", cmd: .Find, extend: .Some(false), doc: "Move to the next one of a character" },
+    Named { name: "find_prev_char", cmd: .FindBack, extend: .Some(false), doc: "Move to the previous one of a character" },
+    Named { name: "find_till_char", cmd: .Till, extend: .Some(false), doc: "Move to just before the next one of a character" },
+    Named { name: "till_prev_char", cmd: .TillBack, extend: .Some(false), doc: "Move to just after the previous one of a character" },
+    Named { name: "extend_next_char", cmd: .Find, extend: .Some(true), doc: "Extend to the next one of a character" },
+    Named { name: "extend_prev_char", cmd: .FindBack, extend: .Some(true), doc: "Extend to the previous one of a character" },
+    Named { name: "extend_till_char", cmd: .Till, extend: .Some(true), doc: "Extend to just before the next one of a character" },
+    Named { name: "extend_till_prev_char", cmd: .TillBack, extend: .Some(true), doc: "Extend to just after the previous one of a character" },
+    Named { name: "repeat_last_motion", cmd: .RepeatFind, extend: .None, doc: "Go to the last character looked for again" },
+    Named { name: "goto_file_start", cmd: .FileStart, extend: .Some(false), doc: "Go to the start of the file, or to the line that the count says" },
+    Named { name: "goto_last_line", cmd: .LastLine, extend: .Some(false), doc: "Go to the last line" },
+    Named { name: "goto_column", cmd: .Column, extend: .Some(false), doc: "Go to the column that the count says" },
+    Named { name: "extend_to_file_start", cmd: .FileStart, extend: .Some(true), doc: "Extend to the start of the file, or to the line that the count says" },
+    Named { name: "extend_to_last_line", cmd: .LastLine, extend: .Some(true), doc: "Extend to the last line" },
+    Named { name: "extend_to_column", cmd: .Column, extend: .Some(true), doc: "Extend to the column that the count says" },
+    Named { name: "goto_line", cmd: .GotoLine, extend: .None, doc: "Go to the line that the count says" },
+    Named { name: "goto_line_start", cmd: .LineStart, extend: .None, doc: "Go to the start of the line" },
+    Named { name: "goto_line_end", cmd: .LineEnd, extend: .None, doc: "Go to the end of the line" },
+    Named { name: "goto_line_end_newline", cmd: .LineEndNewline, extend: .None, doc: "Go to the line ending" },
+    Named { name: "goto_first_nonwhitespace", cmd: .FirstNonblank, extend: .None, doc: "Go to the first character in the line that isn't blank" },
+    Named { name: "goto_window_top", cmd: .WindowTop, extend: .None, doc: "Go to the top of the screen" },
+    Named { name: "goto_window_center", cmd: .WindowMiddle, extend: .None, doc: "Go to the middle of the screen" },
+    Named { name: "goto_window_bottom", cmd: .WindowBottom, extend: .None, doc: "Go to the bottom of the screen" },
+    Named { name: "goto_next_paragraph", cmd: .NextParagraph, extend: .None, doc: "Go to the next paragraph" },
+    Named { name: "goto_prev_paragraph", cmd: .PrevParagraph, extend: .None, doc: "Go to the previous paragraph" },
+    Named { name: "goto_next_function", cmd: .GoThing { kind: 'f', back: false }, extend: .None, doc: "Go to the next function" },
+    Named { name: "goto_prev_function", cmd: .GoThing { kind: 'f', back: true }, extend: .None, doc: "Go to the previous function" },
+    Named { name: "goto_next_class", cmd: .GoThing { kind: 't', back: false }, extend: .None, doc: "Go to the next type or class" },
+    Named { name: "goto_prev_class", cmd: .GoThing { kind: 't', back: true }, extend: .None, doc: "Go to the previous type or class" },
+    Named { name: "goto_next_parameter", cmd: .GoThing { kind: 'a', back: false }, extend: .None, doc: "Go to the next parameter" },
+    Named { name: "goto_prev_parameter", cmd: .GoThing { kind: 'a', back: true }, extend: .None, doc: "Go to the previous parameter" },
+    Named { name: "goto_next_comment", cmd: .GoThing { kind: 'c', back: false }, extend: .None, doc: "Go to the next comment" },
+    Named { name: "goto_prev_comment", cmd: .GoThing { kind: 'c', back: true }, extend: .None, doc: "Go to the previous comment" },
+    Named { name: "goto_next_test", cmd: .GoThing { kind: 'T', back: false }, extend: .None, doc: "Go to the next test" },
+    Named { name: "goto_prev_test", cmd: .GoThing { kind: 'T', back: true }, extend: .None, doc: "Go to the previous test" },
+    Named { name: "goto_next_entry", cmd: .GoThing { kind: 'e', back: false }, extend: .None, doc: "Go to the next entry of a list or the like" },
+    Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
+    Named { name: "goto_last_modification", cmd: .LastChange, extend: .None, doc: "Go to the last change" },
+    Named { name: "save_selection", cmd: .SaveJump, extend: .None, doc: "Remember this place, to jump back to" },
+    Named { name: "jump_backward", cmd: .JumpBack, extend: .None, doc: "Jump back" },
+    Named { name: "jump_forward", cmd: .JumpForward, extend: .None, doc: "Jump forward" },
+    Named { name: "goto_next_buffer", cmd: .NextFile, extend: .None, doc: "Go to the next open file" },
+    Named { name: "goto_previous_buffer", cmd: .PrevFile, extend: .None, doc: "Go to the previous open file" },
+    Named { name: "goto_last_accessed_file", cmd: .LastFile, extend: .None, doc: "Go to the file you were in before" },
+    Named { name: "goto_last_modified_file", cmd: .LastModifiedFile, extend: .None, doc: "Go to the file you changed last" },
+    Named { name: "file_picker", cmd: .PickFile, extend: .None, doc: "List the files in the project" },
+    Named { name: "file_picker_in_current_directory", cmd: .PickFileHere, extend: .None, doc: "List the files in the folder goblin runs in" },
+    Named { name: "file_picker_in_current_buffer_directory", cmd: .PickFileBeside, extend: .None, doc: "List the files in this file's folder" },
+    Named { name: "buffer_picker", cmd: .PickOpen, extend: .None, doc: "List the open files" },
+    Named { name: "global_search", cmd: .PickText, extend: .None, doc: "Search the text of all files" },
+    Named { name: "command_palette", cmd: .PickCommand, extend: .None, doc: "List all commands" },
+    Named { name: "last_picker", cmd: .PickAgain, extend: .None, doc: "Go back to the last list" },
+    Named { name: "search", cmd: .Search, extend: .None, doc: "Search for a pattern" },
+    Named { name: "rsearch", cmd: .SearchBack, extend: .None, doc: "Search for a pattern backwards" },
+    Named { name: "search_next", cmd: .SearchNext, extend: .Some(false), doc: "Select the next match" },
+    Named { name: "search_prev", cmd: .SearchPrev, extend: .Some(false), doc: "Select the previous match" },
+    Named { name: "extend_search_next", cmd: .SearchNext, extend: .Some(true), doc: "Add the next match to the selection" },
+    Named { name: "extend_search_prev", cmd: .SearchPrev, extend: .Some(true), doc: "Add the previous match to the selection" },
+    Named { name: "search_selection", cmd: .SearchSelection, extend: .None, doc: "Search for what's selected" },
+    Named { name: "search_selection_detect_word_boundaries", cmd: .SearchSelectionWords, extend: .None, doc: "Search for what's selected, as whole words" },
+    Named { name: "select_mode", cmd: .SelectMode, extend: .None, doc: "Go to select mode, where motions extend" },
+    Named { name: "normal_mode", cmd: .NormalMode, extend: .None, doc: "Go to normal mode" },
+    Named { name: "insert_mode", cmd: .Insert, extend: .None, doc: "Insert before the selection" },
+    Named { name: "append_mode", cmd: .Append, extend: .None, doc: "Insert after the selection" },
+    Named { name: "insert_at_line_start", cmd: .InsertLineStart, extend: .None, doc: "Insert at the start of the line" },
+    Named { name: "insert_at_line_end", cmd: .InsertLineEnd, extend: .None, doc: "Insert at the end of the line" },
+    Named { name: "open_below", cmd: .OpenBelow, extend: .None, doc: "Insert on a new line below" },
+    Named { name: "open_above", cmd: .OpenAbove, extend: .None, doc: "Insert on a new line above" },
+    Named { name: "command_mode", cmd: .CommandLine, extend: .None, doc: "Type a command" },
+    Named { name: "select_all", cmd: .All, extend: .None, doc: "Select the whole file" },
+    Named { name: "extend_line_below", cmd: .LineBelow, extend: .None, doc: "Select the line, or the next one too" },
+    Named { name: "extend_to_line_bounds", cmd: .LineBounds, extend: .None, doc: "Extend to whole lines" },
+    Named { name: "shrink_to_line_bounds", cmd: .ShrinkToLines, extend: .None, doc: "Shrink to whole lines" },
+    Named { name: "collapse_selection", cmd: .Collapse, extend: .None, doc: "Shrink the selection to its cursor" },
+    Named { name: "flip_selections", cmd: .Flip, extend: .None, doc: "Put the cursor at the other end of the selection" },
+    Named { name: "ensure_selections_forward", cmd: .FaceForward, extend: .None, doc: "Put the cursor at the end of the selection" },
+    Named { name: "trim_selections", cmd: .Trim, extend: .None, doc: "Leave out blanks around the selection" },
+    Named { name: "select_regex", cmd: .SelectMatches, extend: .None, doc: "Select what matches a pattern in the selection" },
+    Named { name: "split_selection", cmd: .SplitMatches, extend: .None, doc: "Split the selection where a pattern matches" },
+    Named { name: "split_selection_on_newline", cmd: .SplitLines, extend: .None, doc: "Split the selection into its lines" },
+    Named { name: "keep_selections", cmd: .KeepMatches, extend: .None, doc: "Keep the selections that match a pattern" },
+    Named { name: "remove_selections", cmd: .RemoveMatches, extend: .None, doc: "Drop the selections that match a pattern" },
+    Named { name: "merge_selections", cmd: .Merge, extend: .None, doc: "Merge all selections into one" },
+    Named { name: "merge_consecutive_selections", cmd: .MergeAdjacent, extend: .None, doc: "Merge selections that touch" },
+    Named { name: "copy_selection_on_next_line", cmd: .CopyBelow, extend: .None, doc: "Select the same on the next line too" },
+    Named { name: "copy_selection_on_prev_line", cmd: .CopyAbove, extend: .None, doc: "Select the same on the previous line too" },
+    Named { name: "keep_primary_selection", cmd: .KeepPrimary, extend: .None, doc: "Keep only the main selection" },
+    Named { name: "remove_primary_selection", cmd: .DropPrimary, extend: .None, doc: "Drop the main selection" },
+    Named { name: "rotate_selections_forward", cmd: .RotateNext, extend: .None, doc: "Make the next selection the main one" },
+    Named { name: "rotate_selections_backward", cmd: .RotatePrev, extend: .None, doc: "Make the previous selection the main one" },
+    Named { name: "rotate_selection_contents_forward", cmd: .ContentsNext, extend: .None, doc: "Move each selection's text to the next" },
+    Named { name: "rotate_selection_contents_backward", cmd: .ContentsPrev, extend: .None, doc: "Move each selection's text to the previous" },
+    Named { name: "expand_selection", cmd: .Grow, extend: .None, doc: "Grow the selection to the syntax around it" },
+    Named { name: "shrink_selection", cmd: .Shrink, extend: .None, doc: "Shrink the selection back, or to the first syntax in it" },
+    Named { name: "select_next_sibling", cmd: .NextSibling, extend: .None, doc: "Select the next piece of syntax beside this" },
+    Named { name: "select_prev_sibling", cmd: .PrevSibling, extend: .None, doc: "Select the previous piece of syntax beside this" },
+    Named { name: "select_all_siblings", cmd: .AllSiblings, extend: .None, doc: "Select each piece of syntax beside this" },
+    Named { name: "select_all_children", cmd: .AllChildren, extend: .None, doc: "Select each piece of syntax in this" },
+    Named { name: "move_parent_node_start", cmd: .NodeStart, extend: .Some(false), doc: "Move to the start of the syntax around this" },
+    Named { name: "move_parent_node_end", cmd: .NodeEnd, extend: .Some(false), doc: "Move to the end of the syntax around this" },
+    Named { name: "extend_parent_node_start", cmd: .NodeStart, extend: .Some(true), doc: "Extend to the start of the syntax around this" },
+    Named { name: "extend_parent_node_end", cmd: .NodeEnd, extend: .Some(true), doc: "Extend to the end of the syntax around this" },
+    Named { name: "match_brackets", cmd: .MatchBracket, extend: .None, doc: "Go to the matching bracket" },
+    Named { name: "select_textobject_inner", cmd: .SelectInside, extend: .None, doc: "Select inside a word, pair, function or the like" },
+    Named { name: "select_textobject_around", cmd: .SelectAround, extend: .None, doc: "Select all of a word, pair, function or the like" },
+    Named { name: "surround_add", cmd: .SurroundAdd, extend: .None, doc: "Put a pair around the selection" },
+    Named { name: "surround_replace", cmd: .SurroundReplace, extend: .None, doc: "Replace the pair around the selection" },
+    Named { name: "surround_delete", cmd: .SurroundDelete, extend: .None, doc: "Delete the pair around the selection" },
+    Named { name: "delete_selection", cmd: .Delete, extend: .None, doc: "Delete the selection" },
+    Named { name: "delete_selection_noyank", cmd: .DeleteNoYank, extend: .None, doc: "Delete the selection without yanking it" },
+    Named { name: "change_selection", cmd: .Change, extend: .None, doc: "Delete the selection and insert" },
+    Named { name: "change_selection_noyank", cmd: .ChangeNoYank, extend: .None, doc: "Delete the selection without yanking it, and insert" },
+    Named { name: "replace", cmd: .Replace, extend: .None, doc: "Replace each selected character with another" },
+    Named { name: "replace_with_yanked", cmd: .ReplaceYanked, extend: .None, doc: "Replace the selection with what was yanked" },
+    Named { name: "switch_case", cmd: .SwitchCase, extend: .None, doc: "Switch between upper and lower case" },
+    Named { name: "switch_to_lowercase", cmd: .Lower, extend: .None, doc: "Change to lower case" },
+    Named { name: "switch_to_uppercase", cmd: .Upper, extend: .None, doc: "Change to upper case" },
+    Named { name: "yank", cmd: .Yank, extend: .None, doc: "Yank the selection, for pasting" },
+    Named { name: "paste_after", cmd: .PasteAfter, extend: .None, doc: "Paste after the selection" },
+    Named { name: "paste_before", cmd: .PasteBefore, extend: .None, doc: "Paste before the selection" },
+    Named { name: "yank_to_clipboard", cmd: .ClipboardYank, extend: .None, doc: "Copy the selections to the clipboard" },
+    Named { name: "yank_main_selection_to_clipboard", cmd: .ClipboardYankMain, extend: .None, doc: "Copy the main selection to the clipboard" },
+    Named { name: "paste_clipboard_after", cmd: .ClipboardPasteAfter, extend: .None, doc: "Paste the clipboard after the selection" },
+    Named { name: "paste_clipboard_before", cmd: .ClipboardPasteBefore, extend: .None, doc: "Paste the clipboard before the selection" },
+    Named { name: "replace_selections_with_clipboard", cmd: .ClipboardReplace, extend: .None, doc: "Replace the selection with the clipboard" },
+    Named { name: "select_register", cmd: .Register, extend: .None, doc: "Choose the register for the next command" },
+    Named { name: "indent", cmd: .Indent, extend: .None, doc: "Indent the lines" },
+    Named { name: "unindent", cmd: .Unindent, extend: .None, doc: "Take a level of indentation away" },
+    Named { name: "align_selections", cmd: .Align, extend: .None, doc: "Line the selections up in a column" },
+    Named { name: "join_selections", cmd: .Join, extend: .None, doc: "Join the lines" },
+    Named { name: "join_selections_space", cmd: .JoinSpace, extend: .None, doc: "Join the lines, and select the spaces put in" },
+    Named { name: "toggle_comments", cmd: .ToggleComments, extend: .None, doc: "Make the lines comments, or stop them being so" },
+    Named { name: "increment", cmd: .Increment, extend: .None, doc: "Add to the number at the cursor" },
+    Named { name: "decrement", cmd: .Decrement, extend: .None, doc: "Subtract from the number at the cursor" },
+    Named { name: "add_newline_below", cmd: .NewlineBelow, extend: .None, doc: "Add an empty line below" },
+    Named { name: "add_newline_above", cmd: .NewlineAbove, extend: .None, doc: "Add an empty line above" },
+    Named { name: "undo", cmd: .Undo, extend: .None, doc: "Undo" },
+    Named { name: "redo", cmd: .Redo, extend: .None, doc: "Redo" },
+    Named { name: "earlier", cmd: .Earlier, extend: .None, doc: "Go back in time, also to what was undone" },
+    Named { name: "later", cmd: .Later, extend: .None, doc: "Go forward in time" },
+    Named { name: "repeat_last_insert", cmd: .RepeatInsert, extend: .None, doc: "Do the last insert again" },
+    Named { name: "record_macro", cmd: .Record, extend: .None, doc: "Record a macro, or stop" },
+    Named { name: "replay_macro", cmd: .Play, extend: .None, doc: "Play a macro" },
+    Named { name: "page_up", cmd: .PageUp, extend: .None, doc: "Go a page up" },
+    Named { name: "page_down", cmd: .PageDown, extend: .None, doc: "Go a page down" },
+    Named { name: "page_cursor_half_up", cmd: .HalfUp, extend: .None, doc: "Go half a page up" },
+    Named { name: "page_cursor_half_down", cmd: .HalfDown, extend: .None, doc: "Go half a page down" },
+    Named { name: "scroll_up", cmd: .ScrollUp, extend: .None, doc: "Scroll up" },
+    Named { name: "scroll_down", cmd: .ScrollDown, extend: .None, doc: "Scroll down" },
+    Named { name: "align_view_center", cmd: .ViewCenter, extend: .None, doc: "Scroll until the cursor's line is in the middle" },
+    Named { name: "align_view_top", cmd: .ViewTop, extend: .None, doc: "Scroll until the cursor's line is at the top" },
+    Named { name: "align_view_bottom", cmd: .ViewBottom, extend: .None, doc: "Scroll until the cursor's line is at the bottom" },
+    Named { name: "align_view_middle", cmd: .ViewMiddle, extend: .None, doc: "Scroll sideways until the cursor is in the middle" },
+    Named { name: "delete_char_backward", cmd: .DeleteBack, extend: .None, doc: "Delete the character before the cursor" },
+    Named { name: "delete_char_forward", cmd: .DeleteForward, extend: .None, doc: "Delete the character at the cursor" },
+    Named { name: "delete_word_backward", cmd: .DeleteWordBack, extend: .None, doc: "Delete the word before the cursor" },
+    Named { name: "delete_word_forward", cmd: .DeleteWordForward, extend: .None, doc: "Delete the word after the cursor" },
+    Named { name: "kill_to_line_start", cmd: .KillStart, extend: .None, doc: "Delete to the start of the line" },
+    Named { name: "kill_to_line_end", cmd: .KillEnd, extend: .None, doc: "Delete to the end of the line" },
+    Named { name: "insert_newline", cmd: .Newline, extend: .None, doc: "Insert a line ending" },
+    Named { name: "insert_tab", cmd: .Tab, extend: .None, doc: "Insert a tab, or a level of indentation" },
+    Named { name: "insert_register", cmd: .InsertRegister, extend: .None, doc: "Insert what's in a register" },
+    Named { name: "move_visual_line_up", cmd: .Up, extend: .Some(false), doc: "" },
+    Named { name: "move_visual_line_down", cmd: .Down, extend: .Some(false), doc: "" },
+    Named { name: "extend_visual_line_up", cmd: .Up, extend: .Some(true), doc: "" },
+    Named { name: "extend_visual_line_down", cmd: .Down, extend: .Some(true), doc: "" },
+    Named { name: "exit_select_mode", cmd: .NormalMode, extend: .None, doc: "" },
+    Named { name: "smart_tab", cmd: .Tab, extend: .None, doc: "" },
+    Named { name: "no_op", cmd: .Nothing, extend: .None, doc: "" },
+]
+
+/// What `Editor.command` knows.
+pub const TYPED: [Typed; 28] = [
+    Typed { names: "write w", needs: false, doc: "Save the file, under another name if one follows" },
+    Typed { names: "write! w!", needs: false, doc: "Save the file, even if it has changed on disk" },
+    Typed { names: "write-quit wq x", needs: false, doc: "Save the file and quit" },
+    Typed { names: "write-quit! wq! x!", needs: false, doc: "Save the file, even if it has changed on disk, and quit" },
+    Typed { names: "write-all wa", needs: false, doc: "Save all files" },
+    Typed { names: "write-all! wa!", needs: false, doc: "Save all files, even if they have changed on disk" },
+    Typed { names: "write-quit-all wqa xa", needs: false, doc: "Save all files and quit" },
+    Typed { names: "write-quit-all! wqa! xa!", needs: false, doc: "Save all files, even if they have changed on disk, and quit" },
+    Typed { names: "quit q quit-all qa", needs: false, doc: "Quit, if everything is saved" },
+    Typed { names: "quit! q! quit-all! qa!", needs: false, doc: "Quit, and lose what isn't saved" },
+    Typed { names: "open o edit e", needs: true, doc: "Open a file, or list those in a folder" },
+    Typed { names: "open! o! edit! e!", needs: false, doc: "Read the file again, and lose what isn't saved" },
+    Typed { names: "new n", needs: false, doc: "Start an empty file" },
+    Typed { names: "buffer-next bnext bn", needs: false, doc: "Go to the next open file" },
+    Typed { names: "buffer-previous bprev bp", needs: false, doc: "Go to the previous open file" },
+    Typed { names: "buffer-close bclose bc", needs: false, doc: "Close the file" },
+    Typed { names: "buffer-close! bclose! bc!", needs: false, doc: "Close the file, and lose what isn't saved" },
+    Typed { names: "buffer-close-others bcloseother bco", needs: false, doc: "Close all files but this one" },
+    Typed { names: "buffer-close-others! bcloseother! bco!", needs: false, doc: "Close all files but this one, and lose what isn't saved in them" },
+    Typed { names: "buffer-close-all bcloseall bca", needs: false, doc: "Close all files" },
+    Typed { names: "buffer-close-all! bcloseall! bca!", needs: false, doc: "Close all files, and lose what isn't saved" },
+    Typed { names: "theme", needs: true, doc: "Change the theme" },
+    Typed { names: "set-language lang", needs: true, doc: "Change the language of the file" },
+    Typed { names: "config-open", needs: false, doc: "Open the settings" },
+    Typed { names: "config-reload", needs: false, doc: "Read the settings again" },
+    Typed { names: "extension-build", needs: false, doc: "Build the extension you're editing" },
+    Typed { names: "recover", needs: false, doc: "Bring back unsaved work from the recovery file" },
+    Typed { names: "recover!", needs: false, doc: "Throw the recovery file away" },
+]
+
+/// The command Helix calls `name`, and whether it always extends the selection or never does. `None` if there's none here.
+pub fn command_named(name: str) -> Option<(Cmd, Option<bool>)> {
+    for x in NAMED { if x.name == name { return .Some((x.cmd, x.extend)) } }
+    .None
+}
+
+/// A command in the list. If it `needs` more, choosing it only starts the line.
+pub struct Offer { pub step: Step, pub needs: bool = false, pub keys: str = "", pub doc: str }
+
+/// The list of commands. `count` and `register` were typed before it was asked for, and are for the one that's chosen.
+pub struct Offers { pub all: Vec<Offer> = [], count: u64, register: str }
+
+/// What a key does by itself, with the keys as Helix writes them.
+priv struct Use { keys: str, step: Step }
+
+/// Tries all that can be typed, so that it can't differ from what the keys do.
+priv fn default_keys(mode: Mode) -> Vec<(str, Cmd)> {
+    let names: Vec<str> = []
+    for start in ["", "C-", "A-"] {
+        for c in 0x21..0x7Fu32 { let one = ""; one.push_char(std.text.Char(c)); names.push("$start$one") }
+    }
+    for start in ["", "S-", "A-", "A-S-"] {
+        for x in ["space", "ret", "esc", "tab", "del", "up", "down", "left", "right", "home", "end", "backspace", "pageup", "pagedown"] { names.push("$start$x") }
+    }
+    let out: Vec<(str, Cmd)> = []
+    let menus: Vec<str> = [""]
+    let i = 0u64
+    while i < menus.len() {
+        let menu = menus[i].clone()
+        i += 1
+        for name in names {
+            let path = if menu == "" { name.clone() } else { "$menu $name" }
+            match lookup(mode, menu, name) { .Nothing => {}, .Prefix => menus.push(path), cmd => out.push((path, cmd)) }
+        }
+    }
+    out
+}
+
+/// Whether a key of your own does something before you get to the end of `path`, which takes all that was in that menu.
+priv fn Editor.is_cut_off(e: Editor, path: str) -> bool {
+    for i in 0..path.len() { if path.byte(i) == ' ' && e.bound(path[0..i].clone()) is .Some(.Steps { .. }) { return true } }
+    false
+}
+
+priv fn Editor.uses(e: Editor) -> Vec<Use> {
+    let out: Vec<Use> = []
+    let seen: Vec<str> = []
+    for (path, cmd) in default_keys(e.mode) {
+        if !e.is_cut_off(path) && e.bound(path) is .None { out.push(Use { keys: shown_keys(path), step: .Do { cmd, extend: .Some(e.mode == .Select) } }) }
+    }
+    let start = "${e.mode} "
+    // In the order they have in the settings, and the language's first.
+    let paths: Vec<str> = []
+    let language = e.language()
+    for l in e.settings.languages { if l.name == language { for x in l.keys.bound.keys_view() { paths.push(x.clone()) } } }
+    for x in e.settings.keys.bound.keys_view() { paths.push(x.clone()) }
+    for x in paths {
+        if !x.starts_with(start) || seen.contains(x) { continue }
+        seen.push(x.clone())
+        let path = x[start.len()..x.len()].clone()
+        if e.is_cut_off(path) { continue }
+        if e.bound(path) is .Some(.Steps { steps }) { if steps.len() == 1 { out.push(Use { keys: shown_keys(path), step: steps[0].clone() }) } }
+    }
+    out
+}
+
+priv fn shown_keys(path: str) -> str {
+    let out = ""
+    for x in path.split(" ") { out.push(notation(x)) }
+    out
+}
+
+/// Whether a key with a `use` is for `n`. The usual keys extend in select mode, and only then.
+priv fn Named.is_for(n: Named, use: Step) -> bool {
+    if use is .Do { cmd, extend } { cmd == n.cmd && (extend == n.extend || n.extend is .None) } else { false }
+}
+
+/// Lists all commands: those for keys, then those for the `:` prompt, and those of plugins.
+pub fn Editor.pick_command(mut e: Editor, mut all: Plugins, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
+    all.refresh()
+    all.give_plugins(true)
+    let p = Picker.new()
+    let offers = Offers { count, register: register.clone() }
+    let uses = e.uses()
+    for n in NAMED {
+        if n.doc == "" { continue }
+        let keys: Vec<str> = []
+        for u in uses { if n.is_for(u.step) { keys.push(u.keys.clone()) } }
+        p.names.push(n.name.clone())
+        offers.all.push(Offer { step: .Do { cmd: n.cmd, extend: n.extend }, keys: spaced(keys), doc: n.doc.clone() })
+    }
+    let taken: Vec<str> = []
+    for t in TYPED {
+        let names: Vec<str> = []
+        for x in t.names.split(" ") { names.push(x.clone()); taken.push(x.clone()) }
+        let short = ""
+        for i in 1..names.len() { short.push("${if i > 1 { " " } else { "" }}:${names[i]}") }
+        p.offer(mut offers, uses, names, t.needs, if short == "" { t.doc.clone() } else { "${t.doc} ($short)" })
+    }
+    for plugin in all.loaded {
+        for c in plugin.commands {
+            // The first one that has it is the one that runs.
+            if taken.contains(c.name) { continue }
+            taken.push(c.name.clone())
+            p.offer(mut offers, uses, [c.name.clone()], false, c.doc)
+        }
+    }
+    p.offers = .Some(move offers)
+    e.picker = .Some(move p)
+}
+
+/// Adds one for the prompt.
+priv fn Picker.offer(mut p: Picker, mut offers: Offers, uses: Vec<Use>, names: Vec<str>, needs: bool, doc: str) {
+    let keys: Vec<str> = []
+    for u in uses { if u.step is .Type { line } { if names.contains(line) { keys.push(u.keys.clone()) } } }
+    p.names.push(":${names[0]}")
+    offers.all.push(Offer { step: .Type { line: names[0].clone() }, needs, keys: spaced(keys), doc: one_line(doc) })
+}
+
+/// Has the command at `i` run, as if a key for it had been pressed.
+pub fn Editor.take_offer(mut e: Editor, offers: Offers, i: u64) {
+    let x = offers.all[i]
+    if x.needs { if x.step is .Type { line } { e.run(.CommandLine); e.prompt = .Some("$line "); return } }
+    e.count = offers.count
+    e.register = offers.register.clone()
+    let rest = std.mem.replace(mut e.steps, [x.step.clone()])
+    for s in rest { e.steps.push(s.clone()) }
+}
+
+/// Adds the commands whose description has each word that's typed, after those whose name fits. Helix only looks at names,
+/// but then you have to know what it's called.
+pub fn Offers.described(o: Offers, typed: str, mut found: Vec<u64>) {
+    let words: Vec<str> = []
+    for x in typed.lower().split(" ") { if x != "" { words.push(x.clone()) } }
+    for i in 0..o.all.len() {
+        let doc = o.all[i].doc.lower()
+        if words.all({ w => doc.contains(w) }) && !found.contains(i) { found.push(i) }
+    }
+}
+
+priv fn spaced(list: Vec<str>) -> str {
+    let out = ""
+    for x in list { out.push("${if out == "" { "" } else { " " }}$x") }
+    out
+}

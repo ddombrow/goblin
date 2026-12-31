@@ -29,7 +29,7 @@ and `:q` to quit.
 ## What works
 
 Selections, motions, jumps, editing, search, match mode, macros, registers, undo and insert mode follow Helix, and are
-checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: LSP and
+checked against Helix's own integration tests. `space ?` lists every command and its keys. Not there yet: LSP and
 the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
@@ -51,6 +51,9 @@ being the ones with unsaved changes, and `space '` brings back the last list.
 does, and lists each line that has it, also where that isn't saved yet. `Enter` goes to the line and `n` to the next
 match there. With nothing typed, `Enter` searches for the last pattern again. `TODO %p src` only looks in files with
 `src` in their names. Files over 10 MB are left out, and it says how many those were.
+
+`space ?` lists every command, plugins' included, with its keys, yours if you've changed them, and what it does. Type part
+of the name or words from the description, and `Enter` runs it. The names are those for keys in the settings.
 
 Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing or when you go to
 another file.

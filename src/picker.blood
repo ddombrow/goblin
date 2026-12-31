@@ -1,5 +1,5 @@
 /// The picker: a list to choose from by typing some of the letters. It's for files in a folder, for the open files and for text
-/// in files (`src/text_search.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
+/// in files (`src/text_search.blood`) and for commands (`src/commands.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
 namespace goblin
 
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
@@ -40,10 +40,12 @@ pub struct Picker {
     wanted: str = ""
     /// If what's typed is looked for in the files, and the list is of lines.
     pub search: Option<TextSearch> = .None
+    /// What the names are of, if the list is of commands.
+    pub offers: Option<Offers> = .None
     matcher: fuzzy.Matcher
 }
 
-priv fn Picker.new() -> Picker { Picker { matcher: fuzzy.Matcher.new(.Smart) } }
+pub fn Picker.new() -> Picker { Picker { matcher: fuzzy.Matcher.new(.Smart) } }
 
 /// Lists what's in `dir`.
 pub fn Picker.of_files(dir: str, ignore: Option<str>) -> Picker needs { std.sys.Fs } {
@@ -94,6 +96,7 @@ priv fn Picker.rank(mut p: Picker) {
     if p.search is .None && p.typed.trim() != "" && p.ranked != n && (p.ranked == 0 || !p.is_looking() || n >= p.ranked * 2) {
         p.found = []
         for r in p.matcher.rank_lines(p.typed, p.names, 0, .Fuzzy) { p.found.push(r.index) }
+        if p.offers is .Some(o) { o.described(p.typed, mut p.found) }
         p.ranked = n
     }
     let count = p.count()
@@ -130,6 +133,7 @@ priv fn Editor.choose(mut e: Editor, mut p: Picker) -> bool {
     p.rank()
     if p.count() == 0 { return false }
     let i = p.nth(p.at)
+    if p.offers is .Some(o) { e.take_offer(o, i); return true }
     if p.search is .Some(s) {
         e.keep(s.register.clone(), [std.bytes.of_str(s.pattern)])
         e.last_search = s.register.clone()
@@ -156,6 +160,14 @@ pub fn Editor.picker_key(mut e: Editor, k: Key) {
         e.picker = .Some(move p)
         if is_clipboard(register) { e.requests.push(.Paste { register, cmd: .AnswerAgain, count: 0 }) } else { e.search_for_last() }
         return
+    }
+    // This isn't kept as the last list: it's only true for now, and you'd lose the one of files that you chose it for.
+    if p.offers is .Some(_) {
+        match k.name {
+            "esc" | "C-c" => { e.steps = []; return }
+            "ret" | "A-ret" => { if !e.choose(mut p) { e.picker = .Some(move p) }; return }
+            _ => {}
+        }
     }
     match k.name {
         "esc" | "C-c" => { e.last_picker = .Some(move p); e.steps = []; return }
@@ -402,7 +414,7 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
         terminal.set_cursor(mut g, std.num.min(end, cols - 1), 0, true)
         return .None
     }
-    let is_split = p.has_preview && w > PREVIEW_COLS
+    let is_split = p.has_preview && p.offers is .None && w > PREVIEW_COLS
     let wide = if is_split { w / 2 } else { w }
     draw_box(mut g, x, y, wide, h, theme)
     let left = x + 2
@@ -417,6 +429,7 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
     for i in x + 1..x + wide - 1 { terminal.put_char(mut g, i, y + 2, std.text.Char(b.horizontal), theme.hush()) }
     p.rows = h - 4
     let first = p.at - p.at % p.rows
+    let (names, keys) = p.columns(room)
     for i in first..std.num.min(first + p.rows, p.count()) {
         let row = y + 3 + i - first
         let back = if i == p.at { theme.selected } else { theme.text.bg }
@@ -424,6 +437,13 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
         let n = p.nth(i)
         let start = left
         if p.search is .Some(s) { draw_hit(mut g, left, row, room, p.names[n], s.hits[i], theme, back); continue }
+        if p.offers is .Some(o) {
+            draw_letters(mut g, left, row, names, p.names[n], 0, p.letters(n), 0, theme, back)
+            let _ = terminal.put_str_clipped(mut g, left + names + 2, row, keys, o.all[n].keys, terminal.style_fg_bg(theme.string, back))
+            let used = names + 2 + if keys > 0 { keys + 2 } else { 0 }
+            if used < room { let _ = terminal.put_str_clipped(mut g, left + used, row, room - used, o.all[n].doc, terminal.style_fg_bg(if i == p.at { theme.text.fg } else { theme.quiet }, back)) }
+            continue
+        }
         if p.marks.len() > 0 { terminal.put_str(mut g, left, row, p.marks[n], terminal.style_fg_bg(theme.keyword, back)); start += 3 }
         draw_name(mut g, start, row, left + room - start, p.names[n], p.letters(n), theme, back)
     }
@@ -431,6 +451,17 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
     if !is_split { return .None }
     draw_box(mut g, x + wide, y, w - wide, h, theme)
     .Some(terminal.rect(x + wide + 1, y + 1, w - wide - 2, h - 2))
+}
+
+/// How wide the names and keys of the commands in the list are, leaving at least half of `room` for what they do.
+priv fn Picker.columns(p: Picker, room: u64) -> (u64, u64) {
+    let .Some(o) = p.offers else { return (0, 0) }
+    let (names, keys) = (0u64, 0u64)
+    for i in 0..p.count() {
+        names = std.num.max(names, width_of(p.names[p.nth(i)]))
+        keys = std.num.max(keys, width_of(o.all[p.nth(i)].keys))
+    }
+    (std.num.min(names, room * 7 / 20), std.num.min(keys, room * 3 / 20))
 }
 
 /// What's said of how much there is.

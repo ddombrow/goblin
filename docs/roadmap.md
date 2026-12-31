@@ -98,7 +98,7 @@ could use it to do what only another plugin may.
 - [x] Core: a picker, which is a list, fuzzy matching and a preview, for files (`space f`) and open files (`space b`).
       These were meant to be plugins, but plugins can't read files, on purpose.
 - [x] Core: the same for text in files (`space /`)
-- [ ] Core: and for commands (`space ?`)
+- [x] Core: and for commands (`space ?`), with their keys, and plugins' among them
 
 This is the point where goblin is usable for a whole project.
 
@@ -119,6 +119,9 @@ only running the server and drawing what comes back.
       afresh for each command
 - [ ] Core: marks beside and under the text, and a small popup. Git changes can then use the marks too.
 - [ ] Extension: problems (`]d`), `gd` `gr`, hover (`space k`), rename, then completion
+
+- [ ] Then the host for plugins in Heme as an extension like that, written in Blood and using Heme as it is. The core is left
+      with one kind of thing outside it, and another language can be added without changing it.
 
 If typing can't stay quick this way, the protocol moves to the core and the choices about it stay in the extension.
 
