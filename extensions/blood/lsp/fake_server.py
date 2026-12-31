@@ -15,10 +15,13 @@ args.add_argument("--utf16", action="store_true", help="count columns as most se
 args.add_argument("--full", action="store_true", help="want the whole text at each change")
 args.add_argument("--slow", type=float, default=0, help="wait this many seconds before each answer")
 args.add_argument("--split", action="store_true", help="write a few bytes at a time")
+args.add_argument("--busy", type=int, default=0, help="have each question asked again this many times")
+args.add_argument("--markdown", action="store_true", help="hover in Markdown, whatever was asked for")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
 docs, versions, languages = {}, {}, {}
 root = "."
+left = o.busy
 
 
 def note_open():
@@ -109,6 +112,13 @@ def word_at(uri, p):
 while True:
     m = read()
     method, p = m.get("method"), m.get("params")
+    if method in ("textDocument/definition", "textDocument/hover") and left:
+        # As rust-analyzer does while it's reading the project.
+        left -= 1
+        send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32801, "message": "content modified"}})
+        continue
+    if method in ("textDocument/definition", "textDocument/hover"):
+        left = o.busy
     if method == "initialize":
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
@@ -168,6 +178,7 @@ while True:
         time.sleep(o.slow)
         send({"jsonrpc": "2.0", "id": m["id"], "result": found})
     elif method == "textDocument/hover":
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": {"kind": "plaintext", "value": "word: " + word_at(p["textDocument"]["uri"], p["position"])}}})
+        said = "word: " + word_at(p["textDocument"]["uri"], p["position"])
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": {"kind": "markdown", "value": f"\n```go\n{said}\n```\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})
     elif "id" in m and method:
         send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}})

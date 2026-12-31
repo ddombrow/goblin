@@ -4,7 +4,15 @@ namespace lsp
 /// What a question to the server was about.
 @derive(Copy, Eq) priv enum About { Initialize, Definition, Hover }
 
-priv struct Waiting { id: u64, about: About, ask: u64 }
+/// `until` is how long it's asked again if the server is busy.
+priv struct Waiting { id: u64, about: About, ask: u64, method: str, params: str, until: u64 }
+
+/// What a server says when the project changed under it while it was looking, as while it's still reading that, or when it
+/// had to stop for something else. It's no fault of the question.
+priv const MODIFIED: i64 = -32801
+priv const CANCELLED: i64 = -32802
+/// Less than a macro in goblin waits.
+priv const PATIENCE_NS: u64 = 3000000000
 
 /// An open file. `n` is goblin's count for the text we have, and `version` ours for the server.
 priv struct File {
@@ -115,8 +123,12 @@ priv fn quoted(text: str) -> str { std.json.encode(text) }
 priv fn Client.send(mut c: Client, body: str) needs { std.sys.Stdio } { c.link.send(std.bytes.of_str("Content-Length: ${body.len()}\r\n\r\n$body")) }
 priv fn Client.notify(mut c: Client, method: str, params: str) needs { std.sys.Stdio } { c.send("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}") }
 priv fn Client.request(mut c: Client, about: About, ask: u64, method: str, params: str) needs { std.sys.Stdio } {
+    c.request_until(std.perf.now_ns() + PATIENCE_NS, about, ask, method, params)
+}
+
+priv fn Client.request_until(mut c: Client, until: u64, about: About, ask: u64, method: str, params: str) needs { std.sys.Stdio } {
     c.last += 1
-    c.waiting.push(Waiting { id: c.last, about, ask })
+    c.waiting.push(Waiting { id: c.last, about, ask, method: method.clone(), params: params.clone(), until })
     c.send("{\"jsonrpc\":\"2.0\",\"id\":${c.last},\"method\":\"$method\",\"params\":$params}")
 }
 
@@ -203,9 +215,18 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
         let mine = id.as_u64() ?? 0
         for i in 0..c.waiting.len() {
             if c.waiting[i].id != mine { continue }
-            let (about, ask) = (c.waiting[i].about, c.waiting[i].ask)
+            let w = c.waiting[i].clone()
+            let (about, ask) = (w.about, w.ask)
             c.waiting.retain { w => w.id != mine }
-            if v.get_view("error") is .Some(e) { c.link.complain(ask, "the language server: ${text_at(e, "message")}"); return }
+            if v.get_view("error") is .Some(e) {
+                let code = if e.get_view("code") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+                if code == MODIFIED || code == CANCELLED {
+                    if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
+                    return
+                }
+                c.link.complain(ask, "the language server: ${text_at(e, "message")}")
+                return
+            }
             if v.get_view("result") is .Some(r) { c.answered(about, ask, r) }
             return
         }
@@ -252,10 +273,17 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             } else { c.link.say(ask, "no definition found") }
         }
         .Hover => {
-            let said = if r.get_view("contents") is .Some(x) { said_in(x) } else { "" }
+            let said = if r.get_view("contents") is .Some(x) { without_fences(said_in(x)) } else { "" }
             c.link.say(ask, if said.trim() == "" { "nothing to say about this" } else { said })
         }
     }
+}
+
+/// Some send Markdown whatever they're asked for. What it says is clear without the lines around code.
+priv fn without_fences(text: str) -> str {
+    let out = ""
+    for line in text.trim().split("\n") { if !line.trim().starts_with("```") { out.push("${if out == "" { "" } else { "\n" }}$line") } }
+    out.trim()
 }
 
 /// The text of a hover, which comes in several shapes.

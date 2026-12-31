@@ -358,3 +358,21 @@ test "an error inside a warning" {
     e.keys("ll")
     assert e.problem_here() is .Some(p) && p.text == "e"
 }
+
+test "a server that wants to be asked again" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-busy", "--busy 3 --markdown", ["two\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("<space>k")
+        assert s.until { s => s.e.status != "" } && s.e.status == "word: two and more"
+        s.keys("gd")
+        assert s.until { s => s.e.main_line() == 1 }
+        s.end()
+        // Not without end.
+        let s = Serving.new("lsp-busy", "--busy 1000000", ["two\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("gd")
+        assert s.until { s => s.e.is_error && s.e.status.contains("busy") }
+        s.end()
+    }
+}
