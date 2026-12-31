@@ -50,6 +50,9 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
     let left = e.left
     let main_line = e.main_line()
     let next_range = 0u64
+    // The first problem that starts further on, and how far those before it go.
+    let next_problem = 0u64
+    let problem_end = 0u64
     let (seen_from, _) = e.visible()
     let lines = e.store.lines(e.root)
     let len = e.store.len(e.root)
@@ -63,6 +66,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
         terminal.put_str_clipped(mut g, x0 + if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, y0 + row, gutter, number, if line == main_line { theme.text } else { theme.hush() })
         let start = e.store.line_start(e.root, line)
         let end = e.store.line_end(e.root, line)
+        for p in e.problems { if p.from > end { break }; if p.from >= start { terminal.put_str_clipped(mut g, x0, y0 + row, gutter, "●", if p.is_error { theme.error } else { theme.hush() }); if p.is_error { break } } }
         let text = e.store.slice(e.root, start, end)
         let col = 0u64
         let i = 0u64
@@ -71,6 +75,8 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             let last = i >= text.len()
             while next_range < e.selection.ranges.len() && e.selection.ranges[next_range].to() <= at && !(e.selection.ranges[next_range].is_empty() && e.selection.ranges[next_range].head == at) { next_range += 1 }
             let style = theme.text
+            while next_problem < e.problems.len() && e.problems[next_problem].from <= at { problem_end = std.num.max(problem_end, e.problems[next_problem].to); next_problem += 1 }
+            if at < problem_end { style.attr = terminal.ATTR_UNDERLINE }
             if at - seen_from < tones.len() { style.fg = theme.ink(tones[at - seen_from]) }
             let picked = false
             if next_range < e.selection.ranges.len() {
@@ -147,9 +153,10 @@ priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u
     let right_at = if cols > wide { cols - wide } else { 0 }
     let named = terminal.put_str_clipped(mut g, 0, row, cols, " $mode ", look)
     let x = terminal.put_str_clipped(mut g, named, row, cols - named, " $name${if e.is_modified() { " [+]" } else { "" }}${if e.of > 1 { "  ${e.nth}/${e.of}" } else { "" }}  ", bar)
-    if e.status != "" && x < right_at {
-        let style = if e.is_error { theme.error } else { bar }
-        terminal.put_str_clipped(mut g, x, row, right_at - x, e.status, style)
+    let (said, bad) = if e.status == "" && e.problem_here() is .Some(p) { (one_line(p.text), p.is_error) } else { (e.status.clone(), e.is_error) }
+    if said != "" && x < right_at {
+        let style = if bad { theme.error } else { bar }
+        terminal.put_str_clipped(mut g, x, row, right_at - x, said, style)
     }
     if x <= right_at { let _ = terminal.put_str(mut g, right_at, row, right, bar) }
 }

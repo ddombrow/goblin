@@ -1,0 +1,121 @@
+/// The text of the open file, and places in it as servers count them.
+namespace lsp
+
+/// `starts` is where each line does. It's what the server has too, so bytes that aren't text are a `?` each.
+pub struct Doc { b: Vec<u8> = [], starts: Vec<u64> = [0] }
+
+pub fn Doc.new(move b: Vec<u8>) -> Doc { let d = Doc { b: only_text(b) }; d.count(); d }
+
+priv fn Doc.count(mut d: Doc) {
+    let out: Vec<u64> = [0]
+    for i in 0..d.b.len() { if d.b[i] == '\n' { out.push(i + 1) } }
+    d.starts = move out
+}
+
+pub fn Doc.change(mut d: Doc, from: u64, to: u64, text: Vec<u8>) {
+    if from > to || to > d.b.len() { return }
+    let out: Vec<u8> = Vec.with_capacity<u8>(d.b.len() - (to - from) + text.len())
+    out.push_bytes(d.b.view_of()[0..from])
+    out.push_bytes(only_text(text))
+    out.push_bytes(d.b.view_of()[to..d.b.len()])
+    d.b = move out
+    d.count()
+}
+
+/// `b` with a `?` for each byte that isn't part of a character, so that all places stay the same.
+pub fn only_text(b: Vec<u8>) -> Vec<u8> {
+    let (out, at) = (b.clone(), 0u64)
+    while at < b.len() {
+        if b[at] < 0x80 { at += 1; continue }
+        let n = if b[at] >= 0xF0 { 4u64 } else if b[at] >= 0xE0 { 3 } else { 2 }
+        if at + n <= b.len() && is_character(b.view_of()[at..at + n]) { at += n } else { out[at] = '?'; at += 1 }
+    }
+    out
+}
+
+priv fn is_character(b: [u8]) -> bool { let _ = b.to_vec().to_str() catch { std.Malformed { .. } => return false }; true }
+
+/// The units of UTF-16 that the character starting with this byte takes. Those inside one take none.
+priv fn units(c: u8) -> u64 { if c & 0xC0 == 0x80 { 0 } else if c >= 0xF0 { 2 } else { 1 } }
+
+/// The line and column of a byte.
+pub fn Doc.place(d: Doc, at: u64, in_bytes: bool) -> (u64, u64) {
+    let (low, high) = (0u64, d.starts.len())
+    while high - low > 1 { let mid = (low + high) / 2; if d.starts[mid] <= at { low = mid } else { high = mid } }
+    let from = d.starts[low]
+    if in_bytes { return (low, at - from) }
+    let column = 0u64
+    for i in from..std.num.min(at, d.b.len()) { column += units(d.b[i]) }
+    (low, column)
+}
+
+/// The byte at a line and column. A column past the end of a line is its end.
+pub fn Doc.at(d: Doc, line: u64, column: u64, in_bytes: bool) -> u64 {
+    if line >= d.starts.len() { return d.b.len() }
+    let end = if line + 1 < d.starts.len() { d.starts[line + 1] - 1 } else { d.b.len() }
+    let at = d.starts[line]
+    if in_bytes { return at + std.num.min(column, end - at) }
+    let left = column
+    while at < end && left > 0 {
+        let n = units(d.b[at])
+        if n > left { break }
+        left -= n
+        at += 1
+        while at < end && d.b[at] & 0xC0 == 0x80 { at += 1 }
+    }
+    at
+}
+
+/// A path as servers want it.
+pub fn uri_of(path: str) -> str {
+    let out: Vec<u8> = std.bytes.of_str("file://")
+    for c in std.bytes.of_str(path) {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '-' || c == '_' || c == '~' { out.push(c); continue }
+        out.push('%')
+        for n in [c >> 4, c & 15] { out.push(if n < 10 { '0' + n } else { 'A' + n - 10 }) }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+/// The other way. `None` if it isn't a file here.
+pub fn path_of(uri: str) -> Option<str> {
+    if !uri.starts_with("file:///") { return .None }
+    let b = std.bytes.of_str(uri[7..uri.len()])
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == '%' && i + 2 < b.len() && hex(b[i + 1]) is .Some(x) && hex(b[i + 2]) is .Some(y) { out.push(x * 16 + y); i += 3; continue }
+        out.push(b[i])
+        i += 1
+    }
+    .Some(out.to_str() catch { std.Malformed { .. } => return .None })
+}
+
+test "places in a text" {
+    let d = Doc.new(std.bytes.of_str("aé𝄞b\n\nc"))
+    for (at, line, column, bytes) in [(0u64, 0u64, 0u64, 0u64), (1, 0, 1, 1), (3, 0, 2, 3), (7, 0, 4, 7), (8, 0, 5, 8), (9, 1, 0, 0), (10, 2, 0, 0), (11, 2, 1, 1)] {
+        assert d.place(at, false) == (line, column) && d.place(at, true) == (line, bytes)
+        assert d.at(line, column, false) == at && d.at(line, bytes, true) == at
+    }
+    // Past the end of a line, in the middle of a character, and past the last line.
+    assert d.at(0, 99, false) == 8 && d.at(0, 3, false) == 3 && d.at(9, 0, false) == 11
+    d.change(1, 7, std.bytes.of_str("\n"))
+    assert d.place(2, false) == (1, 0) && d.b == std.bytes.of_str("a\nb\n\nc")
+}
+
+test "paths and their addresses" {
+    for (path, uri) in [("/a/b-c.go", "file:///a/b-c.go"), ("/a b/é%.go", "file:///a%20b/%C3%A9%25.go")] { assert uri_of(path) == uri && path_of(uri) == .Some(path.clone()) }
+    assert path_of("untitled:x") == .None && path_of("file:///a%zz") == .Some("/a%zz")
+}
+
+test "bytes that aren't text" {
+    let raw: Vec<u8> = [0xC3, 0xA9, 0xFF, 'a', 0xF0, 0x9D, 0x84, 0x9E, 0xC3, 0xE2, 0x82]
+    let d = Doc.new(raw)
+    assert d.b == std.bytes.of_str("é?a𝄞???") && d.place(4, false) == (0, 3) && d.at(0, 5, false) == 8
+    // However far a server says something is.
+    assert d.at(0, std.u64.MAX, true) == 11 && Doc.new(std.bytes.of_str("a\nb")).at(1, std.u64.MAX, true) == 3
+}

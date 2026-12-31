@@ -327,3 +327,15 @@ test "running a command that two plugins have says so" {
         assert e.status == "shout is from a.extension, but also in b.extension" && !e.is_error
     }
 }
+
+priv fn about_itself(list: Vec<str>) -> Plugin { let p = Plugin { path: "x", modified: 0, commands: [] }; p.learn(list); p }
+
+test "an extension that keeps running" {
+    let good = about_itself(["goblin 6", "live", "0", "ask", "1", "hover", "command", "3", "live", "lines", "0"])
+    assert good.problem == "" && good.is_live && good.asks == ["hover"] && good.commands.len() == 1 && good.commands[0].name == "live"
+    for bad in [["goblin 5", "live", "0"].to_vec(), ["goblin 6", "live", "0", "what", "0"], ["goblin 6", "live", "0", "ask", "9", "x"], ["goblin 6", "live", "1", "x"]] {
+        let p = about_itself(bad)
+        assert p.problem != "" && !p.is_live
+    }
+    assert about_itself(["goblin 5", "live", "0"]).problem.contains("older")
+}

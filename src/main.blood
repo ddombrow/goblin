@@ -107,13 +107,15 @@ priv fn start() -> u8
     }
     let clipboard = find_clipboard()
     let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/heme" }
-    run(mut host, mut e, mut d, mut files, mut plugins, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
+    let live = Live {}
+    run(mut host, mut e, mut d, mut files, mut plugins, mut live, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
+    live.stop()
     plugins.stop()
     let _ = terminal.Host.close(move host)
     0
 }
 
-priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut clipboard: Clipboard, move grammar: Grammar)
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live, mut clipboard: Clipboard, move grammar: Grammar)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
 {
     let size = host.size()
@@ -132,6 +134,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let is_looking = files.go_on_picking(mut e)
         // It may have found what Enter was pressed for.
         if e.requests.len() > 0 { open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
+        live.step(mut e, mut d, mut files, mut plugins)
         grammar.load(mut e)
         e.fit(screen.grid.rows)
         e.fit_columns(screen.grid.cols)
@@ -149,10 +152,10 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let theme = theme_for(e.theme, screen.caps.color)
         draw(mut screen.grid, e, tones, theme)
         files.draw_picker(mut screen.grid, mut e, mut preview, theme)
-        let look = if e.prompt is .Some(_) || e.picker is .Some(_) { Mode.Insert } else { e.mode }
-        if shape != .Some(look) {
-            shape = .Some(look)
-            let _ = host.set_cursor_shape(match look { .Normal => .Block, .Insert => .Bar, .Select => .Underline })
+        let cursor = if e.prompt is .Some(_) || e.picker is .Some(_) { Mode.Insert } else { e.mode }
+        if shape != .Some(cursor) {
+            shape = .Some(cursor)
+            let _ = host.set_cursor_shape(match cursor { .Normal => .Block, .Insert => .Bar, .Select => .Underline })
         }
         rev += 1
         let frame = screen.present(rev)
@@ -161,6 +164,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
+        let look = live.next_look()
+        if look != 0 && (due == 0 || due > look) { due = look }
         let got = host.read(due, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
@@ -183,6 +188,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
                 match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
                 done += 1
             } else { break }
+            ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
             e.go_on_hosting(mut plugins)
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
@@ -199,6 +205,15 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     stop_building(move building)
     // A lost terminal is not a decision to throw the work away.
     if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d); files.drop_all() }
+}
+
+/// Asks what was asked for of the extension that keeps running.
+pub fn ask_live(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live) needs { std.sys.Fs, std.sys.Process } {
+    if !e.requests.any({ r => r is .AskServer { .. } }) { return }
+    let rest: Vec<Request> = []
+    for r in std.mem.replace(mut e.requests, []) { if r is .AskServer { what } { live.ask(mut e, mut d, mut files, mut plugins, what) } else { rest.push(r.clone()) } }
+    for r in e.requests { rest.push(r.clone()) }
+    e.requests = move rest
 }
 
 /// Does what the last key asked for. False when it is time to quit.
@@ -221,6 +236,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .PickCommand { count, register } => e.pick_command(mut plugins, count, register)
             .Close { what, force } => files.close(mut e, mut d, what, force)
             .KeepTheme => e.keep_theme()
+            // The main loop does this, as it has the servers.
+            .AskServer { .. } => {}
             .BuildExtension => e.build_extension(mut plugins)
             .ReadSettings => {
                 let path = e.settings.path.clone()

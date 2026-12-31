@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -25,6 +25,8 @@ pub struct Editor {
     pub nth: u64 = 1
     pub of: u64 = 1
     pub saved: u32 = 0
+    /// How often it was written.
+    pub saves: u64 = 0
     pub status: str = ""
     pub is_error: bool = false
     /// The command or pattern being typed, and what it's for.
@@ -40,6 +42,8 @@ pub struct Editor {
     pub picker: Option<Picker> = .None
     pub last_picker: Option<Picker> = .None
     pub requests: Vec<Request> = []
+    /// What a language server found wrong, in order.
+    pub problems: Vec<Problem> = []
     /// What a tab, or one level of indent, inserts.
     pub indent: str = "\t"
     pub crlf: bool = false
@@ -529,6 +533,10 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PickFileBeside => e.requests.push(.Pick { what: .Beside })
         .PickOpen => e.requests.push(.Pick { what: .Open })
         .PickText => { let register = e.search_register(); e.requests.push(.Pick { what: .Text { dir: ".", register } }) }
+        .Definition => e.requests.push(.AskServer { what: "definition" })
+        .Hover => e.requests.push(.AskServer { what: "hover" })
+        .NextProblem => e.go_to_problem(n, false)
+        .PrevProblem => e.go_to_problem(n, true)
         .PickCommand => e.requests.push(.PickCommand { count: e.count, register: e.register.clone() })
         .PickAgain => e.requests.push(.Pick { what: .Again })
         .Undo => e.undo()

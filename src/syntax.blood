@@ -131,7 +131,7 @@ priv fn patterns_in(query: tree_sitter.Query) -> Patterns {
 priv fn compile(pattern: str) -> Option<regex.Matcher> { try { .Some(regex.Matcher.compile(pattern, regex.CompileOptions {})?) } catch { regex.Refused { .. } => .None } }
 
 /// How much two texts have in common at the start, and then at the end.
-priv fn in_common(a: [u8], b: [u8]) -> (u64, u64) {
+pub fn in_common(a: [u8], b: [u8]) -> (u64, u64) {
     let most = std.num.min(a.len(), b.len())
     let head = 0u64
     while head + 4096 <= most && a[head..head + 4096] == b[head..head + 4096] { head += 4096 }

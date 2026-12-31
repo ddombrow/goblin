@@ -1,0 +1,189 @@
+/// For extensions written in Blood. An extension's `main` is one call of `serve`, with what it offers.
+namespace goblin_api
+
+/// goblin checks this. Change it here, in `extensions/host` and in `src/plugin.blood` when what crosses over changes.
+priv const HELLO: str = "goblin 6"
+/// How goblin knows that what's on stderr is why.
+priv const EXPLAINED: u8 = 3
+
+/// The text a command gets: each selection, every line they touch, or the whole file.
+@derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything }
+
+/// From one byte of the file up to another. `back` is for one that was made backwards.
+@derive(Eq, Show) pub struct Selection { pub from: u64, pub to: u64, pub back: bool = false }
+/// Some of the file: the byte and the line it starts at, both counted from 0.
+@derive(Eq, Show) pub struct Text { pub from: u64, pub line: u64, pub text: str }
+/// Puts `text` in place of what's from one byte of the file up to another.
+@derive(Eq, Show) pub struct Edit { pub from: u64, pub to: u64, pub text: str }
+/// What can start a comment to the end of the line, and what goes around others.
+@derive(Eq, Show) pub struct Marks { pub line: Vec<str> = [], pub open: str = "", pub close: str = "" }
+
+/// Edits in any order that don't overlap, a new text for each of `texts`, the same text at every cursor, what to select,
+/// or a message.
+@derive(Eq, Show)
+pub enum Action { Change { edits: Vec<Edit> }, Replace { texts: Vec<str> }, Insert { text: str }, Select { list: Vec<Selection> }, Status { text: str } }
+
+/// What a command is told.
+pub struct Context {
+    pub arg: str = "", pub path: str = "", pub count: u64 = 1, pub register: str = "\"", pub eol: str = "\n", pub tab: u64 = 4, pub indent: str = "    "
+    pub comment: Marks = Marks {}, pub selections: Vec<Selection> = [], pub texts: Vec<Text> = []
+}
+
+pub struct Command { pub name: str, pub doc: str, pub gets: Gets, pub run: fn(Context) -> Vec<Action> }
+
+/// `extensions` are the endings of its files.
+pub struct Language { pub extensions: Vec<str>, pub highlight: fn(str) -> Vec<Span>, pub parts: Option<fn(str) -> Vec<Part>> = .None }
+
+@derive(Copy, Eq, Show) pub enum Tone { Plain, Comment, Keyword, Text, Constant, Function, Type, Attribute, Special }
+/// The next `len` bytes of the line.
+@derive(Copy, Eq, Show) pub struct Span { pub len: u64, pub tone: Tone }
+
+@derive(Copy, Eq, Show) pub enum Thing { Function, Type, Argument, Comment, Test, Entry }
+/// What a part can be. `runtime/heme/syntax.heme` says more about each.
+@derive(Copy, Eq, Show) pub enum Is { Named, Mark, All { thing: Thing }, Inside { thing: Thing }, Quoted, Code }
+/// Something in the text, from the byte `from` up to `to`.
+@derive(Copy, Eq, Show) pub struct Part { pub from: u64, pub to: u64, pub is: Is }
+
+priv struct Broken {}
+
+priv fn push_u32(mut out: Vec<u8>, n: u64) { for i in 0..4u64 { out.push(((n >> (i * 8)) & 0xFF).to_u8()) } }
+priv fn say(mut out: Vec<u8>, text: str) { push_u32(mut out, text.len()); out.push_bytes(std.bytes.of_str(text)) }
+
+/// The strings goblin sent.
+priv fn unpack(b: [u8]) -> Vec<str> fails { Broken } {
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < b.len() {
+        if b.len() - i < 4 { fail Broken {} }
+        let n = std.bytes.load_u32_le(b, i).to_u64()
+        i += 4
+        if b.len() - i < n { fail Broken {} }
+        out.push(b[i..i + n].to_vec().to_str() catch { std.Malformed { .. } => fail Broken {} })
+        i += n
+    }
+    out
+}
+
+priv fn number(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
+
+/// The command's name and what it's told, from a name, how many values it has, those, and the next name. What isn't known
+/// here is passed over, so that a later goblin can say more.
+priv fn told(list: Vec<str>) -> (str, Context) fails { Broken } {
+    let name = ""
+    let c = Context {}
+    let at = 0u64
+    while at + 1 < list.len() {
+        let n = number(list[at + 1])
+        let first = at + 2
+        if n > list.len() - first { fail Broken {} }
+        let one = if n > 0 { list[first].clone() } else { "" }
+        match list[at] {
+            "command" => name = one
+            "arg" => c.arg = one
+            "path" => c.path = one
+            "count" => c.count = number(one)
+            "register" => c.register = one
+            "eol" => c.eol = one
+            "tab" => c.tab = number(one)
+            "indent" => c.indent = one
+            "comment" if n >= 2 => { c.comment = Marks { open: one, close: list[first + 1].clone() }; for k in 2..n { c.comment.line.push(list[first + k].clone()) } }
+            "selections" => for k in 0..n / 3 { c.selections.push(Selection { from: number(list[first + k * 3]), to: number(list[first + k * 3 + 1]), back: list[first + k * 3 + 2] == "back" }) }
+            "texts" => for k in 0..n / 3 { c.texts.push(Text { from: number(list[first + k * 3]), line: number(list[first + k * 3 + 1]), text: list[first + k * 3 + 2].clone() }) }
+            _ => {}
+        }
+        at = first + n
+    }
+    (move name, move c)
+}
+
+priv fn push_digits(mut out: Vec<u8>, n: u64) {
+    let unit = 1u64
+    while n / unit >= 10 { unit *= 10 }
+    while unit > 0 { out.push('0' + (n / unit % 10).to_u8()); unit /= 10 }
+}
+
+priv fn say_action(mut out: Vec<u8>, a: Action) {
+    match a {
+        .Change { edits } => { say(mut out, "change"); say(mut out, "${edits.len() * 3}"); for x in edits { say(mut out, "${x.from}"); say(mut out, "${x.to}"); say(mut out, x.text) } }
+        .Replace { texts } => { say(mut out, "replace"); say(mut out, "${texts.len()}"); for x in texts { say(mut out, x) } }
+        .Insert { text } => { say(mut out, "insert"); say(mut out, "1"); say(mut out, text) }
+        .Select { list } => { say(mut out, "select"); say(mut out, "${list.len() * 3}"); for x in list { say(mut out, "${x.from}"); say(mut out, "${x.to}"); say(mut out, if x.back { "back" } else { "" }) } }
+        .Status { text } => { say(mut out, "status"); say(mut out, "1"); say(mut out, text) }
+    }
+}
+
+priv fn letter(t: Tone) -> u8 {
+    match t { .Plain => '.', .Comment => '#', .Keyword => 'k', .Text => 's', .Constant => 'c', .Function => 'f', .Type => 't', .Attribute => 'a', .Special => '!' }
+}
+
+priv fn is_name(is: Is) -> str {
+    match is {
+        .Named => "named", .Mark => "mark", .Quoted => "text", .Code => "code"
+        .All { thing } => match thing { .Function => "+f", .Type => "+t", .Argument => "+a", .Comment => "+c", .Test => "+T", .Entry => "+e" }
+        .Inside { thing } => match thing { .Function => "-f", .Type => "-t", .Argument => "-a", .Comment => "-c", .Test => "-T", .Entry => "-e" }
+    }
+}
+
+/// Answers what goblin asked, and returns what `main` has to.
+pub fn serve(commands: Vec<Command>, language: Option<Language>) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let what = if args.len() > 0 { args[0].clone() } else { "" }
+    let out: Vec<u8> = []
+    if what == "commands" {
+        say(mut out, HELLO)
+        for c in commands {
+            for x in ["command", "3"] { say(mut out, x) }
+            say(mut out, c.name)
+            say(mut out, match c.gets { .Selections => "selections", .Lines => "lines", .Everything => "everything" })
+            say(mut out, c.doc)
+        }
+        if language is .Some(l) {
+            for x in l.extensions { say(mut out, "syntax"); say(mut out, "1"); say(mut out, x) }
+            if l.parts is .Some(_) { for x in l.extensions { say(mut out, "parts"); say(mut out, "1"); say(mut out, x) } }
+        }
+    } else if what == "run" {
+        let input = std.bytes.Bytes.new()
+        try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { .. } => return 1 }
+        try { answer(unpack(input.view_of())?, commands, language, mut out)? } catch { Broken {} => return explain("goblin asked something this extension doesn't know") }
+    } else { return explain("this is a goblin extension: put it in ~/.config/goblin/extensions") }
+    try { std.sys.Stdio.write_out(out)?; 0 } catch { std.sys.IoError { .. } => 1 }
+}
+
+priv fn explain(why: str) -> u8 needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_err_bytes(why)? } catch { std.sys.IoError { .. } => {} }
+    EXPLAINED
+}
+
+priv fn answer(asked: Vec<str>, commands: Vec<Command>, language: Option<Language>, mut out: Vec<u8>) fails { Broken } {
+    if asked.len() == 0 { fail Broken {} }
+    if asked[0] == "colours" && language is .Some(l) {
+        let highlight = l.highlight
+        for i in 1..asked.len() {
+            let line: Vec<u8> = []
+            for s in highlight(asked[i]) { for _ in 0..s.len { line.push(letter(s.tone)) } }
+            push_u32(mut out, line.len())
+            out.push_bytes(line)
+        }
+        return
+    }
+    if asked[0] == "parts" && asked.len() == 2 && language is .Some(l) && l.parts is .Some(parts) {
+        // A file can have a million, so without a text for each.
+        for p in parts(asked[1]) {
+            let start = out.len()
+            push_u32(mut out, 0)
+            out.push_bytes(std.bytes.of_str(is_name(p.is)))
+            for n in [p.from, p.to] { out.push(' '); push_digits(mut out, n) }
+            let size = out.len() - start - 4
+            for i in 0..4u64 { out[start + i] = ((size >> (i * 8)) & 0xFF).to_u8() }
+        }
+        return
+    }
+    let (name, context) = told(asked)?
+    for c in commands {
+        if c.name != name { continue }
+        let run = c.run
+        for a in run(context) { say_action(mut out, a) }
+        return
+    }
+    fail Broken {}
+}

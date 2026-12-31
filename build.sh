@@ -13,12 +13,14 @@ here=$(pwd)
 ./blood build goblin.main -o goblin
 # Some tests write here, extensions or not.
 mkdir -p extensions/build
-if command -v roc >/dev/null; then extensions/host/build.sh; extensions/build.sh; else echo "roc isn't installed, so no extensions were built" >&2; fi
+extensions/blood/build.sh
+if command -v roc >/dev/null; then extensions/host/build.sh; extensions/build.sh; else echo "roc isn't installed, so no extensions in Roc were built" >&2; fi
 
 case "${1:-}" in
     "") ;;
     test)
         ./blood test
+        ./blood test lsp
         extensions/check_tests.sh
         extensions/check_confined.sh
         if command -v roc >/dev/null; then for f in extensions/*.roc; do roc test "$f"; done; fi ;;

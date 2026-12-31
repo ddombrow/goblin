@@ -1,0 +1,378 @@
+/// Language servers: goblin, the extension for them (extensions/blood/lsp) and a server that knows little (its fake_server.py).
+namespace goblin
+
+priv struct Serving {
+    e: Editor
+    d: Disk
+    dir: str
+    files: Files = Files {}
+    plugins: Plugins
+    live: Live = Live {}
+    clipboard: Clipboard = Clipboard {}
+    grammar: Grammar = Grammar { dir: "" }
+}
+
+/// With the first of `texts` open, in a folder of its own, where they're `a.go`, `b.go` and so on. `options` are for the server.
+priv fn Serving.new(name: str, options: str, texts: Vec<str>) -> Serving needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    sh("rm -rf 'extensions/build/$name'")
+    std.sys.Fs.make_dir_all("extensions/build/$name")?
+    let dir = std.sys.Fs.resolve("extensions/build/$name")?
+    std.sys.Fs.write("$dir/go.mod", [])?
+    for i in 0..texts.len() { std.sys.Fs.write("$dir/${"abcdef"[i..i + 1]}.go", std.bytes.of_str(texts[i]))? }
+    let server = std.sys.Fs.resolve("extensions/blood/lsp/fake_server.py")?
+    let args = ""
+    for x in options.split(" ") { if x != "" { args.push(", \"$x\"") } }
+    let (e, d) = open_file("$dir/a.go")?
+    let s = Serving { e: move e, d: move d, dir: dir.clone(), plugins: Plugins { dirs: ["extensions/build"], helper: built_goblin(), api: "runtime/heme" } }
+    s.e.file = s.files.add_front()
+    s.e.use_settings(read_settings("[language.go]\nserver = [\"python3\", \"$server\", \"--dump\", \"$dir/dump\"$args]\n[language.c]\nserver = [\"/no/such/server\"]\n[language.typescript]\nserver = [\"python3\", \"$server\", \"--dump\", \"$dir/dump\"$args]\n[keys.normal]\nX = ['goto_definition', 'extend_to_line_bounds']\n"))
+    s.live.step(mut s.e, mut s.d, mut s.files, mut s.plugins)
+    s
+}
+
+/// Presses `keys` as the main loop does.
+priv fn Serving.keys(mut s: Serving, keys: str) needs { std.sys.Fs, std.sys.Process } {
+    for k in parse_keys(keys) {
+        s.e.key(k)
+        s.serve()
+        while s.e.is_playing() { s.e.play(); s.serve() }
+    }
+    s.live.step(mut s.e, mut s.d, mut s.files, mut s.plugins)
+}
+
+priv fn Serving.serve(mut s: Serving) needs { std.sys.Fs, std.sys.Process } {
+    ask_live(mut s.e, mut s.d, mut s.files, mut s.plugins, mut s.live)
+    let _ = serve(mut s.e, mut s.d, mut s.files, mut s.plugins, mut s.clipboard, mut s.grammar)
+}
+
+/// Goes on until `f` holds. False if that takes too long.
+priv fn Serving.until(mut s: Serving, f: Serving -> bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let last = std.perf.now_ns() + 10000000000
+    while std.perf.now_ns() < last {
+        s.live.step(mut s.e, mut s.d, mut s.files, mut s.plugins)
+        if f(s) { return true }
+        std.time.sleep(std.time.millis(2))
+    }
+    false
+}
+
+/// The problems as `FROM-TO`, those that are no error with a `?`.
+priv fn Serving.found(s: Serving) -> str {
+    let out = ""
+    for p in s.e.problems { out.push("${if out == "" { "" } else { " " }}${p.from}-${p.to}${if p.is_error { "" } else { "?" }}") }
+    out
+}
+
+/// What the server wrote of what it knows: the text that changed last, or with `.open` the names of the open files.
+priv fn Serving.dump(s: Serving, what: str) -> str needs { std.sys.Fs } { lossy(std.sys.Fs.read("${s.dir}/dump$what") catch { std.sys.IoError { .. } => Vec.new<u8>() }) }
+// Without `?`, as nothing may leave while there's a server.
+priv fn Serving.write(s: Serving, name: str, text: str) needs { std.sys.Fs } {
+    let path = "${s.dir}/$name"
+    try { make_folder(path)?; std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => {} }
+}
+priv fn Serving.write_bytes(s: Serving, name: str, raw: Vec<u8>) needs { std.sys.Fs } { std.sys.Fs.write("${s.dir}/$name", raw) catch { std.sys.IoError { .. } => {} } }
+priv fn Serving.name(s: Serving) -> str { file_name(s.e.path) }
+priv fn Serving.end(move s: Serving) needs { std.sys.Process } {
+    let Serving { plugins, live, dir, .. } = move s
+    live.stop()
+    plugins.stop()
+    if dir.contains("/extensions/build/") { sh("rm -rf '$dir'") }
+}
+
+test "problems, a definition and hovering" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // Counting columns in either way, with changes or whole texts, and whatever pieces it comes in.
+        for options in ["", "--utf16 --split", "--full", "--utf16 --full"] {
+            let s = Serving.new("lsp-basic", options, ["é𝄞 bad\nfunc two\n𝄞 TODO two\n"])?
+            assert s.until { s => s.found() == "7-10 25-29?" }
+            s.keys("]d")
+            assert s.e.main_line() == 0 && s.e.problem_here() is .Some(p) && p.text == "bad isn't good\nat all"
+            s.keys("]d]d")
+            assert s.e.main_line() == 2 && s.e.status == "no more problems"
+            s.keys("gg2]d")
+            assert s.e.main_line() == 2
+            s.keys("[d")
+            assert s.e.main_line() == 0
+            // On the last word, `two`.
+            s.keys("ggjjglgd")
+            assert s.until { s => s.e.main_line() == 1 }
+            s.keys("<space>k")
+            assert s.until { s => s.e.status == "word: two" }
+            // Back to where it was asked.
+            s.keys("<C-o>")
+            assert s.e.main_line() == 2
+            // They move with the text until there are new ones.
+            s.keys("ggixé<esc>")
+            assert s.found() == "10-13 28-32?" && s.until { s => s.dump("") == "xéé𝄞 bad\nfunc two\n𝄞 TODO two\n" }
+            s.keys("xd%dibad<esc>")
+            assert s.until { s => s.found() == "0-3" } && s.dump("") == lossy(s.e.text())
+            s.end()
+        }
+    }
+}
+
+test "a server with several files" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-files", "", ["two bad\n", "// x\nfunc two\nbad\n", "c\n"])?
+        assert s.until { s => s.found() == "4-7" }
+        // Work that wasn't saved there before is mentioned, and it still goes to the right line.
+        s.write(".b.go.goblin-recovery", "x\n")
+        s.keys("gggd")
+        assert s.until { s => s.name() == "b.go" } && s.e.main_line() == 1 && s.e.of == 2 && s.e.status.contains("unsaved")
+        s.keys(":recover!<ret>")
+        assert s.until { s => s.found() == "14-17" } && s.dump(".open") == "a.go b.go"
+        // What isn't saved in one counts for the other, and what's wrong in it is still known.
+        s.keys("O<esc>ga")
+        assert s.name() == "a.go" && s.until { s => s.found() == "4-7" }
+        s.keys("gggd")
+        assert s.until { s => s.name() == "b.go" } && s.e.main_line() == 2
+        // Saved, also when it isn't in front.
+        s.keys("ga:wa<ret>")
+        assert s.name() == "a.go" && s.until { s => s.dump(".saved") == "b.go " }
+        s.keys("ga")
+        // A file that has nothing to do with it, and back to the same server.
+        s.write("notes.txt", "bad\n")
+        s.keys(":o ${s.dir}/notes.txt<ret>")
+        assert s.found() == "" && s.live.front == 0 && s.live.sessions.len() == 1
+        s.keys("gd")
+        assert s.e.is_error && s.e.status == "goblin doesn't know this file's language"
+        s.keys("ga")
+        assert s.until { s => s.found() == "15-18" } && s.live.last == 1
+        // Read again, with another text.
+        s.write("b.go", "bad bad\n")
+        s.keys(":o!<ret>")
+        assert s.until { s => s.found() == "0-3 4-7" }
+        // Closed, by name and the one in front. With the last one the server goes.
+        s.keys(":bc ${s.dir}/a.go<ret>")
+        assert s.until { s => s.dump(".open") == "b.go" }
+        s.keys(":bc!<ret>")
+        assert s.live.sessions.len() == 0 && s.name() == "notes.txt"
+        s.end()
+    }
+}
+
+test "a server for each project" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-projects", "", ["two\n"])?
+        s.write("inner/go.mod", "")
+        s.write("inner/x.go", "bad\n")
+        s.keys(":o ${s.dir}/inner/x.go<ret>")
+        assert s.until { s => s.found() == "0-3" } && s.live.sessions.len() == 2
+        s.keys("ga")
+        assert s.live.sessions.len() == 2 && s.live.front == 1
+        // Under another name it's another file.
+        s.keys(":w ${s.dir}/z.go<ret>")
+        assert s.until { s => s.dump(".open") == "z.go" }
+        // Another language, whose server isn't there.
+        s.keys(":lang c<ret>")
+        assert s.until { s => s.e.is_error && s.e.status.contains("couldn't start /no/such/server") }
+        s.keys("gd")
+        assert s.until { s => s.e.status == "there's no language server running" }
+        s.end()
+    }
+}
+
+test "an answer that comes too late" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-late", "--slow 0.2", ["two\nthree\nfour\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("gdj")
+        assert s.e.main_line() == 1 && s.until { s => s.live.asked is .None } && s.e.main_line() == 1 && s.e.status == ""
+        // What comes after it for a key waits for it, and so does a macro.
+        s.keys("ggX")
+        assert s.e.main_line() == 3 && s.e.selection.ranges[0].from() == s.e.store.line_start(s.e.root, 3) && s.e.selection.ranges[0].to() == s.e.store.len(s.e.root)
+        s.keys("ggQgdQgg")
+        assert s.until { s => s.live.asked is .None }
+        s.keys("ggq")
+        assert s.e.main_line() == 3
+        s.end()
+    }
+}
+
+test "a server that's no good" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for (word, said) in [("CRASH", "the language server stopped"), ("RUBBISH", "the language server said something that isn't a message"), ("NOISE", "the language server said something that isn't a message")] {
+            let s = Serving.new("lsp-bad", "", ["bad\n"])?
+            assert s.until { s => s.found() == "0-3" }
+            s.keys("i$word<esc>")
+            assert s.until { s => s.e.status == said } && s.e.is_error
+            s.keys("ix<esc>")
+            assert lossy(s.e.text()) == "x${word}bad\n" || lossy(s.e.text()).contains("x")
+            s.end()
+        }
+        // One that hangs doesn't hold up typing, or quitting.
+        let s = Serving.new("lsp-bad", "", ["bad\n"])?
+        assert s.until { s => s.found() == "0-3" }
+        s.keys("iHANG<esc>gd")
+        let start = std.perf.now_ns()
+        for _ in 0..50u64 { s.keys("ix<esc>") }
+        s.end()
+        assert std.perf.now_ns() - start < 3000000000
+    }
+}
+
+test "what the server knows stays the same as the text" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--utf16"] {
+            let s = Serving.new("lsp-same", options, ["one é two\n\n𝄞 three\nè\n"])?
+            assert s.until { s => s.dump("") != "" }
+            let seed = 7u64
+            let keys = ["w", "b", "j", "k", "x", "d", "iè<esc>", "aé𝄞<esc>", "u", "U", "o<ret>z<esc>", "yp", "J", "~", "%", ";", "ge", "gg", "C", ",", "rè", "ré"]
+            for _ in 0..300u64 {
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                s.keys(keys[(seed >> 8) % keys.len()])
+            }
+            s.keys("ggOend<esc>")
+            assert s.until { s => s.dump("") == lossy(s.e.text()) }
+            s.end()
+        }
+    }
+}
+
+test "a file over a megabyte" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--full"] {
+            let s = Serving.new("lsp-big", options, ["${"x and some more\n".repeat(100000)}bad\n"])?
+            assert s.until { s => s.found() == "1600000-1600003" }
+            s.keys("iy<esc>")
+            assert s.until { s => s.dump("") == lossy(s.e.text()) } && s.until { s => s.found() == "1600001-1600004" }
+            s.end()
+        }
+    }
+}
+
+test "asking again before there's an answer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-again", "--slow 0.2", ["one\ntwo\n\nfunc one\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("gd")
+        // So that the first is on its way.
+        std.time.sleep(std.time.millis(50))
+        s.keys("jgd")
+        assert s.until { s => s.e.main_line() != 1 } && s.e.main_line() == 4
+        s.keys("gg<space>kj<space>k")
+        assert s.until { s => s.e.status != "" } && s.e.status == "word: two"
+        s.end()
+    }
+}
+
+test "what counts as saving" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-saving", "", ["a\n"])?
+        assert s.until { s => s.dump("") != "" }
+        // Neither undoing nor reading it again is.
+        s.keys("ix<esc>u")
+        s.keys("ix<esc>")
+        s.keys(":o!<ret>")
+        s.keys("iz<esc>")
+        assert s.until { s => s.dump("") == "za\n" } && s.dump(".saved") == ""
+        s.keys("u:w<ret>")
+        assert s.until { s => s.dump(".saved") == "a.go " }
+        s.keys("iy<esc>:w<ret>")
+        assert s.until { s => s.dump(".saved") == "a.go a.go " }
+        s.end()
+    }
+}
+
+priv fn here_in(e: Editor) -> str { if e.problem_here() is .Some(p) { "${p.from}" } else { "" } }
+
+test "several problems on a line" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-line", "", ["x TODO y bad bad\n"])?
+        assert s.until { s => s.found() == "2-6? 9-12 13-16" }
+        // The error, when it's at neither.
+        assert here_in(s.e) == "9"
+        s.keys("]d")
+        assert here_in(s.e) == "2"
+        s.keys("]d]d")
+        assert here_in(s.e) == "13"
+        // Read again and the same, so there's nothing new to say about it, but it isn't forgotten.
+        s.keys(":o!<ret>")
+        assert s.until { s => s.found() == "2-6? 9-12 13-16" }
+        s.end()
+    }
+}
+
+test "changing what a file belongs to" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-belongs", "", ["bad\n"])?
+        assert s.until { s => s.found() == "0-3" }
+        // Two languages with one server.
+        s.keys(":lang typescript<ret>")
+        assert s.until { s => s.dump(".open") == "a.go:typescript" } && s.live.last == 1 && s.until { s => s.found() == "0-3" }
+        s.keys(":lang go<ret>")
+        assert s.until { s => s.dump(".open") == "a.go" } && s.live.last == 1
+        // Saved into another project.
+        s.write("inner/go.mod", "")
+        s.keys(":w ${s.dir}/inner/x.go<ret>")
+        assert s.live.last == 2 && s.live.sessions.len() == 1 && s.live.sessions[0].root == "${s.dir}/inner"
+        // Another server in the settings.
+        s.e.use_settings(read_settings("[language.go]\nserver = [\"/no/such/server\"]\n"))
+        assert s.until { s => s.e.status.contains("couldn't start /no/such/server") } && s.live.sessions.len() == 1
+        s.e.use_settings(read_settings(""))
+        s.keys("j")
+        assert s.live.sessions.len() == 0 && s.found() == ""
+        s.end()
+    }
+}
+
+test "bytes that aren't text" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-bytes", "--utf16", ["x\n"])?
+        let raw = std.bytes.of_str("é𝄞 ")
+        raw.push(0xFF); raw.push(0xF0)
+        raw.push_bytes(std.bytes.of_str(" é bad\n"))
+        s.write_bytes("b.go", raw)
+        s.keys(":o ${s.dir}/b.go<ret>")
+        assert s.until { s => s.found() == "13-16" } && s.dump("") == "é𝄞 ?? é bad\n"
+        s.keys("glix<esc>")
+        assert s.until { s => s.dump("") == "é𝄞 ?? é baxd\n" }
+        s.end()
+    }
+}
+
+test "a server that goes wrong over a question" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // It says so, also when you've moved on since.
+        let s = Serving.new("lsp-wrong", "--slow 0.1", ["crash\nrubbish\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("gdj")
+        assert s.until { s => s.e.status == "the language server stopped" } && s.live.asked is .None
+        s.end()
+        // What a key does next doesn't wait for an answer that won't come.
+        for (keys, said) in [("X", "the language server stopped"), ("jX", "the language server said something that isn't a message")] {
+            let s = Serving.new("lsp-wrong", "", ["crash\nrubbish\n"])?
+            assert s.until { s => s.dump("") != "" }
+            let start = std.perf.now_ns()
+            s.keys(keys)
+            assert s.e.status == said && std.perf.now_ns() - start < 2000000000
+            s.end()
+        }
+    }
+}
+
+test "an error inside a warning" {
+    let e = Editor.new(std.bytes.of_str("abcdef\n"))
+    e.problems = [Problem { from: 0, to: 6, is_error: false, text: "w" }, Problem { from: 2, to: 4, is_error: true, text: "e" }]
+    assert e.problem_here() is .Some(p) && p.text == "w"
+    e.keys("ll")
+    assert e.problem_here() is .Some(p) && p.text == "e"
+}
+
+test "a server that wants to be asked again" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-busy", "--busy 3 --markdown", ["two\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("<space>k")
+        assert s.until { s => s.e.status != "" } && s.e.status == "word: two and more"
+        s.keys("gd")
+        assert s.until { s => s.e.main_line() == 1 }
+        s.end()
+        // Not without end.
+        let s = Serving.new("lsp-busy", "--busy 1000000", ["two\nfunc two\n"])?
+        assert s.until { s => s.dump("") != "" }
+        s.keys("gd")
+        assert s.until { s => s.e.is_error && s.e.status.contains("busy") }
+        s.end()
+    }
+}

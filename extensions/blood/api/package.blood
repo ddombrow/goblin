@@ -1,0 +1,6 @@
+// What a goblin extension written in Blood is made with.
+Package {
+    name: "goblin_api"
+    version: "0.1.0"
+    src: "src"
+}

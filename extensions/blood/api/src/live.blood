@@ -1,0 +1,131 @@
+/// For an extension that keeps running, such as one for language servers: goblin tells it what happens, and it says what it
+/// wants whenever it has something. `src/live.blood` in goblin says more.
+namespace goblin_api
+
+/// What goblin says. `n` counts the times a file was opened or changed, and only goes up.
+pub enum Event {
+    /// The file you're in now. It may have been open before, and changed since.
+    Open { path: str, language: str, root: str, n: u64, text: Vec<u8> }
+    /// What's from one byte up to another in the file you're in is now `text`.
+    Change { n: u64, from: u64, to: u64, text: Vec<u8> }
+    Saved { path: str }
+    Close { path: str }
+    /// The server, whose command is in the user's settings, runs or doesn't any more.
+    Started
+    Stopped
+    /// What the server wrote. It may be any part of a message.
+    Bytes { data: Vec<u8> }
+    /// A command, with the cursor at a byte. It's answered once, with `go`, `say` or `complain` and
+    /// its `id`, unless there was another since.
+    Ask { id: u64, name: str, at: u64 }
+}
+
+/// From one byte of the text up to another.
+pub struct Problem { pub from: u64, pub to: u64, pub is_error: bool, pub text: str }
+
+/// Both ways to goblin.
+pub struct Link { input: std.bytes.Bytes, used: u64 = 0 }
+
+/// The way to goblin, if it wants this extension to keep running. Otherwise it has been told what there is, and that's all but
+/// for the number to end with.
+/// `asks` are the commands.
+pub fn live(asks: Vec<str>) -> Result<Link, u8> needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let what = if args.len() > 0 { args[0].clone() } else { "" }
+    if what == "live" { return .Ok(Link { input: std.bytes.Bytes.new() }) }
+    if what != "commands" { return .Err(explain("this is a goblin extension: put it in ~/.config/goblin/extensions")) }
+    let out: Vec<u8> = []
+    for x in [HELLO, "live", "0"] { say(mut out, x) }
+    for x in asks { say(mut out, "ask"); say(mut out, "1"); say(mut out, x) }
+    try { std.sys.Stdio.write_out(out)?; .Err(0) } catch { std.sys.IoError { .. } => .Err(1) }
+}
+
+/// Waits for the next thing goblin says. `None` when it's time to go.
+pub fn Link.next(mut l: Link) -> Option<Event> needs { std.sys.Stdio } {
+    while true {
+        let there = l.input.len() - l.used
+        if there >= 4 {
+            let size = std.bytes.load_u32_le(l.input.view_of(), l.used).to_u64()
+            if there - 4 >= size {
+                let list = fields(l.input.view_of()[l.used + 4..l.used + 4 + size]) catch { Broken {} => return .None }
+                l.used += 4 + size
+                if l.used == l.input.len() { l.input = std.bytes.Bytes.new(); l.used = 0 }
+                // What a later goblin may say is passed over.
+                if event_of(list) is .Some(x) { return .Some(move x) }
+                continue
+            }
+        }
+        // So that it doesn't grow without end when there's always part of another.
+        if l.used > 1048576 && l.used > l.input.len() / 2 {
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(l.input.view_of()[l.used..l.input.len()])
+            l.input = move rest
+            l.used = 0
+        }
+        let n = std.sys.Stdio.read_in_max(mut l.input, 1048576) catch { std.sys.IoError { .. } => return .None }
+        if n == 0 { return .None }
+    }
+    .None
+}
+
+priv fn fields(b: [u8]) -> Vec<Vec<u8>> fails { Broken } {
+    let out: Vec<Vec<u8>> = []
+    let i = 0u64
+    while i < b.len() {
+        if b.len() - i < 4 { fail Broken {} }
+        let n = std.bytes.load_u32_le(b, i).to_u64()
+        i += 4
+        if b.len() - i < n { fail Broken {} }
+        out.push(b[i..i + n].to_vec())
+        i += n
+    }
+    out
+}
+
+priv fn text_in(b: Vec<u8>) -> str { b.clone().to_str() catch { std.Malformed { .. } => "" } }
+
+priv fn event_of(m: Vec<Vec<u8>>) -> Option<Event> {
+    if m.len() == 0 { return .None }
+    match text_in(m[0]) {
+        "open" if m.len() == 6 => .Some(.Open { path: text_in(m[1]), language: text_in(m[2]), root: text_in(m[3]), n: number(text_in(m[4])), text: m[5].clone() })
+        "change" if m.len() == 5 => .Some(.Change { n: number(text_in(m[1])), from: number(text_in(m[2])), to: number(text_in(m[3])), text: m[4].clone() })
+        "saved" if m.len() == 2 => .Some(.Saved { path: text_in(m[1]) })
+        "close" if m.len() == 2 => .Some(.Close { path: text_in(m[1]) })
+        "started" => .Some(.Started)
+        "stopped" => .Some(.Stopped)
+        "bytes" if m.len() == 2 => .Some(.Bytes { data: m[1].clone() })
+        "ask" if m.len() == 4 => .Some(.Ask { id: number(text_in(m[1])), name: text_in(m[2]), at: number(text_in(m[3])) })
+        _ => .None
+    }
+}
+
+/// If goblin is gone, so are we at the next `next`.
+priv fn Link.tell(l: Link, what: Vec<Vec<u8>>) needs { std.sys.Stdio } {
+    let size = 0u64
+    for w in what { size += w.len() + 4 }
+    let out: Vec<u8> = Vec.with_capacity<u8>(size + 4)
+    push_u32(mut out, size)
+    for w in what { push_u32(mut out, w.len()); out.push_bytes(w) }
+    try { std.sys.Stdio.write_out(out)? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn b(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+/// Has goblin start the server. `Started` or `Stopped` follows.
+pub fn Link.start(l: Link) needs { std.sys.Stdio } { l.tell([b("start")]) }
+pub fn Link.send(l: Link, data: Vec<u8>) needs { std.sys.Stdio } { l.tell([b("send"), data.clone()]) }
+pub fn Link.say(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("say"), b("$id"), b(text)]) }
+/// `id` is 0 if it's no answer.
+pub fn Link.complain(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("complain"), b("$id"), b(text)]) }
+
+/// All there are in the file you're in, with its text as it was at `n`.
+pub fn Link.problems(l: Link, n: u64, list: Vec<Problem>) needs { std.sys.Stdio } {
+    let out = [b("problems"), b("$n")].to_vec()
+    for p in list { out.push(b("${p.from}")); out.push(b("${p.to}")); out.push(b(if p.is_error { "error" } else { "warning" })); out.push(b(p.text)) }
+    l.tell(out)
+}
+
+/// Goes to a place, also in another file. `in_bytes` is whether `column` is in bytes, or in units of UTF-16.
+pub fn Link.go(l: Link, id: u64, path: str, line: u64, column: u64, in_bytes: bool) needs { std.sys.Stdio } {
+    l.tell([b("go"), b("$id"), b(path), b("$line"), b("$column"), b(if in_bytes { "utf-8" } else { "utf-16" })])
+}

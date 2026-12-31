@@ -1,0 +1,553 @@
+/// Extensions that keep running: goblin tells one what happens to the open files, and it answers when it has something. For
+/// language servers. There's one for each project and server, as long as a file of it is open.
+///
+/// The extension knows the protocol, and is confined like any other, so it can't start a server or read a file. goblin starts
+/// the server, whose command is in your settings and never comes from the extension, and passes on what they say to each
+/// other without looking at it. The server itself isn't confined.
+///
+/// A message is its length in 4 bytes and then a list of byte strings, each with its own length before it. goblin says:
+///
+///     open PATH LANGUAGE ROOT N TEXT  the file you're in now, which may have been open before. N counts these and the changes.
+///     change N FROM TO TEXT           what's from one byte up to another in it is now TEXT
+///     saved PATH                      it's been written, also if you're in another
+///     close PATH                      a file isn't open any more
+///     started | stopped               about the server
+///     bytes DATA                      what the server wrote
+///     ask ID NAME AT                  a command, with the cursor at a byte. ID goes up.
+///
+/// and the extension:
+///
+///     start                           start the server
+///     send DATA                       for the server
+///     problems N (FROM TO KIND TEXT)...   all there are in the text as it was at N. KIND is `error` or something milder.
+///     go ID PATH LINE COLUMN UNITS       COLUMN in `utf-8` bytes or `utf-16` units, as only goblin can see that line
+///     say ID TEXT | complain ID TEXT
+///
+/// To each `ask` it answers once, with `go`, `say` or `complain` and its ID, unless there was another since. What it complains
+/// about by itself has 0.
+namespace goblin
+
+pub const LIVE: str = "live"
+/// How long after something was said goblin looks often whether there's an answer, and how often. Then it's only now and then,
+/// for what a server says by itself.
+priv const LIVELY_NS: u64 = 2000000000
+priv const OFTEN_NS: u64 = 5000000
+priv const SELDOM_NS: u64 = 100000000
+/// More than this waiting to be read, or in one message, and something is wrong with the other side.
+priv const MAX_BACKLOG: u64 = 67108864
+/// How long a macro waits for an answer.
+priv const ANSWER_NS: u64 = 5000000000
+/// More aren't of use to anybody.
+priv const MAX_PROBLEMS: u64 = 1000
+/// How much of what the two say goblin passes on before it looks at the keyboard again.
+priv const MAX_PASSED: u64 = 1048576
+
+/// Something wrong in the text, from one byte up to another.
+pub struct Problem { pub from: u64, pub to: u64, pub is_error: bool, pub text: str }
+
+/// A program that's running. `out` from `sent` on is what it hasn't taken yet.
+/// `is_busy` is whether it had something to say, or has more to take.
+priv struct Line { child: std.sys.IoChild, got: std.bytes.Bytes, out: Vec<u8> = [], sent: u64 = 0, is_busy: bool = false }
+
+/// A file that an extension was told about, by its number among the open files. `path` is as it was opened, and `full` where it is.
+priv struct Followed { file: u64, path: str, full: str, saves: u64 }
+
+/// An extension and the server it's for.
+priv struct Service {
+    id: u64
+    extension: Option<Line> = .None
+    server: Option<Line> = .None
+    /// The extension's file name, its commands, and what starts the server.
+    name: str
+    asks: Vec<str>
+    command: Vec<str>
+    root: str
+    is_busy: bool = false
+    files: Vec<Followed> = []
+}
+
+/// What a command was asked about. If that has changed, the answer comes too late to be of use.
+priv struct Asked { id: u64, session: u64, file: u64, root: u32, age: u64, selection: Selection }
+
+pub struct Live {
+    sessions: Vec<Service> = []
+    last: u64 = 0
+    /// The session for the file in front, 0 if there's none, and the one that took you there, which then goes on with it.
+    front: u64 = 0
+    brought: u64 = 0
+    /// The file in front, and the text its session has.
+    file: u64 = 0
+    path: str = ""
+    language: str = ""
+    command: Vec<str> = []
+    text: Vec<u8> = []
+    seen: Option<(u32, u64)> = .None
+    n: u64 = 0
+    asked: Option<Asked> = .None
+    last_asked: u64 = 0
+    lively_until: u64 = 0
+}
+
+priv fn start_line(cmd: std.sys.Command) -> Line needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    Line { child: move child, got: std.bytes.Bytes.new() }
+}
+
+/// Gives it what it takes without waiting. False if it's gone, or so far behind that it might as well be.
+priv fn Line.write(mut l: Line) -> bool {
+    while l.sent < l.out.len() {
+        let n = l.child.write_some(l.out.view_of()[l.sent..l.out.len()]) catch { std.sys.IoError { kind, .. } => if kind == .WouldBlock { break } else { return false } }
+        l.sent += n
+    }
+    if l.sent == l.out.len() { l.out = []; l.sent = 0 }
+        // So that it doesn't grow without end when there's always more.
+        else if l.sent > MAX_PASSED && l.sent > l.out.len() / 2 { l.out = l.out.view_of()[l.sent..l.out.len()].to_vec(); l.sent = 0 }
+    l.out.len() - l.sent <= MAX_BACKLOG
+}
+
+/// Reads what's there without waiting, but not without end. False if it's gone.
+priv fn Line.read(mut l: Line) -> bool {
+    // Part of a message may be there already, of any size.
+    let had = l.got.len()
+    while l.got.len() - had < MAX_PASSED {
+        let n = l.child.read_stdout_within(mut l.got, 0) catch { std.sys.IoError { kind, .. } => return kind == .TimedOut }
+        if n == 0 { return false }
+        l.is_busy = true
+    }
+    true
+}
+
+priv fn end_line(move l: Option<Line>) needs { std.sys.Process } { if move l is .Some(x) { let Line { child, .. } = move x; std.sys.IoChild.abort(move child) } }
+
+priv fn Service.end(move s: Service) needs { std.sys.Process } {
+    let Service { extension, server, .. } = move s
+    end_line(move extension)
+    end_line(move server)
+}
+
+pub fn Live.stop(move l: Live) needs { std.sys.Process } {
+    let Live { sessions, .. } = move l
+    for s in move sessions { s.end() }
+}
+
+priv fn Live.index(l: Live, id: u64) -> Option<u64> {
+    for i in 0..l.sessions.len() { if l.sessions[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// When to look again, or 0 if nothing is running.
+pub fn Live.next_look(l: Live) -> u64 {
+    if l.sessions.len() == 0 { return 0 }
+    let now = std.perf.now_ns()
+    now + if now < l.lively_until { OFTEN_NS } else { SELDOM_NS }
+}
+
+priv fn put_length(mut out: Vec<u8>, n: u64) { for i in 0..4u64 { out.push(((n >> (i * 8)) & 0xFF).to_u8()) } }
+priv fn length_at(b: [u8], at: u64) -> u64 { std.bytes.load_u32_le(b, at).to_u64() }
+
+/// Says something to the extension.
+priv fn Service.tell(mut s: Service, what: Vec<Vec<u8>>) needs { std.sys.Process } {
+    let .Some(x) = std.mem.replace(mut s.extension, .None) else { return }
+    let size = 0u64
+    for w in what { size += w.len() + 4 }
+    put_length(mut x.out, size)
+    for w in what { put_length(mut x.out, w.len()); x.out.push_bytes(w) }
+    end_line(std.mem.replace(mut s.extension, .Some(move x)))
+}
+
+/// Says something to the one for the file in front.
+priv fn Live.tell(mut l: Live, what: Vec<Vec<u8>>) needs { std.sys.Process } {
+    if l.index(l.front) is .Some(i) { l.sessions[i].tell(what); l.lively_until = std.perf.now_ns() + LIVELY_NS }
+}
+
+priv fn b(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+/// Tells the extension what has changed, and does what each and its server said. For the main loop, before it draws.
+pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
+    // What was typed just before you went to another file.
+    if e.file != l.file && l.front != 0 && files.index_of(l.file) is .Some(k) && l.seen != .Some((files.others[k].e.root, files.others[k].e.age)) { l.tell_change(mut files.others[k].e) }
+    let command = e.server()
+    // Its age changes when it's read again.
+    let is_other = if l.seen is .Some((_, age)) { l.front != 0 && age != e.age } else { false }
+    if is_other || e.file != l.file || e.path != l.path || command != l.command || e.language() != l.language { l.enter(mut e, mut all, command) }
+    l.brought = 0
+    if l.sessions.len() == 0 { return }
+    if l.front != 0 && l.seen != .Some((e.root, e.age)) { l.tell_change(mut e) }
+    l.follow(e, files)
+    let i = 0u64
+    while i < l.sessions.len() {
+        let messages: Vec<Vec<Vec<u8>>> = []
+        let trouble = l.sessions[i].pass_on(mut messages)
+        if l.sessions[i].is_busy { l.lively_until = std.perf.now_ns() + LIVELY_NS }
+        for m in messages { if !l.obey(i, mut e, mut d, mut files, m) { trouble = "said something goblin doesn't know" } }
+        if trouble != "" {
+            // Not started again until you go to another file and back.
+            let id = l.sessions[i].id
+            if id == l.front { l.front = 0; e.problems = [] }
+            if l.asked is .Some(a) && a.session == id { l.asked = .None }
+            e.complain("${l.sessions[i].name} $trouble")
+            l.drop_at(i)
+            continue
+        }
+        // What that was for the server doesn't have to wait for the next look.
+        if std.mem.replace(mut l.sessions[i].server, .None) is .Some(s) { let _ = s.write(); end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s))) }
+        i += 1
+    }
+}
+
+priv fn Live.drop_at(mut l: Live, i: u64) needs { std.sys.Process } {
+    let s = l.sessions.swap_remove(i) catch { std.NotFound { .. } => return }
+    s.end()
+}
+
+/// Passes on what the two have said to each other, and takes what's for goblin. Returns what's wrong with the extension, if anything.
+priv fn Service.pass_on(mut s: Service, mut messages: Vec<Vec<Vec<u8>>>) -> str needs { std.sys.Process } {
+    // The server first, so that what it said gets to the extension now.
+    s.is_busy = false
+    if std.mem.replace(mut s.server, .None) is .Some(x) {
+        x.is_busy = false
+        let is_fine = x.write() && x.read()
+        if x.got.len() > 0 { let data = x.got.view_of().to_vec(); x.got = std.bytes.Bytes.new(); s.tell([b("bytes"), move data]) }
+        s.is_busy = x.is_busy || x.out.len() > 0
+        if is_fine { end_line(std.mem.replace(mut s.server, .Some(move x))) } else { end_line(.Some(move x)); s.tell([b("stopped")]) }
+    }
+    let trouble = ""
+    if std.mem.replace(mut s.extension, .None) is .Some(x) {
+        x.is_busy = false
+        if !(x.write() && x.read()) { trouble = "stopped" }
+        s.is_busy = s.is_busy || x.is_busy || x.out.len() > 0
+        if !x.take(mut messages) { trouble = "said something goblin doesn't know" }
+        end_line(std.mem.replace(mut s.extension, .Some(move x)))
+    }
+    trouble
+}
+
+/// Tells each session which of its files were saved, or are closed or its files no more, and ends those that have none left.
+priv fn Live.follow(mut l: Live, e: Editor, files: Files) needs { std.sys.Process } {
+    let i = 0u64
+    while i < l.sessions.len() {
+        let keep: Vec<Followed> = []
+        for x in std.mem.replace(mut l.sessions[i].files, []) {
+            let is_open = if x.file == e.file { x.path == e.path && l.sessions[i].id == l.front } else if files.index_of(x.file) is .Some(k) { files.others[k].e.path == x.path } else { false }
+            if is_open {
+                let saves = if x.file == e.file { e.saves } else if files.index_of(x.file) is .Some(k) { files.others[k].e.saves } else { 0 }
+                if x.saves != saves { l.sessions[i].tell([b("saved"), b(x.full)]) }
+                keep.push(Followed { file: x.file, path: x.path.clone(), full: x.full.clone(), saves })
+            } else { l.sessions[i].tell([b("close"), b(x.full)]) }
+        }
+        l.sessions[i].files = move keep
+        if l.sessions[i].files.len() == 0 { l.drop_at(i) } else { i += 1 }
+    }
+}
+
+/// Takes the whole messages off what it said. False if they're no good.
+priv fn Line.take(mut x: Line, mut out: Vec<Vec<Vec<u8>>>) -> bool {
+    let used = 0u64
+    let all = x.got.view_of()
+    while all.len() - used >= 4 {
+        let size = length_at(all, used)
+        if size > MAX_BACKLOG { return false }
+        if all.len() - used - 4 < size { break }
+        let end = used + 4 + size
+        let at = used + 4
+        let one: Vec<Vec<u8>> = []
+        while at < end {
+            if end - at < 4 || end - at - 4 < length_at(all, at) { return false }
+            let n = length_at(all, at)
+            one.push(all[at + 4..at + 4 + n].to_vec())
+            at += 4 + n
+        }
+        if one.len() == 0 { return false }
+        out.push(move one)
+        used = end
+    }
+    if used > 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(all[used..all.len()])
+        x.got = move rest
+    }
+    true
+}
+
+/// Which of the sessions with this `command` a file belongs to: the one it was in before, the one that took you there, as
+/// with a library that it uses, or the one for its project.
+priv fn Live.session_for(l: Live, file: u64, path: str, command: Vec<str>, root: str) -> Option<u64> {
+    for s in l.sessions { if s.command == command && s.files.any({ x => x.file == file && x.path == path }) { return .Some(s.id) } }
+    for s in l.sessions { if s.command == command && s.id == l.brought { return .Some(s.id) } }
+    for s in l.sessions { if s.command == command && s.root == root { return .Some(s.id) } }
+    .None
+}
+
+/// You're in another file: goes on with the session for it, or starts one if there's an extension and a server for it.
+priv fn Live.enter(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<str>) needs { std.sys.Process, std.sys.Fs } {
+    l.file = e.file
+    l.path = e.path.clone()
+    l.language = e.language()
+    l.seen = .None
+    l.front = 0
+    l.asked = .None
+    e.problems = []
+    l.command = command.clone()
+    if command.len() == 0 || e.path == "" { return }
+    let full = full_path(e.path)
+    let root = root_of(full, l.language)
+    l.front = l.session_for(e.file, e.path, command, root) ?? l.start(mut e, mut all, command, root)
+    let .Some(i) = l.index(l.front) else { return }
+    if !l.sessions[i].files.any({ x => x.file == e.file && x.path == e.path }) { l.sessions[i].files.push(Followed { file: e.file, path: e.path.clone(), full: full.clone(), saves: e.saves }) }
+    l.text = e.text()
+    l.seen = .Some((e.root, e.age))
+    l.n += 1
+    let text = l.text.clone()
+    l.tell([b("open"), b(full), b(l.language), b(root), b("${l.n}"), move text])
+}
+
+/// What starts the server for the file, if the settings have one.
+priv fn Editor.server(e: Editor) -> Vec<str> {
+    if e.settings.languages.len() == 0 { return [] }
+    let language = e.language()
+    let out: Vec<str> = []
+    for x in e.settings.languages { if x.name == language { out = x.server.clone() } }
+    out
+}
+
+/// Starts the extension that keeps running, if there is one. Returns the new session, or 0.
+priv fn Live.start(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<str>, root: str) -> u64 needs { std.sys.Process, std.sys.Fs } {
+    all.refresh()
+    for p in all.loaded {
+        if !p.is_live || p.problem != "" { continue }
+        let name = file_name(p.path)
+        let cmd = std.sys.command(all.helper)
+        for a in [CONFINE.clone(), std.sys.Fs.resolve(p.path) catch { std.sys.IoError { .. } => p.path.clone() }, LIVE.clone()] { cmd.args.push(a.clone()) }
+        cmd.env = .Some([])
+        cmd.cwd = "/"
+        let x = start_line(cmd) catch { std.sys.IoError { kind, .. } => { e.complain("$name couldn't be started: ${why(kind)}"); return 0 } }
+        l.last += 1
+        l.sessions.push(Service { id: l.last, extension: .Some(move x), name, asks: p.asks.clone(), command: command.clone(), root: root.clone() })
+        return l.last
+    }
+    0
+}
+
+/// The folder a project starts at: the nearest up with a file in it that says there are several modules or crates in there,
+/// or else one for a single one, or else what's under version control, or the file's own.
+priv fn root_of(path: str, language: str) -> str needs { std.sys.Fs } {
+    let own = path[0..std.num.max(path.rfind("/") ?? 0, 1)].clone()
+    let marks: Vec<str> = match language { "go" => ["go.work", "go.mod"], "rust" => ["Cargo.lock", "Cargo.toml"], _ => [] }
+    marks.push(".git")
+    for mark in marks {
+        let dir = own.clone()
+        while dir != "" && dir != "/" {
+            if std.sys.Fs.exists("$dir/$mark") catch { std.sys.IoError { .. } => false } { return dir }
+            dir = dir[0..dir.rfind("/") ?? 0].clone()
+        }
+    }
+    own
+}
+
+/// The file itself may not be there yet, but its folder is.
+priv fn full_path(path: str) -> str needs { std.sys.Fs } {
+    let dir = if path.contains("/") { path[0..path.rfind("/") ?? 0].clone() } else { "." }
+    if dir == "" { dir = "/" }
+    let there = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => dir.clone() }
+    "${if there == "/" { "" } else { there.clone() }}/${file_name(path)}"
+}
+
+/// Whether the byte at `at` goes on with a character.
+priv fn goes_on(b: [u8], at: u64) -> bool { at < b.len() && b[at] & 0xC0 == 0x80 }
+
+/// Where the byte `at` is after what's from `head` up to `old_end` was replaced by what's up to `new_end`.
+priv fn moved_to(at: u64, head: u64, old_end: u64, new_end: u64) -> u64 { if at <= head { at } else if at >= old_end { at - old_end + new_end } else { std.num.min(at, new_end) } }
+
+priv fn Live.tell_change(mut l: Live, mut e: Editor) needs { std.sys.Process } {
+    l.seen = .Some((e.root, e.age))
+    let was = std.mem.replace(mut l.text, e.text())
+    let (head, tail) = in_common(was, l.text)
+    // A server gets text, so it's whole characters: é and è have their first byte in common.
+    while head > 0 && (goes_on(was, head) || goes_on(l.text, head)) { head -= 1 }
+    while tail > 0 && goes_on(was, was.len() - tail) { tail -= 1 }
+    let (old_end, new_end) = (was.len() - tail, l.text.len() - tail)
+    if head == old_end && head == new_end { return }
+    // Until there are new ones, they move with the text.
+    let moved: Vec<Problem> = []
+    for p in e.problems {
+        moved.push(Problem { from: moved_to(p.from, head, old_end, new_end), to: moved_to(p.to, head, old_end, new_end), is_error: p.is_error, text: p.text.clone() })
+    }
+    e.problems = move moved
+    l.n += 1
+    let new = l.text.view_of()[head..new_end].to_vec()
+    l.tell([b("change"), b("${l.n}"), b("$head"), b("$old_end"), move new])
+}
+
+/// Asks the extension for the file in front about what's at the main cursor.
+pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, name: str) needs { std.sys.Process, std.sys.Fs } {
+    // The file may have been opened since the last step.
+    l.step(mut e, mut d, mut files, mut all)
+    let .Some(i) = l.index(l.front) else {
+        let language = e.language()
+        e.complain(if language == "" { "goblin doesn't know this file's language" } else if e.server().len() > 0 { "there's no extension running for the $language server" } else { "there's no server for $language in the settings" })
+        return
+    }
+    if !l.sessions[i].asks.contains(name) { e.complain("${l.sessions[i].name} doesn't know $name"); return }
+    let r = e.selection.ranges[e.selection.primary]
+    l.last_asked += 1
+    l.tell([b("ask"), b("${l.last_asked}"), b(name), b("${r.cursor(e.store, e.root)}")])
+    l.asked = .Some(Asked { id: l.last_asked, session: l.front, file: e.file, root: e.root, age: e.age, selection: e.selection.clone() })
+    if !e.is_playing() { return }
+    // What comes next in a macro, or after this in the settings, is for where this takes you.
+    let until = std.perf.now_ns() + ANSWER_NS
+    while l.asked is .Some(_) && std.perf.now_ns() < until {
+        l.step(mut e, mut d, mut files, mut all)
+        if l.asked is .Some(_) && l.index(l.front) is .Some(k) { l.sessions[k].wait() }
+    }
+    if l.asked is .Some(_) { l.asked = .None; e.complain("the language server took too long to answer") }
+}
+
+/// Waits a moment for the server to say something.
+priv fn Service.wait(mut s: Service) needs { std.sys.Process } {
+    if std.mem.replace(mut s.server, .None) is .Some(x) {
+        // If it's gone, the next step finds out.
+        let _ = x.child.read_stdout_within(mut x.got, OFTEN_NS) catch { std.sys.IoError { .. } => 0 }
+        end_line(std.mem.replace(mut s.server, .Some(move x)))
+    } else if std.mem.replace(mut s.extension, .None) is .Some(x) {
+        let _ = x.child.read_stdout_within(mut x.got, OFTEN_NS) catch { std.sys.IoError { .. } => 0 }
+        end_line(std.mem.replace(mut s.extension, .Some(move x)))
+    }
+}
+
+/// Whether this is the answer to what was asked last, and it still matters. If it's the answer, it's not waited for any more.
+priv fn Live.is_answer(mut l: Live, session: u64, id: [u8], e: Editor) -> bool {
+    let .Some(a) = l.asked else { return false }
+    if a.session != session || a.id != number_in(id) { return false }
+    let is_same = a.file == e.file && a.root == e.root && a.age == e.age && a.selection == e.selection && !e.is_waiting()
+    l.asked = .None
+    is_same
+}
+
+/// Does what the extension of the session at `i` said. False if it can't mean that.
+priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Files, m: Vec<Vec<u8>>) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let id = l.sessions[i].id
+    match lossy(m[0]) {
+        "start" if m.len() == 1 && l.sessions[i].server is .None => {
+            let command = l.sessions[i].command.clone()
+            let cmd = std.sys.command(command[0])
+            for k in 1..command.len() { cmd.args.push(command[k].clone()) }
+            cmd.cwd = l.sessions[i].root.clone()
+            let s = start_line(cmd) catch { std.sys.IoError { kind, .. } => { e.complain("couldn't start ${command[0]}: ${why(kind)}"); l.sessions[i].tell([b("stopped")]); return true } }
+            end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s)))
+            l.sessions[i].tell([b("started")])
+        }
+        "send" if m.len() == 2 => if std.mem.replace(mut l.sessions[i].server, .None) is .Some(s) { s.out.push_bytes(m[1]); end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s))) }
+        "problems" if m.len() >= 2 && (m.len() - 2) % 4 == 0 => {
+            // It's about another file, or a text that has changed since, so there are others to come.
+            if id != l.front || e.file != l.file || number_in(m[1]) != l.n { return true }
+            let out: Vec<Problem> = []
+            for k in 0..std.num.min((m.len() - 2) / 4, MAX_PROBLEMS) {
+                let at = 2 + k * 4
+                let (from, to) = (number_in(m[at]), number_in(m[at + 1]))
+                if from > to || to > l.text.len() { return false }
+                out.push(Problem { from, to, is_error: lossy(m[at + 2]) == "error", text: lossy(m[at + 3]) })
+            }
+            out.sort_by { x, y => x.from.cmp(y.from) }
+            e.problems = move out
+        }
+        "go" if m.len() == 6 => {
+            let (path, line, column, units) = (lossy(m[2]), number_in(m[3]), number_in(m[4]), lossy(m[5]))
+            if line == std.u64.MAX || column == std.u64.MAX || (units != "utf-8" && units != "utf-16") { return false }
+            if !l.is_answer(id, m[1], e) { return true }
+            if real_path(path) != real_path(e.path) {
+                // As short as it can be, as that's what the screen shows.
+                let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
+                files.open(mut e, mut d, if here != "" && here != "/" && path.starts_with("$here/") { path[here.len() + 1..path.len()].clone() } else { path.clone() }, false)
+                // If it couldn't be opened, it says so.
+                if real_path(e.path) != real_path(path) { return true }
+                l.brought = id
+            } else { let _ = e.save_jump() }
+            let last = e.store.lines(e.root) - 1
+            let on = std.num.min(line, last)
+            let row = e.store.slice(e.root, e.store.line_start(e.root, on), e.store.line_end(e.root, on))
+            e.go_to(line, if units == "utf-8" { std.num.min(column, row.len()) } else { bytes_of_units(row, column) })
+        }
+        "say" if m.len() == 3 => if l.is_answer(id, m[1], e) { e.say(one_line(lossy(m[2]))) }
+        // This may also come by itself.
+        "complain" if m.len() == 3 => {
+            let is_answer = l.is_answer(id, m[1], e)
+            if number_in(m[1]) == 0 || is_answer { e.complain(one_line(lossy(m[2]))) }
+            // Then something is wrong with the server, and there may be no answer to come.
+            if number_in(m[1]) == 0 && l.asked is .Some(a) && a.session == id { l.asked = .None }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// `u64.MAX` for something that isn't a number, which is no good for anything.
+priv fn number_in(text: [u8]) -> u64 { std.num.parse_u64(lossy(text)) ?? std.u64.MAX }
+
+/// How many bytes of `line` the first `units` of UTF-16 are.
+pub fn bytes_of_units(line: [u8], units: u64) -> u64 {
+    let (at, left) = (0u64, units)
+    while at < line.len() && left > 0 {
+        let c = decode(line[at..line.len()])
+        let wide = if c.code >= 0x10000 { 2u64 } else { 1 }
+        if wide > left { break }
+        left -= wide
+        at += c.len
+    }
+    at
+}
+
+/// The problem at the main cursor, or else one on its line. In either case an error, if there is one.
+pub fn Editor.problem_here(e: Editor) -> Option<Problem> {
+    let at = e.selection.main().cursor(e.store, e.root)
+    let (from, to) = (e.store.line_start(e.root, e.main_line()), e.store.line_end(e.root, e.main_line()))
+    let (best, found) = (0u64, Option<Problem>.None)
+    for p in e.problems {
+        if p.from > to { break }
+        if p.to < from { continue }
+        let is_at = p.from == at || (p.from < at && at < p.to)
+        let worth = if is_at { 3u64 } else { 1 } + if p.is_error { 1 } else { 0 }
+        if worth > best { best = worth; found = .Some(p.clone()) }
+    }
+    found
+}
+
+/// Goes to the `n`th problem after the cursor, or before it, or as far as there are any.
+pub fn Editor.go_to_problem(mut e: Editor, n: u64, back: bool) {
+    let at = e.selection.ranges[e.selection.primary].cursor(e.store, e.root)
+    let there: Vec<u64> = []
+    for p in e.problems { if (if back { p.from < at } else { p.from > at }) && !there.contains(p.from) { there.push(p.from) } }
+    if there.len() == 0 { e.say(if e.problems.len() == 0 { "no problems" } else if back { "no problems before this" } else { "no more problems" }); return }
+    let k = std.num.min(n, there.len())
+    let to = there[if back { there.len() - k } else { k - 1 }]
+    let _ = e.save_jump()
+    let line = e.store.line_of(e.root, to)
+    e.go_to(line, to - e.store.line_start(e.root, line))
+}
+
+test "bytes for units of UTF-16" {
+    let line = std.bytes.of_str("aé𝄞b")
+    for (units, bytes) in [(0u64, 0u64), (1, 1), (2, 3), (3, 3), (4, 7), (5, 8), (9, 8)] { assert bytes_of_units(line, units) == bytes }
+}
+
+test "problems move with the text" {
+    // What's from 4 up to 6 became 5 bytes.
+    for (at, to) in [(3u64, 3u64), (4, 4), (5, 5), (6, 9), (8, 11)] { assert moved_to(at, 4, 6, 9) == to }
+    // It became nothing.
+    assert moved_to(5, 4, 6, 4) == 4
+}
+
+test "a server in the settings" {
+    let s = read_settings("[language.go]\nserver = [\"gopls\", \"-v\"]\n")
+    assert s.problems.len() == 0 && s.languages[0].server == ["gopls", "-v"].to_vec()
+    for bad in ["[]", "[\"\"]", "\"gopls\"", "[1]"] { assert read_settings("[language.go]\nserver = $bad\n").problems.len() == 1 }
+}
+
+test "where a project starts" {
+    provide { std.sys.MemFs } {
+        for x in ["/w/.git", "/w/one/src", "/w/two", "/go/a/b"] { std.sys.Fs.make_dir_all(x)? }
+        for x in ["/w/Cargo.lock", "/w/one/Cargo.toml", "/w/two/go.mod", "/go/a/go.mod"] { std.sys.Fs.write(x, [])? }
+        for (path, language, root) in [("/w/one/src/x.rs", "rust", "/w"), ("/w/two/x.go", "go", "/w/two"), ("/w/one/src/x.py", "python", "/w"), ("/go/a/b/x.go", "go", "/go/a"), ("/go/x.py", "python", "/go"), ("/x.go", "go", "/")] {
+            assert root_of(path, language) == root
+        }
+    }
+}

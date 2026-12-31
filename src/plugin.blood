@@ -44,6 +44,9 @@ pub struct Plugin {
     is_bad: bool = false
     /// The same for what it was asked about its language: `colours` or `parts`.
     lost: Vec<str> = []
+    /// Whether it can keep running (`src/live.blood`), and the commands it has then.
+    pub is_live: bool = false
+    pub asks: Vec<str> = []
 }
 
 pub struct Plugins {
@@ -207,11 +210,15 @@ pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
     out
 }
 
-/// Reads what a plugin says about itself.
-pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
+priv fn check_version(list: Vec<str>) fails { PluginFault } {
     let version = if list.len() > 0 && list[0].starts_with(HELLO) { std.num.parse_u64(list[0][HELLO.len()..list[0].len()]) ?? 0 } else { 0 }
     if version < OLDEST { fail PluginFault { why: "it was built for an older goblin, so build it again" } }
     if version > NEWEST { fail PluginFault { why: "it was built for a newer goblin" } }
+}
+
+/// Reads what a plugin says about itself.
+pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
+    check_version(list)?
     decode_offers(list, 1, mut syntaxes, mut trees)?
 }
 
@@ -267,8 +274,27 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
 
 pub fn inspect(helper: str, path: str, modified: i64) -> Plugin needs { std.sys.Process, std.sys.Fs } {
     let p = Plugin { path: path.clone(), modified, commands: [] }
-    try { p.commands = decode_commands(unpack(ask_plugin(helper, path, "commands", [], PLUGIN_TIMEOUT_NS)?)?, mut p.syntaxes, mut p.trees)? } catch { PluginFault { why } => p.problem = why }
+    try { p.learn(unpack(ask_plugin(helper, path, "commands", [], PLUGIN_TIMEOUT_NS)?)?) } catch { PluginFault { why } => p.problem = why }
     p
+}
+
+/// Notes what an extension says about itself. One that keeps running also says `live`, and `ask` with each command it has then.
+pub fn Plugin.learn(mut p: Plugin, list: Vec<str>) {
+    try {
+        check_version(list)?
+        let rest: Vec<str> = [list[0].clone()]
+        let asks: Vec<str> = []
+        let is_live = false
+        let at = 1u64
+        while at < list.len() {
+            let start = at
+            let (name, v) = next_of(list, mut at)?
+            if name == "live" && v.len() == 0 { is_live = true } else if name == "ask" && v.len() == 1 { asks.push(v[0].clone()) } else { for i in start..at { rest.push(list[i].clone()) } }
+        }
+        p.commands = decode_commands(rest, mut p.syntaxes, mut p.trees)?
+        p.is_live = is_live
+        p.asks = move asks
+    } catch { PluginFault { why } => p.problem = why }
 }
 
 /// The command called `name`, if a plugin has it.

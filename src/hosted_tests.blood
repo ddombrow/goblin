@@ -49,7 +49,7 @@ priv fn Try.wait(mut t: Try) needs { std.sys.Fs, std.sys.Process, std.sys.Clock 
 }
 
 // Without `?`, as nothing may leave while there's a host.
-priv fn sh(what: str) needs { std.sys.Process } { let _ = ask(["/bin/sh", "-c", what.clone()], [], PLUGIN_TIMEOUT_NS, false) catch { PluginFault { .. } => [] } }
+pub fn sh(what: str) needs { std.sys.Process } { let _ = ask(["/bin/sh", "-c", what.clone()], [], PLUGIN_TIMEOUT_NS, false) catch { PluginFault { .. } => [] } }
 priv fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write("${t.all.dirs[0]}/$file", std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} } }
 
 /// Ends it, and takes its folder away.

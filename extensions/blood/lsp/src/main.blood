@@ -1,0 +1,315 @@
+/// A client for language servers. goblin starts the server and carries what's said both ways, so this needs no rights at all.
+namespace lsp
+
+/// What a question to the server was about.
+@derive(Copy, Eq) priv enum About { Initialize, Definition, Hover }
+
+/// `until` is how long it's asked again if the server is busy.
+priv struct Waiting { id: u64, about: About, ask: u64, method: str, params: str, until: u64 }
+
+/// What a server says when the project changed under it while it was looking, as while it's still reading that, or when it
+/// had to stop for something else. It's no fault of the question.
+priv const MODIFIED: i64 = -32801
+priv const CANCELLED: i64 = -32802
+/// Less than a macro in goblin waits.
+priv const PATIENCE_NS: u64 = 3000000000
+
+/// An open file. `n` is goblin's count for the text we have, and `version` ours for the server.
+priv struct File {
+    path: str
+    language: str
+    doc: Doc
+    n: u64
+    version: u64 = 1
+    /// What the server last said about this text.
+    problems: Vec<goblin_api.Problem> = []
+}
+
+priv struct Client {
+    link: goblin_api.Link
+    root: str = ""
+    /// The open files, and which of them you're in.
+    files: Vec<File> = []
+    front: str = ""
+    is_started: bool = false
+    has_run: bool = false
+    /// The server has answered, so it can be told things.
+    is_ready: bool = false
+    /// What the server can do: count columns in bytes, and take a change without the whole text.
+    in_bytes: bool = false
+    takes_changes: bool = false
+    /// What came from the server and isn't whole yet, and how much of it there has to be to go on.
+    got: Vec<u8> = []
+    wanted: u64 = 0
+    last: u64 = 0
+    /// Our number for each question, and goblin's, or 0.
+    waiting: Vec<Waiting> = []
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv } {
+        match goblin_api.live(["definition", "hover"]) {
+            .Ok(link) => { let c = Client { link }; c.run(); 0 }
+            .Err(code) => code
+        }
+    }
+}
+
+priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
+    while c.link.next() is .Some(event) {
+        match event {
+            .Open { path, language, root, n, text } => {
+                if c.root == "" { c.root = root.clone() }
+                c.enter(path, language, n, text)
+                if !c.is_started { c.is_started = true; c.link.start() }
+            }
+            .Change { n, from, to, text } => c.changed(n, from, to, text)
+            .Saved { path } => if c.is_ready && c.index(path) is .Some(_) { c.notify("textDocument/didSave", "{\"textDocument\":{\"uri\":${quoted(uri_of(path))}}}") }
+            .Close { path } => {
+                if c.is_ready && c.index(path) is .Some(_) { c.close(path) }
+                c.files.retain { f => f.path != path }
+            }
+            .Started => { c.has_run = true; c.hello() }
+            .Stopped => {
+                c.is_ready = false
+                c.waiting = []
+                for i in 0..c.files.len() { c.files[i].problems = [] }
+                c.show_problems()
+                // If it never ran, goblin has said why.
+                if c.has_run { c.link.complain(0, "the language server stopped") }
+            }
+            .Bytes { data } => { c.got.push_bytes(data); c.read() }
+            .Ask { id, name, at } => c.asked(id, name, at)
+        }
+    }
+}
+
+priv fn Client.close(mut c: Client, path: str) needs { std.sys.Stdio } { c.notify("textDocument/didClose", "{\"textDocument\":{\"uri\":${quoted(uri_of(path))}}}") }
+
+priv fn Client.index(c: Client, path: str) -> Option<u64> {
+    for i in 0..c.files.len() { if c.files[i].path == path { return .Some(i) } }
+    .None
+}
+
+priv fn Client.enter(mut c: Client, path: str, language: str, n: u64, text: Vec<u8>) needs { std.sys.Stdio } {
+    c.front = path.clone()
+    let .Some(i) = c.index(path) else {
+        c.files.push(File { path: path.clone(), language: language.clone(), doc: Doc.new(text.clone()), n })
+        if c.is_ready { c.open(c.files.len() - 1) }
+        return
+    }
+    c.files[i].n = n
+    if c.files[i].language != language {
+        // There's no other way to say so.
+        if c.is_ready { c.close(path) }
+        let version = c.files[i].version + 1
+        c.files[i] = File { path: path.clone(), language: language.clone(), doc: Doc.new(text.clone()), n, version }
+        if c.is_ready { c.open(i) }
+    } else if c.files[i].doc.b != only_text(text) {
+        // It was read again, say.
+        c.files[i].doc = Doc.new(text.clone())
+        c.files[i].problems = []
+        c.tell_change(i, "\"text\":${quoted(c.files[i].text())}")
+    }
+    c.show_problems()
+}
+
+priv fn Client.show_problems(c: Client) needs { std.sys.Stdio } { if c.index(c.front) is .Some(i) { c.link.problems(c.files[i].n, c.files[i].problems) } }
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+// Saying things to the server.
+
+priv fn Client.send(mut c: Client, body: str) needs { std.sys.Stdio } { c.link.send(std.bytes.of_str("Content-Length: ${body.len()}\r\n\r\n$body")) }
+priv fn Client.notify(mut c: Client, method: str, params: str) needs { std.sys.Stdio } { c.send("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}") }
+priv fn Client.request(mut c: Client, about: About, ask: u64, method: str, params: str) needs { std.sys.Stdio } {
+    c.request_until(std.perf.now_ns() + PATIENCE_NS, about, ask, method, params)
+}
+
+priv fn Client.request_until(mut c: Client, until: u64, about: About, ask: u64, method: str, params: str) needs { std.sys.Stdio } {
+    c.last += 1
+    c.waiting.push(Waiting { id: c.last, about, ask, method: method.clone(), params: params.clone(), until })
+    c.send("{\"jsonrpc\":\"2.0\",\"id\":${c.last},\"method\":\"$method\",\"params\":$params}")
+}
+
+priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
+    let uri = quoted(uri_of(c.root))
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true}}}}")
+}
+
+priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
+    let f = c.files[i].clone()
+    c.notify("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri_of(f.path))},\"languageId\":${quoted(f.language)},\"version\":${f.version},\"text\":${quoted(f.text())}}}")
+}
+
+priv fn File.text(f: File) -> str { lossy(f.doc.b) }
+priv fn lossy(b: [u8]) -> str { b.to_vec().to_str() catch { std.Malformed { .. } => { let out: Vec<u8> = []; for x in b { out.push(if x < 128 { x } else { '?' }) }; out.to_str() catch { std.Malformed { .. } => "" } } } }
+
+priv fn Client.changed(mut c: Client, n: u64, from: u64, to: u64, text: Vec<u8>) needs { std.sys.Stdio } {
+    let .Some(i) = c.index(c.front) else { return }
+    let (a, z) = (c.position(i, from), c.position(i, to))
+    c.files[i].doc.change(from, to, text)
+    c.files[i].n = n
+    // goblin moves those it has along with the text.
+    c.files[i].problems = []
+    c.tell_change(i, if c.takes_changes { "\"range\":{\"start\":$a,\"end\":$z},\"text\":${quoted(lossy(only_text(text)))}" } else { "\"text\":${quoted(c.files[i].text())}" })
+}
+
+priv fn Client.tell_change(mut c: Client, i: u64, what: str) needs { std.sys.Stdio } {
+    c.files[i].version += 1
+    if c.is_ready { c.notify("textDocument/didChange", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.files[i].path))},\"version\":${c.files[i].version}},\"contentChanges\":[{$what}]}") }
+}
+
+priv fn Client.position(c: Client, i: u64, at: u64) -> str {
+    let (line, column) = c.files[i].doc.place(at, c.in_bytes)
+    "{\"line\":$line,\"character\":$column}"
+}
+
+priv fn Client.asked(mut c: Client, id: u64, name: str, at: u64) needs { std.sys.Stdio } {
+    let .Some(i) = c.index(c.front) else { return }
+    // It's the last question that matters.
+    let rest: Vec<Waiting> = []
+    for w in std.mem.replace(mut c.waiting, []) { if w.ask == 0 { rest.push(w.clone()) } else { c.notify("$$/cancelRequest", "{\"id\":${w.id}}") } }
+    c.waiting = move rest
+    if !c.is_ready { c.link.say(id, if c.has_run { "the language server isn't ready yet, or has stopped" } else { "there's no language server running" }); return }
+    let params = "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)}}"
+    if name == "definition" { c.request(.Definition, id, "textDocument/definition", params) } else { c.request(.Hover, id, "textDocument/hover", params) }
+}
+
+// Hearing from it.
+
+/// A longer message than this is a mistake, and so are longer headers.
+priv const MOST: u64 = 67108864
+priv const MOST_HEADERS: u64 = 4096
+priv const BLANK: [u8] = b"\r\n\r\n"
+
+/// Takes each whole message off what came: some headers, an empty line, and as many bytes as they say.
+priv fn Client.read(mut c: Client) needs { std.sys.Stdio } {
+    let used = 0u64
+    while c.got.len() - used >= c.wanted {
+        let rest = c.got.view_of()[used..c.got.len()]
+        let end = 0u64
+        while end + 4 <= rest.len() && end <= MOST_HEADERS && rest[end..end + 4] != BLANK { end += 1 }
+        if end + 4 > rest.len() && end <= MOST_HEADERS { break }
+        let size: Option<u64> = .None
+        if end <= MOST_HEADERS { for h in lossy(rest[0..end]).split("\r\n") { if h.lower().starts_with("content-length:") { size = .Some(std.num.parse_u64("${h[15..h.len()].trim()}") ?? std.u64.MAX) } } }
+        let n = size ?? std.u64.MAX
+        if n > MOST { c.got = []; c.wanted = 0; c.link.complain(0, "the language server said something that isn't a message"); return }
+        if rest.len() - end - 4 < n { c.wanted = end + 4 + n; break }
+        c.wanted = 0
+        let body = lossy(rest[end + 4..end + 4 + n])
+        used += end + 4 + n
+        let v = std.json.decode<std.json.Value>(body) catch { std.json.Bad { .. } => { c.link.complain(0, "the language server said something that isn't JSON"); continue } }
+        c.hear(v)
+    }
+    if used > 0 { c.got = c.got.view_of()[used..c.got.len()].to_vec() }
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+priv fn number_at(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 } }
+
+priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
+    let method = text_at(v, "method")
+    if v.get_view("id") is .Some(id) {
+        if method != "" { c.answer(method, id.encode(), v); return }
+        let mine = id.as_u64() ?? 0
+        for i in 0..c.waiting.len() {
+            if c.waiting[i].id != mine { continue }
+            let w = c.waiting[i].clone()
+            let (about, ask) = (w.about, w.ask)
+            c.waiting.retain { w => w.id != mine }
+            if v.get_view("error") is .Some(e) {
+                let code = if e.get_view("code") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+                if code == MODIFIED || code == CANCELLED {
+                    if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
+                    return
+                }
+                c.link.complain(ask, "the language server: ${text_at(e, "message")}")
+                return
+            }
+            if v.get_view("result") is .Some(r) { c.answered(about, ask, r) }
+            return
+        }
+        return
+    }
+    if method == "textDocument/publishDiagnostics" && v.get_view("params") is .Some(p) { c.diagnostics(p) }
+}
+
+/// A server may ask things too, and some wait until there's an answer.
+priv fn Client.answer(mut c: Client, method: str, id: str, v: std.json.Value) needs { std.sys.Stdio } {
+    let result = match method {
+        "workspace/configuration" => {
+            // Nothing is set, for as many as it asks for.
+            let n = 0u64
+            if v.get_view("params") is .Some(p) && p.get_view("items") is .Some(list) { while list.at_view(n) is .Some(_) { n += 1 } }
+            let all = ""
+            for i in 0..n { all = "$all${if i > 0 { "," } else { "" }}null" }
+            "[$all]"
+        }
+        "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" | "window/showMessageRequest" => "null"
+        "workspace/workspaceFolders" => "[{\"uri\":${quoted(uri_of(c.root))},\"name\":\"root\"}]"
+        _ => { c.send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"goblin doesn't do that\"}}"); return }
+    }
+    c.send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}
+
+priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value) needs { std.sys.Stdio } {
+    match about {
+        .Initialize => {
+            if r.get_view("capabilities") is .Some(can) {
+                c.in_bytes = text_at(can, "positionEncoding") == "utf-8"
+                if can.get_view("textDocumentSync") is .Some(sync) { c.takes_changes = (sync.as_u64() ?? number_at(sync, "change")) == 2 }
+            }
+            c.notify("initialized", "{}")
+            c.is_ready = true
+            for i in 0..c.files.len() { c.open(i) }
+        }
+        .Definition => {
+            // One place, a list of them, or a list of links to them.
+            let one = r.at(0) ?? r.clone()
+            let (uri, range) = if one.get_view("targetUri") is .Some(_) { (text_at(one, "targetUri"), "targetSelectionRange") } else { (text_at(one, "uri"), "range") }
+            if path_of(uri) is .Some(path) && one.get_view(range) is .Some(at) && at.get_view("start") is .Some(start) {
+                c.link.go(ask, path, number_at(start, "line"), number_at(start, "character"), c.in_bytes)
+            } else { c.link.say(ask, "no definition found") }
+        }
+        .Hover => {
+            let said = if r.get_view("contents") is .Some(x) { without_fences(said_in(x)) } else { "" }
+            c.link.say(ask, if said.trim() == "" { "nothing to say about this" } else { said })
+        }
+    }
+}
+
+/// Some send Markdown whatever they're asked for. What it says is clear without the lines around code.
+priv fn without_fences(text: str) -> str {
+    let out = ""
+    for line in text.trim().split("\n") { if !line.trim().starts_with("```") { out.push("${if out == "" { "" } else { "\n" }}$line") } }
+    out.trim()
+}
+
+/// The text of a hover, which comes in several shapes.
+priv fn said_in(v: std.json.Value) -> str {
+    if v.as_str() is .Some(text) { return text }
+    if v.at_view(0) is .Some(first) { return said_in(first) }
+    text_at(v, "value")
+}
+
+priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Stdio } {
+    let .Some(path) = path_of(text_at(p, "uri")) else { return }
+    let .Some(k) = c.index(path) else { return }
+    // Those for an older text are about other places. Newer ones follow.
+    if p.get_view("version") is .Some(v) && v.as_u64() is .Some(n) && n != c.files[k].version { return }
+    let out: Vec<goblin_api.Problem> = []
+    let .Some(list) = p.get_view("diagnostics") else { return }
+    let i = 0u64
+    while list.at_view(i) is .Some(d) {
+        i += 1
+        let .Some(range) = d.get_view("range") else { continue }
+        let (from, to) = (c.end_of(k, range, "start"), c.end_of(k, range, "end"))
+        // Without one it's an error.
+        out.push(goblin_api.Problem { from, to: std.num.max(from, to), is_error: number_at(d, "severity") <= 1, text: text_at(d, "message") })
+    }
+    c.files[k].problems = move out
+    if path == c.front { c.show_problems() }
+}
+
+priv fn Client.end_of(c: Client, i: u64, range: std.json.Value, key: str) -> u64 { if range.get_view(key) is .Some(p) { c.files[i].doc.at(number_at(p, "line"), number_at(p, "character"), c.in_bytes) } else { 0 } }

@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 189] = [
+pub const NAMED: [Named; 193] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -66,6 +66,10 @@ pub const NAMED: [Named; 189] = [
     Named { name: "goto_prev_test", cmd: .GoThing { kind: 'T', back: true }, extend: .None, doc: "Go to the previous test" },
     Named { name: "goto_next_entry", cmd: .GoThing { kind: 'e', back: false }, extend: .None, doc: "Go to the next entry of a list or the like" },
     Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
+    Named { name: "goto_definition", cmd: .Definition, extend: .None, doc: "Go to where this is defined (language server)" },
+    Named { name: "hover", cmd: .Hover, extend: .None, doc: "Show what this is (language server)" },
+    Named { name: "goto_next_diag", cmd: .NextProblem, extend: .None, doc: "Go to the next problem (language server)" },
+    Named { name: "goto_prev_diag", cmd: .PrevProblem, extend: .None, doc: "Go to the previous problem (language server)" },
     Named { name: "goto_last_modification", cmd: .LastChange, extend: .None, doc: "Go to the last change" },
     Named { name: "save_selection", cmd: .SaveJump, extend: .None, doc: "Remember this place, to jump back to" },
     Named { name: "jump_backward", cmd: .JumpBack, extend: .None, doc: "Jump back" },
