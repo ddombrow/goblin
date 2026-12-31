@@ -139,6 +139,10 @@ test "searching for what's on the clipboard" {
             press_all(mut e, mut c, keys)
             assert (e.selection.main().from(), e.selection.main().to()) == (4, 7) && e.prompt is .None
         }
+        // In all files, where what's chosen has the pattern put back there.
+        let all = Editor.new([])
+        press_all(mut all, mut c, "\"+<space>/<ret>")
+        assert all.picker is .Some(p) && p.typed == "tw."
         // It stays what it was, and with nothing there we're back where we were.
         assert std.sys.Fs.read_text(path)? == "tw."
         std.sys.Fs.write(path, std.bytes.of_str(""))?

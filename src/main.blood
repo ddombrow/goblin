@@ -129,7 +129,9 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     let building: Option<Build> = .None
     let preview = Preview { grammar: Grammar { dir: grammar.dir.clone() } }
     while open {
-        let is_looking = e.go_on_picking()
+        let is_looking = files.go_on_picking(mut e)
+        // It may have found what Enter was pressed for.
+        if e.requests.len() > 0 { open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
         grammar.load(mut e)
         e.fit(screen.grid.rows)
         e.fit_columns(screen.grid.cols)
@@ -214,6 +216,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .Show { which, count } => files.go(mut e, mut d, which, count)
             .Jump { file } => files.jump(mut e, mut d, file)
             .GoTo { file } => if file != e.file { files.show(mut e, mut d, file, false); files.list_again(mut e) }
+            .OpenAt { path, line, last } => files.open_at(mut e, mut d, path, line, last)
             .Pick { what } => files.pick(mut e, what)
             .Close { what, force } => files.close(mut e, mut d, what, force)
             .KeepTheme => e.keep_theme()
@@ -244,6 +247,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .Open { path, force } => if is_folder(path) { files.pick(mut e, .In { dir: path.clone() }) } else { files.open(mut e, mut d, path, force) }
         }
     }
+    // A macro finds the same, however fast it plays.
+    if e.is_in_macro() && !e.is_typing_on() { files.finish_picking(mut e) }
     true
 }
 

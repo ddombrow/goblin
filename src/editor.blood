@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, Pick { what: Picking }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -528,6 +528,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PickFileHere => e.requests.push(.Pick { what: .Here })
         .PickFileBeside => e.requests.push(.Pick { what: .Beside })
         .PickOpen => e.requests.push(.Pick { what: .Open })
+        .PickText => { let register = e.search_register(); e.requests.push(.Pick { what: .Text { dir: ".", register } }) }
         .PickAgain => e.requests.push(.Pick { what: .Again })
         .Undo => e.undo()
         .Redo => e.redo()

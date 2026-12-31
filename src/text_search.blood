@@ -1,0 +1,233 @@
+/// Searching the text of every file in a folder, for the picker (`src/picker.blood`). It goes through the files a bit
+/// at a time between keys, in the order they're listed, and starts again when what's typed changes.
+namespace goblin
+
+/// Bigger files are left out, as goblin can't do anything else while it reads one.
+priv const SEARCH_MAX: u64 = 10485760
+/// How many lines are listed at most.
+priv const MOST_HITS: u64 = 100000
+/// How much of a line is kept, and how much of that at most comes before what was found in it.
+priv const SHOWN_MAX: u64 = 200
+priv const SHOWN_BEFORE: u64 = 40
+
+/// Lines with something in them that was looked for: the file's place in the picker's names, the first line and the
+/// last, and the first as it's listed, with where in it the match is.
+pub struct Hit { pub file: u64, pub line: u64, pub last: u64, pub shown: str, pub from: u64, pub to: u64 }
+
+pub struct TextSearch {
+    /// Where the pattern goes when something is chosen, so that `n` goes on with it.
+    pub register: str
+    pub pattern: str = ""
+    /// Only files whose names fit this.
+    pub within: str = ""
+    finder: Option<Finder> = .None
+    pub trouble: str = ""
+    pub hits: Vec<Hit> = []
+    /// The next file to look in, and where in it if we've been there.
+    next: u64 = 0
+    at: u64 = 0
+    line: u64 = 0
+    /// Its text, if we've been there.
+    half: Option<Vec<u8>> = .None
+    pub too_big: u64 = 0
+}
+
+/// The pattern and what file names have to fit, from `pattern %path name`, as in Helix. There any other word after `%` is
+/// left out too, which has you wonder why `%d` finds everything. Here that's what is searched for, as is a `%` within a word.
+/// `\%p` isn't a field either, and the pattern keeps the `\`, which changes nothing in one.
+pub fn read_query(typed: str) -> (str, str) {
+    let parts = ["", ""]
+    let into = 0u64
+    let i = 0u64
+    while i < typed.len() {
+        if field_at(typed, i) is .Some((field, end)) {
+            parts[into] = without_blank(parts[into])
+            into = field
+            if parts[into] != "" { parts[into].push(" ") }
+            i = std.num.min(end + 1, typed.len())
+            continue
+        }
+        let next = pair_end(typed, i)
+        // A name isn't a pattern.
+        parts[into].push(if into == 1 && typed[i..next] == "\\%" { "%" } else { typed[i..next] })
+        i = next
+    }
+    parts[into] = without_blank(parts[into])
+    (parts[0].clone(), parts[1].clone())
+}
+
+/// Where the character at `i` ends, with the one after it if it's a `\`.
+priv fn pair_end(s: str, i: u64) -> u64 {
+    let next = std.text.next_grapheme(s, i)
+    if s.byte(i) == '\\' && next < s.len() { std.text.next_grapheme(s, next) } else { next }
+}
+
+/// Which part what comes after the word at `i` is for, if it's `%` with some of a field's name, and where that word ends.
+priv fn field_at(s: str, i: u64) -> Option<(u64, u64)> {
+    if s.byte(i) != '%' || (i > 0 && s.byte(i - 1) != ' ') { return .None }
+    let end = i + 1
+    while end < s.len() && s.byte(end) != ' ' { end += 1 }
+    let name = s[i + 1..end]
+    if name != "" && "path".starts_with(name) { return .Some((1, end)) }
+    // `%c` is common in C.
+    if name.len() > 1 && "contents".starts_with(name) { return .Some((0, end)) }
+    .None
+}
+
+/// Without one blank at the end, which is only there to go on typing. To search for one, type two.
+priv fn without_blank(s: str) -> str { if s.ends_with(" ") { s[0..s.len() - 1].clone() } else { s.clone() } }
+
+/// `pattern` as it has to be typed for `read_query` to give it, or one that finds the same.
+pub fn as_query(pattern: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < pattern.len() {
+        let next = pair_end(pattern, i)
+        if field_at(pattern, i) is .Some(_) { out.push("\\") }
+        out.push(pattern[i..next])
+        i = next
+    }
+    if pattern.ends_with(" ") { out.push(" ") }
+    out
+}
+
+/// Starts looking for what's typed, unless that's what it's doing.
+pub fn TextSearch.look_for(mut s: TextSearch, typed: str) -> bool {
+    let (pattern, within) = read_query(typed)
+    if pattern == s.pattern && within == s.within { return false }
+    s.pattern = move pattern
+    s.within = move within
+    s.finder = .None
+    s.trouble = ""
+    s.hits = []
+    s.next = 0
+    s.at = 0
+    s.line = 0
+    s.half = .None
+    s.too_big = 0
+    if s.pattern != "" { try { s.finder = .Some(finder(s.pattern)?) } catch { regex.Refused { why, .. } => s.trouble = why.clone() } }
+    true
+}
+
+/// Whether there's more to look in, out of `files`.
+pub fn TextSearch.is_looking(s: TextSearch, files: u64) -> bool { s.finder is .Some(_) && s.next < files && s.hits.len() < MOST_HITS }
+pub fn TextSearch.is_full(s: TextSearch) -> bool { s.hits.len() >= MOST_HITS }
+
+/// Whether to take something for text.
+pub fn is_text(raw: [u8]) -> bool { std.bytes.count_byte(raw[0..std.num.min(raw.len(), 1024)], 0) == 0 }
+
+/// Looks for lines in `raw`, the next file. True if it's done with it by `until`, which 0 leaves out.
+pub fn TextSearch.search_text(mut s: TextSearch, raw: [u8], until: u64) -> bool {
+    let .Some(f) = std.mem.replace(mut s.finder, .None) else { return true }
+    let len = raw.len()
+    let is_done = true
+    let tried = 0u64
+    while s.at <= len && s.hits.len() < MOST_HITS {
+        tried += 1
+        if until > 0 && tried % 64 == 0 && std.perf.now_ns() >= until { is_done = false; break }
+        let .Some(hit) = f.m.find_bytes_at_scratch(raw, s.at, mut f.scratch) else { break }
+        // Nothing comes after the end of the last line.
+        if hit.lo >= len && (len == 0 || raw[len - 1] == '\n') { break }
+        let line = s.line + std.bytes.count_byte(raw[s.at..hit.lo], '\n')
+        let from = if std.bytes.rfind_byte(raw[s.at..hit.lo], '\n') is .Some(x) { s.at + x + 1 } else { s.at }
+        let inside = if hit.hi > hit.lo { hit.hi - 1 } else { hit.lo }
+        let last = line + std.bytes.count_byte(raw[hit.lo..inside], '\n')
+        let first_end = std.bytes.find_byte(raw, hit.lo, len, '\n')
+        let (shown, lo, hi) = excerpt(raw[from..first_end], hit.lo - from, std.num.min(hit.hi, first_end) - from)
+        s.hits.push(Hit { file: s.next, line, last, shown, from: lo, to: hi })
+        // One line is listed once, so on with the one after.
+        s.at = std.bytes.find_byte(raw, inside, len, '\n') + 1
+        s.line = last + 1
+    }
+    s.finder = .Some(move f)
+    if is_done { s.next += 1; s.at = 0; s.line = 0 }
+    is_done
+}
+
+/// The part of a line that's listed, and where the match at `from..to` is in that.
+priv fn excerpt(line: [u8], from: u64, to: u64) -> (str, u64, u64) {
+    let start = 0u64
+    while start < from && (line[start] == ' ' || line[start] == '\t') { start += 1 }
+    let is_cut = from - start > SHOWN_BEFORE * 2
+    if is_cut { start = from - SHOWN_BEFORE; while start < from && is_inside(line[start]) { start += 1 } }
+    let end = std.num.min(line.len(), start + SHOWN_MAX)
+    while end > start && end < line.len() && is_inside(line[end]) { end -= 1 }
+    if end > start && end == line.len() && line[end - 1] == '\r' { end -= 1 }
+    let text = lossy(line[start..end]).replace("\t", " ")
+    let before = if is_cut { "…" } else { "" }
+    // What isn't UTF-8 takes up more here than it did there.
+    if text.len() != end - start { return ("$before$text", 0, 0) }
+    let lo = std.num.max(start, std.num.min(from, end)) - start + before.len()
+    ("$before$text", lo, std.num.max(start, std.num.min(to, end)) - start + before.len())
+}
+
+/// Whether it's a byte of a character that has begun before it.
+priv fn is_inside(b: u8) -> bool { b >= 0x80 && b < 0xC0 }
+
+/// The open files that have a name, by the real one.
+priv fn Files.by_path(f: Files, e: Editor) -> Vec<(str, u64)> needs { std.sys.Fs } {
+    let out: Vec<(str, u64)> = []
+    if e.path != "" { out.push((real_path(e.path), e.file)) }
+    for o in f.others { if o.e.path != "" { out.push((real_path(o.e.path), o.e.file)) } }
+    out
+}
+
+/// The text of the file at the real `path` as it is in goblin, if it's open.
+pub fn Files.open_text(f: Files, e: Editor, path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if f.find_open(f.by_path(e), path) is .Some(file) { .Some(if f.index_of(file) is .Some(i) { f.others[i].e.text() } else { e.text() }) } else { .None }
+}
+
+/// The open file at the real `path`, out of those in `open`.
+priv fn Files.find_open(f: Files, open: Vec<(str, u64)>, path: str) -> Option<u64> {
+    for x in open { if x.0 == path { return .Some(x.1) } }
+    .None
+}
+
+/// The text of the next file to search. It's nothing if that isn't for this search.
+priv fn Files.next_text(f: Files, e: Editor, p: Picker, mut s: TextSearch, open: Vec<(str, u64)>) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path = p.real(p.names[s.next])
+    if f.find_open(open, path) is .Some(file) {
+        let size = if f.index_of(file) is .Some(i) { f.others[i].e.store.len(f.others[i].e.root) } else { e.store.len(e.root) }
+        if size > SEARCH_MAX { s.too_big += 1; return .None }
+        return .Some(if f.index_of(file) is .Some(i) { f.others[i].e.text() } else { e.text() })
+    }
+    let raw = std.sys.Fs.read_regular_bounded(path, SEARCH_MAX) catch { std.sys.IoError { .. } => { if is_bigger(path, SEARCH_MAX) { s.too_big += 1 }; return .None } }
+    if is_text(raw.view_of()) { .Some(raw.into_vec()) } else { .None }
+}
+
+/// Goes on searching for about `ns`, or until all is searched if that's 0. Open files are searched as they are in goblin, with
+/// what isn't saved yet.
+pub fn Files.search(f: Files, e: Editor, mut p: Picker, ns: u64) needs { std.sys.Fs } {
+    let .Some(s) = std.mem.replace(mut p.search, .None) else { return }
+    let until = if ns == 0 { 0 } else { std.perf.now_ns() + ns }
+    if s.is_looking(p.names.len()) {
+        let open = f.by_path(e)
+        while s.is_looking(p.names.len()) {
+            let text = std.mem.replace(mut s.half, .None)
+            if text is .None && (s.within == "" || p.matcher.rank_lines(s.within, [p.names[s.next].clone()], 0, .Fuzzy).len() > 0) { text = f.next_text(e, p, mut s, open) }
+            let is_done = if text is .Some(raw) { s.search_text(raw, until) } else { s.next += 1; true }
+            if !is_done { s.half = move text }
+            if until > 0 && std.perf.now_ns() >= until { break }
+        }
+    }
+    p.search = .Some(move s)
+}
+
+/// Whether there's such a line, which the end of the text after the last one isn't.
+pub fn Editor.has_line(e: Editor, line: u64) -> bool { e.store.line_start(e.root, line) < e.store.len(e.root) }
+
+/// Goes to the lines from `line` to `last` of the file at `path`, and selects them, as Helix does.
+pub fn Files.open_at(mut f: Files, mut e: Editor, mut d: Disk, path: str, line: u64, last: u64) needs { std.sys.Fs } {
+    let was = e.file
+    let here = real_path(path)
+    let is_this = e.path != "" && real_path(e.path) == here
+    if !is_this { f.open(mut e, mut d, path, false); if e.file == was { return } }
+    if !e.has_line(line) { e.complain("the file has changed, and that line isn't there any more"); return }
+    if is_this { let _ = e.save_jump() }
+    e.select_lines(line, last)
+}
+
+pub fn Editor.select_lines(mut e: Editor, line: u64, last: u64) {
+    e.select([Range.new(e.store.line_start(e.root, line), e.store.line_start(e.root, last + 1))], 0)
+    e.run(.ViewCenter)
+}

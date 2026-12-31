@@ -116,6 +116,13 @@ pub fn Editor.is_playing(e: Editor) -> bool { e.playing.len() > 0 || (e.steps.le
 /// Whether it's a macro, which can go on for long, so that `Ctrl-c` should stop it.
 pub fn Editor.is_in_macro(e: Editor) -> bool { e.playing.len() > 0 }
 
+/// Whether the next thing a macro does is to type more text.
+pub fn Editor.is_typing_on(e: Editor) -> bool {
+    if e.playing.len() == 0 || (e.steps.len() > 0 && !e.is_waiting()) { return false }
+    let top = e.playing[e.playing.len() - 1]
+    top.at < top.typed.len() && top.typed[top.at] is .Key { key } && key.text != ""
+}
+
 /// Stops playing, and leaves whatever the macro was in the middle of.
 pub fn Editor.stop_playing(mut e: Editor) {
     e.playing = []

@@ -23,10 +23,10 @@ pub fn Ask.label(a: Ask) -> str {
 priv const CONTEXT: u64 = 4
 
 /// Steps through the matches that are wholly in `at..to` of a text.
-priv struct Finder { m: regex.Matcher, scratch: regex.Scratch, at: u64 = 0, to: u64 = 0, last: Option<u64> = .None }
+pub struct Finder { m: regex.Matcher, scratch: regex.Scratch, at: u64 = 0, to: u64 = 0, last: Option<u64> = .None }
 
 /// `^` and `$` are the ends of lines, and case only matters if there is a capital in the pattern.
-priv fn finder(pattern: str) -> Finder fails { regex.Refused } {
+pub fn finder(pattern: str) -> Finder fails { regex.Refused } {
     let fold = true
     for c in pattern.chars() { if std.text.lower_char(c) != c { fold = false } }
     let m = regex.Matcher.compile("${if fold { "(?mi)" } else { "(?m)" }}$pattern", regex.CompileOptions { budget: .Runtime })?
@@ -145,7 +145,7 @@ pub fn Editor.ask_for(mut e: Editor, what: Ask) {
 }
 
 /// The register that was asked for, or the one searches use.
-priv fn Editor.search_register(e: Editor) -> str { if e.register == "\"" { "/" } else { e.register.clone() } }
+pub fn Editor.search_register(e: Editor) -> str { if e.register == "\"" { "/" } else { e.register.clone() } }
 
 pub fn Editor.go_back(mut e: Editor) {
     if e.asked_from is .Some((was, top, left)) { e.selection = was.clone(); e.top = top; e.left = left }
