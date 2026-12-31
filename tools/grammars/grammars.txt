@@ -1,7 +1,11 @@
 # Name, repository, commit, and the folder in it if not the top. All but Blood's are the ones Helix uses.
-# A grammar with a scanner.c of its own needs that scanner in vendor/tree_sitter, which has JavaScript's and Blood's.
+# A grammar with a scanner.c of its own needs that scanner in vendor/tree_sitter, which has those for all of these.
 c           https://github.com/tree-sitter/tree-sitter-c           b780e47fc780ddc8da13afa35a3f4ed5c157823d
 go          https://github.com/tree-sitter/tree-sitter-go          2346a3ab1bb3857b48b29d779a1ef9799a248cd7
 json        https://github.com/tree-sitter/tree-sitter-json        001c28d7a29832b06b0e831ec77845553c89b56d
 javascript  https://github.com/tree-sitter/tree-sitter-javascript  58404d8cf191d69f2674a8fd507bd5776f46cb11
 blood       https://github.com/anomalyco/blood                      b230ae682f0fa0d716121060b14bcd8f29099655  editors/tree-sitter
+rust        https://github.com/tree-sitter/tree-sitter-rust        77a3747266f4d621d0757825e6b11edcbf991ca5
+python      https://github.com/tree-sitter/tree-sitter-python      293fdc02038ee2bf0e2e206711b69c90ac0d413f
+typescript  https://github.com/tree-sitter/tree-sitter-typescript  75b3874edb2dc714fb1fd77a32013d0f8699989f  typescript
+tsx         https://github.com/tree-sitter/tree-sitter-typescript  75b3874edb2dc714fb1fd77a32013d0f8699989f  tsx

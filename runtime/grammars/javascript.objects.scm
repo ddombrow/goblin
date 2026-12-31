@@ -49,5 +49,5 @@
   (_) @entry.inside) @entry.around
 
 ; goblin's own, from tools/grammars. `@text` is where brackets aren't code, and `@code` where they are again.
-[(string) (template_string) (regex) (comment)] @text
+[(string) (template_string) (regex) (jsx_text) (comment)] @text
 (template_substitution) @code

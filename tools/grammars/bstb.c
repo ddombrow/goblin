@@ -51,20 +51,13 @@ typedef bool (*LexFn)(TSLexer *, TSStateId);
 static bool at_eof;
 static bool is_eof(const TSLexer *l) { (void)l; return at_eof; }
 static unsigned accepted;
-static unsigned first_twin = NONE;
-static unsigned twin_of(unsigned state);
 static int probe(LexFn fn, unsigned state, int32_t c, bool eof) {
-    if (state >= first_twin) { int a = probe(fn, twin_of(state), c, eof); accepted = NONE; return a; }
     TSLexer l = { .lookahead = c, .eof = is_eof };
     at_eof = eof; next_state_seen = NONE;
     accepted = fn(&l, state) ? l.result_symbol : NONE;
     return next_state_seen;
 }
 
-// Blood's loader refuses a state to start lexing in that has already accepted a token, that is, a
-// token that may be empty (Go's raw string contents). Such a state gets a twin that accepts nothing.
-static unsigned twins[64], twin_count;
-static unsigned twin_of(unsigned state) { return twins[state - first_twin]; }
 static unsigned count_states(LexFn fn, unsigned states) {
     size_t breaks = sizeof BREAKS / sizeof BREAKS[0];
     #define SEE(a) do { int x_ = (a); if (x_ != NONE && (x_ & 0x7fff) >= (int)states) states = (x_ & 0x7fff) + 1; } while (0)
@@ -168,16 +161,6 @@ int main(int argc, char **argv) {
         TSLexerMode m = {0};
         if (l->abi_version >= 15) m = ((const TSLexerMode *)l->lex_modes)[i];
         else { TSLexMode o = ((const TSLexMode *)l->lex_modes)[i]; m.lex_state = o.lex_state; m.external_lex_state = o.external_lex_state; }
-        if (m.lex_state != NONE) {
-            probe(l->lex_fn, m.lex_state, 0, true);
-            if (accepted != NONE && accepted != 0) {
-                unsigned t = 0;
-                while (t < twin_count && twins[t] != m.lex_state) t++;
-                if (t == 64) { fputs("too many empty tokens\n", stderr); return 1; }
-                if (t == twin_count) twins[twin_count++] = m.lex_state;
-                m.lex_state = lex + t;
-            }
-        }
         if (!l->external_token_count) m.external_lex_state = 0;
         if (m.external_lex_state > ext) ext = m.external_lex_state;
         if (m.reserved_word_set_id > words) words = m.reserved_word_set_id;
@@ -187,8 +170,7 @@ int main(int argc, char **argv) {
     uint32_t word_max = l->abi_version >= 15 ? NEW(l->max_reserved_word_set_size, 0) : 0;
     words = word_max ? words + 1 : 0;
     Dfa kw = dfa(l->keyword_lex_fn, kw_states);
-    first_twin = lex;
-    Dfa main_lex = dfa(l->lex_fn, lex + twin_count);
+    Dfa main_lex = dfa(l->lex_fn, lex);
 
     put(&b, "BSTB", 4); u32(&b, 2);
     uint32_t head[] = {

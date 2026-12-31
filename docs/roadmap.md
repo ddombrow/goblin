@@ -104,8 +104,10 @@ This is the point where goblin is usable for a whole project.
 
 ## 6. Languages
 
-- [ ] Rust, Python, TypeScript, Markdown, TOML, YAML and shell. Each needs either its scanner written in Blood, or a
-      Roc highlighter.
+- [x] Rust, Python and TypeScript, with their scanners written in Blood. The trees are the same as those of the C
+      versions in every file tried, about 1,400 of them.
+- [ ] Markdown, TOML, YAML and shell. Each needs either its scanner written in Blood, or a plugin.
+- [ ] One language in another, such as Rust in a macro call, or code in Markdown
 - [ ] Highlighter plugins that can follow strings and comments over several lines
 - [ ] Indentation and automatic pairs, by language
 - [ ] Themes

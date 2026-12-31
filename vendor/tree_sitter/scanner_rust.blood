@@ -1,0 +1,196 @@
+namespace tree_sitter
+
+// ---- tree-sitter-rust external scanner (port of src/scanner.c) ----
+//
+// Added by goblin. The functions here have the same names and order as there, so the two can be compared. The state is one
+// byte: how many `#` the raw string that's open began with.
+
+priv const RS_STRING_CONTENT: u16 = 0
+priv const RS_STRING_CLOSE: u16 = 1
+priv const RS_RAW_START: u16 = 2
+priv const RS_RAW_CONTENT: u16 = 3
+priv const RS_RAW_END: u16 = 4
+priv const RS_FLOAT: u16 = 5
+priv const RS_OUTER_DOC: u16 = 6
+priv const RS_INNER_DOC: u16 = 7
+priv const RS_COMMENT_CONTENT: u16 = 8
+priv const RS_LINE_DOC: u16 = 9
+priv const RS_ERROR_SENTINEL: u16 = 10
+
+@inline
+priv fn rs_is_num(c: u32) -> bool { c == '_' || is_c_wdigit(c) }
+
+priv fn rs_string(mut lex: ExtLexer, src: [u8]) -> bool {
+    let has_content = false
+    while lex.lookahead != '"' && lex.lookahead != '\\' {
+        if lex.at_eof { return false }
+        has_content = true
+        ext_advance(mut lex, src, false)
+    }
+    lex.result_symbol = RS_STRING_CONTENT
+    ext_mark_end(mut lex)
+    has_content
+}
+
+priv fn rs_raw_start(mut state: Vec<u8>, mut lex: ExtLexer, src: [u8]) -> bool {
+    if lex.lookahead == 'b' || lex.lookahead == 'c' { ext_advance(mut lex, src, false) }
+    if lex.lookahead != 'r' { return false }
+    ext_advance(mut lex, src, false)
+    let hashes: u32 = 0
+    while lex.lookahead == '#' {
+        ext_advance(mut lex, src, false)
+        hashes = (hashes + 1) & 0xFF
+    }
+    if lex.lookahead != '"' { return false }
+    ext_advance(mut lex, src, false)
+    state.clear()
+    state.push(hashes.to_u8())
+    lex.result_symbol = RS_RAW_START
+    true
+}
+
+priv fn rs_raw_content(open: u32, mut lex: ExtLexer, src: [u8]) -> bool {
+    while !lex.at_eof {
+        if lex.lookahead == '"' {
+            ext_mark_end(mut lex)
+            ext_advance(mut lex, src, false)
+            let hashes: u32 = 0
+            while lex.lookahead == '#' && hashes < open {
+                ext_advance(mut lex, src, false)
+                hashes += 1
+            }
+            if hashes == open {
+                lex.result_symbol = RS_RAW_CONTENT
+                return true
+            }
+        } else { ext_advance(mut lex, src, false) }
+    }
+    false
+}
+
+priv fn rs_raw_end(open: u32, mut lex: ExtLexer, src: [u8]) -> bool {
+    ext_advance(mut lex, src, false)
+    for _ in 0..open { ext_advance(mut lex, src, false) }
+    lex.result_symbol = RS_RAW_END
+    true
+}
+
+priv fn rs_float(mut lex: ExtLexer, src: [u8]) -> bool {
+    lex.result_symbol = RS_FLOAT
+    ext_advance(mut lex, src, false)
+    while rs_is_num(lex.lookahead) { ext_advance(mut lex, src, false) }
+    let has_fraction = false
+    let has_exponent = false
+    if lex.lookahead == '.' {
+        has_fraction = true
+        ext_advance(mut lex, src, false)
+        // The dot is followed by a letter: 1.max(2) => not a float but an integer
+        if is_c_walpha(lex.lookahead) || lex.lookahead == '.' { return false }
+        while rs_is_num(lex.lookahead) { ext_advance(mut lex, src, false) }
+    }
+    ext_mark_end(mut lex)
+    if lex.lookahead == 'e' || lex.lookahead == 'E' {
+        has_exponent = true
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == '+' || lex.lookahead == '-' { ext_advance(mut lex, src, false) }
+        if !rs_is_num(lex.lookahead) { return true }
+        ext_advance(mut lex, src, false)
+        while rs_is_num(lex.lookahead) { ext_advance(mut lex, src, false) }
+        ext_mark_end(mut lex)
+    }
+    if !has_exponent && !has_fraction { return false }
+    if lex.lookahead != 'u' && lex.lookahead != 'i' && lex.lookahead != 'f' { return true }
+    ext_advance(mut lex, src, false)
+    if !is_c_wdigit(lex.lookahead) { return true }
+    while is_c_wdigit(lex.lookahead) { ext_advance(mut lex, src, false) }
+    ext_mark_end(mut lex)
+    true
+}
+
+priv fn rs_line_doc(mut lex: ExtLexer, src: [u8]) -> bool {
+    lex.result_symbol = RS_LINE_DOC
+    while !lex.at_eof {
+        let is_end = lex.lookahead == '\n'
+        // The newline is part of it.
+        ext_advance(mut lex, src, false)
+        if is_end { break }
+    }
+    true
+}
+
+@derive(Copy, Eq)
+priv enum RustComment { LeftSlash, LeftAsterisk, Continuing }
+
+priv fn rs_block_comment(mask: u32, mut lex: ExtLexer, src: [u8]) -> bool {
+    let first = lex.lookahead
+    if bl_has(mask, RS_INNER_DOC) && first == '!' {
+        lex.result_symbol = RS_INNER_DOC
+        ext_advance(mut lex, src, false)
+        return true
+    }
+    if bl_has(mask, RS_OUTER_DOC) && first == '*' {
+        ext_advance(mut lex, src, false)
+        ext_mark_end(mut lex)
+        // An empty comment.
+        if lex.lookahead == '/' { return false }
+        // Three or more aren't for documentation.
+        if lex.lookahead != '*' {
+            lex.result_symbol = RS_OUTER_DOC
+            return true
+        }
+    } else { ext_advance(mut lex, src, false) }
+
+    if !bl_has(mask, RS_COMMENT_CONTENT) { return false }
+    let state: RustComment = .Continuing
+    let depth: u32 = 1
+    if first == '*' {
+        state = .LeftAsterisk
+        // Such as /*!*/, which has nothing in it.
+        if lex.lookahead == '/' { return false }
+    } else if first == '/' { state = .LeftSlash }
+    // One that isn't closed goes on to the end, so that what's before it keeps its colours.
+    while !lex.at_eof && depth != 0 {
+        let c = lex.lookahead
+        match state {
+            .LeftSlash => {
+                if c == '*' { depth += 1 }
+                state = .Continuing
+            }
+            .LeftAsterisk => {
+                if c == '*' { ext_mark_end(mut lex) } else {
+                    if c == '/' { depth -= 1 }
+                    state = .Continuing
+                }
+            }
+            .Continuing => {
+                ext_mark_end(mut lex)
+                if c == '/' { state = .LeftSlash } else if c == '*' { state = .LeftAsterisk }
+            }
+        }
+        ext_advance(mut lex, src, false)
+        if c == '/' && depth != 0 { ext_mark_end(mut lex) }
+    }
+    lex.result_symbol = RS_COMMENT_CONTENT
+    true
+}
+
+priv fn rust_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if bl_has(mask, RS_ERROR_SENTINEL) { return false }
+    // It's always one byte, as in C.
+    if state.len() != 1 { state.clear(); state.push(0) }
+    let open = state[0].to_u32()
+
+    if bl_has(mask, RS_COMMENT_CONTENT) || bl_has(mask, RS_INNER_DOC) || bl_has(mask, RS_OUTER_DOC) { return rs_block_comment(mask, mut lex, src) }
+    if bl_has(mask, RS_STRING_CONTENT) && !bl_has(mask, RS_FLOAT) && rs_string(mut lex, src) { return true }
+    if bl_has(mask, RS_STRING_CLOSE) && lex.lookahead == '"' { return bl_accept_char(mut lex, src, RS_STRING_CLOSE) }
+    if bl_has(mask, RS_LINE_DOC) { return rs_line_doc(mut lex, src) }
+
+    while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) }
+
+    if bl_has(mask, RS_RAW_START) && (lex.lookahead == 'r' || lex.lookahead == 'b' || lex.lookahead == 'c') { return rs_raw_start(mut state, mut lex, src) }
+    if bl_has(mask, RS_RAW_CONTENT) { return rs_raw_content(open, mut lex, src) }
+    if bl_has(mask, RS_RAW_END) && lex.lookahead == '"' { return rs_raw_end(open, mut lex, src) }
+    if bl_has(mask, RS_FLOAT) && is_c_wdigit(lex.lookahead) { return rs_float(mut lex, src) }
+    false
+}
