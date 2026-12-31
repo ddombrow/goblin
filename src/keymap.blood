@@ -11,7 +11,7 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickAgain, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickAgain, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -195,6 +195,7 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "f" => .PickFile
             "F" => .PickFileHere
             "b" => .PickOpen
+            "/" => .PickText
             "'" => .PickAgain
             "c" => .ToggleComments
             "y" => .ClipboardYank
@@ -283,6 +284,7 @@ pub fn command_named(name: str) -> Option<(Cmd, Option<bool>)> {
         "file_picker_in_current_directory" => .PickFileHere
         "file_picker_in_current_buffer_directory" => .PickFileBeside
         "buffer_picker" => .PickOpen
+        "global_search" => .PickText
         "last_picker" => .PickAgain
         "repeat_last_motion" => .RepeatFind
         "replace" => .Replace

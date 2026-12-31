@@ -1,11 +1,11 @@
-/// The picker: a list to choose from by typing some of the letters. It's for files in a folder and for the open files, and
-/// shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
+/// The picker: a list to choose from by typing some of the letters. It's for files in a folder, for the open files and for text
+/// in files (`src/text_search.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
 namespace goblin
 
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
-/// `Beside` the folder of the open file. `Again` goes on with the last list.
+/// `Beside` the folder of the open file. `Text` is what's in the files of `dir`. `Again` goes on with the last list.
 @derive(Eq, Show)
-pub enum Picking { Project, Here, Beside, In { dir: str }, Open, Again }
+pub enum Picking { Project, Here, Beside, In { dir: str }, Open, Text { dir: str, register: str }, Again }
 
 /// How long to look for files before the list is shown, and between keys after that.
 priv const FIRST_NS: u64 = 30000000
@@ -36,6 +36,10 @@ pub struct Picker {
     at: u64 = 0
     rows: u64 = 1
     has_preview: bool = true
+    /// Enter or Alt-Enter, if that was pressed before anything was found.
+    wanted: str = ""
+    /// If what's typed is looked for in the files, and the list is of lines.
+    pub search: Option<TextSearch> = .None
     matcher: fuzzy.Matcher
 }
 
@@ -64,7 +68,7 @@ pub fn Picker.look(mut p: Picker, ns: u64) needs { std.sys.Fs } {
     while true {
         let .Some(x) = w.next() else { return }
         let name = x.rel.to_str() ?? continue
-        if x.kind == .File || (x.kind == .Symlink && p.leads_out("${p.root}/$name")) { p.names.push(name.clone()) }
+        if x.kind == .File || (x.kind == .Symlink && p.leads_out(p.real(name))) { p.names.push(name.clone()) }
         i += 1
         if ns > 0 && i % 64 == 0 && std.perf.now_ns() >= until { break }
     }
@@ -78,12 +82,16 @@ priv fn Picker.leads_out(p: Picker, path: str) -> bool needs { std.sys.Fs } {
     kind.kind == .File && !real.starts_with(if p.root == "/" { "/" } else { "${p.root}/" })
 }
 
-pub fn Picker.is_looking(p: Picker) -> bool { p.walk is .Some(_) }
+/// Whether there's more to come.
+pub fn Picker.is_looking(p: Picker) -> bool { p.walk is .Some(_) || (p.search is .Some(s) && s.is_looking(p.names.len())) }
+
+/// Where a file in the list really is.
+pub fn Picker.real(p: Picker, name: str) -> str { if p.root == "/" { "/$name" } else { "${p.root}/$name" } }
 
 /// Finds what fits, if that isn't known yet. While there are more files coming, it's enough to do it now and then.
 priv fn Picker.rank(mut p: Picker) {
     let n = p.names.len()
-    if p.typed.trim() != "" && p.ranked != n && (p.ranked == 0 || !p.is_looking() || n >= p.ranked * 2) {
+    if p.search is .None && p.typed.trim() != "" && p.ranked != n && (p.ranked == 0 || !p.is_looking() || n >= p.ranked * 2) {
         p.found = []
         for r in p.matcher.rank_lines(p.typed, p.names, 0, .Fuzzy) { p.found.push(r.index) }
         p.ranked = n
@@ -93,13 +101,18 @@ priv fn Picker.rank(mut p: Picker) {
 }
 
 /// How many fit.
-pub fn Picker.count(p: Picker) -> u64 { if p.typed.trim() == "" { p.names.len() } else { p.found.len() } }
+pub fn Picker.count(p: Picker) -> u64 { if p.search is .Some(s) { s.hits.len() } else if p.typed.trim() == "" { p.names.len() } else { p.found.len() } }
 
 /// The name at a place in the list.
-pub fn Picker.nth(p: Picker, at: u64) -> u64 { if p.typed.trim() == "" { at } else { p.found[at] } }
+pub fn Picker.nth(p: Picker, at: u64) -> u64 { if p.search is .Some(s) { s.hits[at].file } else if p.typed.trim() == "" { at } else { p.found[at] } }
 
-priv fn Picker.type_in(mut p: Picker, typed: str) {
+pub fn Picker.type_in(mut p: Picker, typed: str) {
     p.typed = typed.clone()
+    if std.mem.replace(mut p.search, .None) is .Some(s) {
+        let is_new = s.look_for(typed)
+        p.search = .Some(move s)
+        if !is_new { return }
+    }
     p.ranked = 0
     p.found = []
     p.at = 0
@@ -117,17 +130,38 @@ priv fn Editor.choose(mut e: Editor, mut p: Picker) -> bool {
     p.rank()
     if p.count() == 0 { return false }
     let i = p.nth(p.at)
+    if p.search is .Some(s) {
+        e.keep(s.register.clone(), [std.bytes.of_str(s.pattern)])
+        e.last_search = s.register.clone()
+        let hit = s.hits[p.at]
+        e.requests.push(.OpenAt { path: "${p.before}${p.names[i]}", line: hit.line, last: hit.last })
+        return true
+    }
     e.requests.push(if p.files.len() > 0 { .GoTo { file: p.files[i] } } else { .Open { path: "${p.before}${p.names[i]}", force: false } })
     true
 }
 
+/// Searches for what was searched for last, as Enter does in Helix when nothing is typed.
+pub fn Editor.search_for_last(mut e: Editor) {
+    let .Some(p) = std.mem.replace(mut e.picker, .None) else { return }
+    if p.search is .Some(s) { let last = e.pattern_in(s.register) ?? ""; p.type_in(as_query(last)) }
+    e.picker = .Some(move p)
+}
+
 pub fn Editor.picker_key(mut e: Editor, k: Key) {
     let .Some(p) = std.mem.replace(mut e.picker, .None) else { return }
+    p.wanted = ""
+    if k.name == "ret" && p.typed == "" && p.search is .Some(s) {
+        let register = s.register.clone()
+        e.picker = .Some(move p)
+        if is_clipboard(register) { e.requests.push(.Paste { register, cmd: .AnswerAgain, count: 0 }) } else { e.search_for_last() }
+        return
+    }
     match k.name {
         "esc" | "C-c" => { e.last_picker = .Some(move p); e.steps = []; return }
         // Helix closes it when nothing fits, and then you don't see why.
-        "ret" => if e.choose(mut p) { e.last_picker = .Some(move p); return }
-        "A-ret" => { let _ = e.choose(mut p) }
+        "ret" => if e.choose(mut p) { e.last_picker = .Some(move p); return } else if p.is_looking() { p.wanted = k.name.clone() }
+        "A-ret" => if !e.choose(mut p) && p.is_looking() { p.wanted = k.name.clone() }
         "down" | "C-n" | "tab" => p.go(1, false)
         "up" | "C-p" | "S-tab" => p.go(1, true)
         "pagedown" | "C-d" => { p.rank(); p.at = std.num.min(p.at + p.rows, std.num.max(p.count(), 1) - 1) }
@@ -171,6 +205,7 @@ pub fn Files.pick(f: Files, mut e: Editor, what: Picking) needs { std.sys.Fs } {
         .Project => Picker.of_files(project_dir(), f.ignore)
         .Here => Picker.of_files(".", f.ignore)
         .In { dir } => Picker.of_files(dir, f.ignore)
+        .Text { dir, register } => { let p = Picker.of_files(dir, f.ignore); p.search = .Some(TextSearch { register: register.clone() }); move p }
         .Beside => { let real = if e.path == "" { "./" } else { real_path(e.path) }; let dir = real[0..std.num.max(real.rfind("/") ?? 1, 1)].clone(); Picker.of_files(dir, f.ignore) }
     }
     if what == .Open || p.files.len() > 0 { f.list(e, mut p) }
@@ -214,14 +249,22 @@ priv fn Files.fill(f: Files, e: Editor, mut p: Picker, order: Vec<u64>) {
     }
 }
 
-/// Looks for more files between keys. True if that isn't finished.
-pub fn Editor.go_on_picking(mut e: Editor) -> bool needs { std.sys.Fs } {
+/// Looks for more between keys. True if that isn't finished.
+pub fn Files.go_on_picking(f: Files, mut e: Editor) -> bool needs { std.sys.Fs } { f.look_on(mut e, MORE_NS) }
+
+/// Looks until everything is found.
+pub fn Files.finish_picking(f: Files, mut e: Editor) needs { std.sys.Fs } { let _ = f.look_on(mut e, 0) }
+
+priv fn Files.look_on(f: Files, mut e: Editor, ns: u64) -> bool needs { std.sys.Fs } {
     let .Some(p) = std.mem.replace(mut e.picker, .None) else { return false }
-    if p.is_looking() { p.look(MORE_NS) }
+    p.look(ns)
+    f.search(e, mut p, ns)
     p.rank()
-    let more = p.is_looking()
+    let wanted = if p.count() > 0 { p.wanted.clone() } else { "" }
+    if !p.is_looking() { p.wanted = "" }
     e.picker = .Some(move p)
-    more
+    if wanted != "" { e.picker_key(Key { name: wanted, text: "" }) }
+    e.picker is .Some(now) && now.is_looking()
 }
 
 /// What's shown beside the list.
@@ -233,6 +276,8 @@ pub struct Preview {
     said: str = ""
     /// The open file that it was, which is drawn as it is.
     shown: u64 = 0
+    /// The lines to show of the file, if it's for some.
+    lines: Option<(u64, u64)> = .None
 }
 
 /// Lets go of the file, which can be big and may be another by the next time, and of the grammar, which has its text.
@@ -241,13 +286,15 @@ priv fn Preview.clear(mut v: Preview) {
     v.file = []
     v.said = ""
     v.shown = 0
+    v.lines = .None
     v.grammar = Grammar { dir: v.grammar.dir.clone() }
 }
 
 /// Finds what to show for the place the list is at.
-priv fn Preview.fit(mut v: Preview, p: Picker) needs { std.sys.Fs } {
+priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.sys.Fs } {
     if p.count() == 0 { v.clear(); return }
     let i = p.nth(p.at)
+    v.lines = if p.search is .Some(s) { (Option<(u64, u64)>.Some((s.hits[p.at].line, s.hits[p.at].last))) } else { .None }
     if p.files.len() > 0 {
         if v.shown != p.files[i] { v.grammar.forget_text() }
         v.shown = p.files[i]
@@ -263,18 +310,22 @@ priv fn Preview.fit(mut v: Preview, p: Picker) needs { std.sys.Fs } {
     v.file = []
     v.said = ""
     v.grammar.forget_text()
+    // One that's open is shown with what isn't saved yet.
+    if f.open_text(e, p.real(p.names[i])) is .Some(text) { v.take_text(path, text); return }
     // Anything but a plain file might never end.
-    let text = std.sys.Fs.read_regular_bounded(path, PREVIEW_MAX) catch { std.sys.IoError { kind, .. } => { v.said = if is_big(path) { "too big to show here" } else { why(kind) }; return } }
-    let raw = text.view_of()
-    for x in raw[0..std.num.min(raw.len(), 1024)] { if x == 0 { v.said = "not text"; return } }
+    let text = std.sys.Fs.read_regular_bounded(path, PREVIEW_MAX) catch { std.sys.IoError { kind, .. } => { v.said = if is_bigger(path, PREVIEW_MAX) { "too big to show here" } else { why(kind) }; return } }
+    if is_text(text.view_of()) { v.take_text(path, text.view_of()) } else { v.said = "not text" }
+}
+
+priv fn Preview.take_text(mut v: Preview, path: str, raw: [u8]) {
     let e = Editor.new(raw)
-    e.path = path
+    e.path = path.clone()
     v.file.push(move e)
 }
 
-priv fn is_big(path: str) -> bool needs { std.sys.Fs } {
+pub fn is_bigger(path: str, than: u64) -> bool needs { std.sys.Fs } {
     let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
-    s.len > PREVIEW_MAX
+    s.len > than
 }
 
 /// Draws `e` in part of the screen, without anything changing for when it's in front.
@@ -282,6 +333,11 @@ priv fn Preview.draw(mut v: Preview, mut g: terminal.Grid, mut e: Editor, theme:
     let (top, left, height, width) = (e.top, e.left, e.height, e.width)
     e.fit(area.h.to_u64() + 1)
     e.fit_columns(area.w.to_u64())
+    if v.lines is .Some((line, last)) && v.shown == 0 && e.has_line(line) {
+        e.select_lines(line, last)
+        // From its start, however long it is.
+        e.left = 0
+    }
     let tones: Vec<Tone> = []
     if e.store.len(e.root) <= PREVIEW_COLOUR_MAX {
         v.grammar.load(mut e)
@@ -311,7 +367,7 @@ pub fn Files.draw_picker(mut f: Files, mut g: terminal.Grid, mut e: Editor, mut 
     let .Some(p) = std.mem.replace(mut e.picker, .None) else { if v.of != "" || v.shown != 0 { v.clear() }; return }
     p.rank()
     if draw_list(mut g, mut p, theme) is .Some(area) {
-        v.fit(p)
+        v.fit(f, e, p)
         if v.shown == e.file { v.draw(mut g, mut e, theme, area) }
             else if v.shown != 0 && f.index_of(v.shown) is .Some(i) { v.draw_other(mut g, mut e, mut f.others[i].e, theme, area) }
             else if v.file.len() > 0 { let shown = v.file.remove(0) catch { std.NotFound { .. } => return }; v.draw_other(mut g, mut e, mut shown, theme, area); v.file.push(move shown) }
@@ -351,7 +407,7 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
     draw_box(mut g, x, y, wide, h, theme)
     let left = x + 2
     let room = wide - 4
-    let counted = "${if p.is_looking() { "looking " } else { "" }}${p.count()}/${p.names.len()}"
+    let counted = p.counted()
     let for_typed = if room > counted.len() + 8 { room - counted.len() - 1 } else { room }
     if for_typed < room { terminal.put_str(mut g, left + room - counted.len(), y + 1, counted, theme.hush()) }
     // The end of it is where you're typing.
@@ -367,6 +423,7 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
         if i == p.at { terminal.clear_rect(mut g, terminal.rect(x + 1, row, wide - 2, 1), terminal.style_fg_bg(theme.text.fg, back)) }
         let n = p.nth(i)
         let start = left
+        if p.search is .Some(s) { draw_hit(mut g, left, row, room, p.names[n], s.hits[i], theme, back); continue }
         if p.marks.len() > 0 { terminal.put_str(mut g, left, row, p.marks[n], terminal.style_fg_bg(theme.keyword, back)); start += 3 }
         draw_name(mut g, start, row, left + room - start, p.names[n], p.letters(n), theme, back)
     }
@@ -374,6 +431,27 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
     if !is_split { return .None }
     draw_box(mut g, x + wide, y, w - wide, h, theme)
     .Some(terminal.rect(x + wide + 1, y + 1, w - wide - 2, h - 2))
+}
+
+/// What's said of how much there is.
+priv fn Picker.counted(p: Picker) -> str {
+    let looking = if p.is_looking() { "looking " } else { "" }
+    let .Some(s) = p.search else { return "$looking${p.count()}/${p.names.len()}" }
+    if s.trouble != "" { return "bad pattern" }
+    if s.pattern == "" { return "text in files" }
+    "$looking${s.hits.len()}${if s.is_full() { "+" } else { "" }}${if s.too_big > 0 { ", ${s.too_big} too big" } else { "" }}"
+}
+
+/// Draws where a line is and then the line, which Helix only shows beside the list.
+priv fn draw_hit(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, hit: Hit, theme: Theme, back: terminal.Color) {
+    let place = "$name:${hit.line + 1}"
+    let most = cols * 3 / 5
+    let wide = if start_of_end(place, most) > 0 { most } else { width_of(place) }
+    draw_name(mut g, x, row, wide, place, Vec.filled<bool>(place.len(), false), theme, back)
+    if wide + 2 >= cols { return }
+    let letters = Vec.filled<bool>(hit.shown.len(), false)
+    for i in hit.from..hit.to { letters[i] = true }
+    draw_letters(mut g, x + wide + 2, row, cols - wide - 2, hit.shown, 0, letters, 0, theme, back)
 }
 
 /// Which bytes of a name are why it's in the list.
@@ -389,6 +467,17 @@ priv fn Picker.letters(mut p: Picker, i: u64) -> Vec<bool> {
         }
         let slot = fuzzy.AnchorSlot.new(text, fuzzy.fold_of(.Smart, text))
         if p.matcher.anchored_span(slot, name, anchor) is .Some(s) { for at in s.start..s.end { out[at] = true } }
+    }
+    out
+}
+
+priv fn width_of(s: str) -> u64 {
+    let out = 0u64
+    let at = 0u64
+    while at < s.len() {
+        let next = std.text.next_grapheme(s, at)
+        out += cell_width(std.bytes.of_str(s[at..next]), 0, 1)
+        at = next
     }
     out
 }
@@ -410,7 +499,6 @@ priv fn fit_end(s: str, cols: u64) -> str { s[start_of_end(s, cols)..s.len()].cl
 
 /// Draws a name with its folders dimmed and the letters that were found bold. If it's too long, the start is left out.
 priv fn draw_name(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, letters: Vec<bool>, theme: Theme, back: terminal.Color) {
-    let raw = std.bytes.of_str(name)
     let at = start_of_end(name, cols)
     let col = 0u64
     let dim = if back == theme.selected { theme.text.fg } else { theme.quiet }
@@ -420,12 +508,20 @@ priv fn draw_name(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, 
         col = 1
     }
     let slash = name.rfind("/") catch { std.NotFound { .. } => std.u64.MAX }
-    let folders = if slash == std.u64.MAX { 0 } else { slash + 1 }
-    while at < name.len() {
+    draw_letters(mut g, x + col, row, cols - std.num.min(col, cols), name, at, letters, if slash == std.u64.MAX { 0 } else { slash + 1 }, theme, back)
+}
+
+/// Draws `name` from `at` on, as far as it fits. What's before `folders` is dimmed.
+priv fn draw_letters(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, at: u64, letters: Vec<bool>, folders: u64, theme: Theme, back: terminal.Color) {
+    let raw = std.bytes.of_str(name)
+    let dim = if back == theme.selected { theme.text.fg } else { theme.quiet }
+    let col = 0u64
+    let at = at
+    while at < name.len() && col < cols {
         let next = std.text.next_grapheme(name, at)
         let look = if letters[at] { terminal.style_full(theme.keyword, back, terminal.ATTR_BOLD) } else { terminal.style_fg_bg(if at < folders { dim } else { theme.text.fg }, back) }
         let shown = if raw[at] < 0x20 || raw[at] == 0x7F { control(raw[at]) } else { name[at..next].clone() }
-        let _ = terminal.put_str_clipped(mut g, x + col, row, cols - std.num.min(col, cols), shown, look)
+        let _ = terminal.put_str_clipped(mut g, x + col, row, cols - col, shown, look)
         col += cell_width(std.bytes.of_str(name[at..next]), 0, 1)
         at = next
     }

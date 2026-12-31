@@ -32,10 +32,10 @@ priv fn Choosing.keys(mut s: Choosing, keys: str) -> str needs { std.sys.Fs, std
 }
 
 priv fn Choosing.listed(mut s: Choosing) -> str needs { std.sys.Fs } {
-    while s.e.go_on_picking() {}
+    while s.files.go_on_picking(mut s.e) {}
     let .Some(p) = std.mem.replace(mut s.e.picker, .None) else { return shown_name(s.e) }
     let out = ""
-    for i in 0..p.count() { out.push("${if i == 0 { "" } else { " " }}${if i == p.at { ">" } else { "" }}${if p.marks.len() > 0 { p.marks[p.nth(i)].clone() } else { "" }}${p.names[p.nth(i)]}") }
+    for i in 0..p.count() { out.push("${if i == 0 { "" } else { " " }}${if i == p.at { ">" } else { "" }}${if p.marks.len() > 0 { p.marks[p.nth(i)].clone() } else { "" }}${p.names[p.nth(i)]}${if p.search is .Some(x) { ":${x.hits[i].line + 1}${if x.hits[i].last > x.hits[i].line { "-${x.hits[i].last + 1}" } else { "" }}" } else { "" }}") }
     s.e.picker = .Some(move p)
     out
 }
@@ -237,5 +237,152 @@ test "small things about the list" {
         // Fewer files than the last time.
         s.keys("<esc>:o /readme<ret>:o /docs/Main.md<ret><space>b<end><esc>:bco<ret><space>'")
         assert s.keys("<pageup>") == ">*/docs/Main.md"
+    }
+}
+
+/// Starts searching all of the files, and types `keys`.
+priv fn Choosing.search(mut s: Choosing, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    s.e.requests.push(.Pick { what: .Text { dir: "/", register: "/" } })
+    s.keys("")
+    let plugins = Plugins.new("/nothing", "")
+    s.serve(mut plugins)
+    plugins.stop()
+    s.keys(keys)
+}
+
+test "searching in all files" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        std.sys.Fs.write("/docs/list", std.bytes.of_str("one\n  main two main\n\nlast main"))?
+        std.sys.Fs.write("/docs/raw", std.bytes.of_str("main\u{0}"))?
+        // Each line once, and nothing from files that are hidden, ignored or not text.
+        assert s.search("") == "" && s.keys("main") == ">docs/Main.md:1 docs/list:2 docs/list:4 src/main.c:1"
+        // As with `/`, a capital has to be one, and it's a pattern.
+        assert s.keys("<C-w>Main") == ">docs/Main.md:1" && s.keys("<C-w>^main") == "" && s.keys("<C-w>^(int|last)") == ">docs/list:4 src/main.c:1"
+        assert s.keys("<C-w>^$$") == ">docs/list:3" && s.keys("<C-w>one\\n.*two") == ">docs/list:1-2" && s.keys("<C-w>x*") != ""
+        assert s.keys("<C-w>main(") == "" && s.e.picker is .Some(p) && p.search is .Some(x) && x.trouble != ""
+        assert s.keys("<backspace><space>%p list") == ">docs/list:2 docs/list:4"
+        // The line is selected, `n` goes on with the pattern, and C-o back.
+        assert s.keys("<down><ret>") == "/docs/list" && s.e.selection.main().from() == 21 && s.e.selection.main().to() == 30
+        assert s.keys("<C-o>") == "/src/main.c" && s.keys("<C-i>gg/<ret>") == "/docs/list" && s.e.selection.main().from() == 6
+    }
+}
+
+test "searching again, and in what isn't saved" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.keys("inew thing<ret><esc>:o /readme<ret>")
+        assert s.search("thing") == ">src/main.c:1" && s.keys("<C-w>int main") == ">src/main.c:2"
+        let g = s.screen(100, 20)
+        assert row_of(g, 2).contains(" 1 │") && row_of(g, 4).contains("│ src/main.c:2  int main; ")
+        let shown = false
+        for i in 0..20u64 { if row_of(g, i).contains("1 new thing") { shown = true } }
+        assert shown && s.keys("<ret>") == "/src/main.c" && s.e.selection.main().from() == 10
+        // Enter with nothing typed is the last pattern.
+        s.e.keep("/", [std.bytes.of_str("50% ")])
+        assert s.search("<ret>") == "" && s.e.picker is .Some(p) && p.typed == "50%  " && p.search is .Some(x) && x.pattern == "50% "
+        // In the file we're in, and it stays with Alt-Enter.
+        assert s.keys("<C-w><C-w>thing") == ">src/main.c:1" && s.keys("<A-ret>") == ">src/main.c:1" && s.e.main_line() == 0
+        assert s.keys("<esc>") == "/src/main.c" && s.keys("<C-o>") == "/src/main.c" && s.e.selection.main().from() == 10
+        // The line has gone since.
+        assert s.keys("<space>'<C-w>int") == ">src/main.c:2"
+        s.keys("<esc>%d<space>'<ret>")
+        assert s.e.is_error && s.e.status.contains("isn't there any more") && s.listed() == "/src/main.c"
+    }
+}
+
+test "Enter before anything is found" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.search("")
+        let plugins = Plugins.new("/nothing", "")
+        for k in parse_keys("deep<ret>") { s.e.key(k); s.serve(mut plugins) }
+        assert s.e.picker is .Some(p) && p.wanted == "ret"
+        while s.files.go_on_picking(mut s.e) {}
+        s.serve(mut plugins)
+        assert s.listed() == "/src/deep/domain.c"
+        // Nothing is, or something else is typed.
+        s.search("")
+        for k in parse_keys("nowhere<ret>") { s.e.key(k); s.serve(mut plugins) }
+        assert s.listed() == "" && s.keys("<C-w>read") == ">readme:1" && s.keys("<esc>") == "/src/deep/domain.c"
+        plugins.stop()
+    }
+}
+
+test "searching in a macro" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        s.e.requests.push(.Pick { what: .Text { dir: "/", register: "/" } })
+        let plugins = Plugins.new("/nothing", "")
+        s.serve(mut plugins)
+        s.e.press_for([.Key { key: Key { name: "m", text: "m" } }, .Key { key: Key { name: "e", text: "e" } }, .Key { key: Key { name: "ret", text: "" } }, .Key { key: Key { name: "d", text: "d" } }])
+        while s.e.is_playing() { s.e.play(); s.serve(mut plugins) }
+        plugins.stop()
+        assert s.listed() == "/readme" && lossy(s.e.text()) == "read\n"
+    }
+}
+
+test "the parts of what's typed" {
+    for (typed, pattern, within) in [("a b", "a b", ""), ("a ", "a", ""), ("a  ", "a ", ""), ("%path src", "", "src"), ("a %p src %co b", "a b", "src"), ("%d 100%", "%d 100%", ""), ("\\%p x\\n", "\\%p x\\n", ""), ("a %", "a %", ""), ("%p", "", ""), ("100%path (\"%p ", "100%path (\"%p", ""), ("a\\\\ %p b", "a\\\\", "b"), ("a %p \\%p", "a", "%p"), ("a\\", "a\\", ""), ("漢 %pa é", "漢", "é")] {
+        assert read_query(typed) == (pattern.clone(), within.clone())
+    }
+    for x in ["a", "a ", "%d %s", "\\d%", "\\\\", "\\%p", "a \\%p", "\\\\%p", "\\\\ x", "a%p b"] { assert read_query(as_query(x)) == (x.clone(), "") }
+    // The same pattern, written so that it isn't taken for a field.
+    for x in ["%p b", "a %path", "\\\\ %p"] {
+        let (pattern, within) = read_query(as_query(x))
+        assert pattern == x.replace("%", "\\%") && within == "" && read_query(as_query(pattern)).0 == pattern
+    }
+}
+
+test "a file that's searched bit by bit" {
+    provide { std.sys.MemFs } {
+        for x in ["/a", "/a/b"] { std.sys.Fs.create_dir(x)? }
+        std.sys.Fs.write("/a/1", std.bytes.of_str("one\n".repeat(1000)))?
+        std.sys.Fs.write("/a/2", std.bytes.of_str("one\ntwo one\n"))?
+        let f = Files {}
+        let e = Editor.new([])
+        e.file = f.add_front()
+        let p = Picker.of_files("/a", .None)
+        p.search = .Some(TextSearch { register: "/" })
+        p.look(0)
+        p.type_in("one")
+        // It stops in the first, which is gone by the time it goes on.
+        f.search(e, mut p, 1)
+        while p.count() == 0 { f.search(e, mut p, 1) }
+        let early = p.count()
+        std.sys.Fs.remove("/a/1")?
+        f.search(e, mut p, 0)
+        assert early < 1000 && p.count() == 1002 && p.search is .Some(s) && s.hits[1000].file == 1 && s.hits[1000].line == 0 && s.hits[1001].line == 1
+    }
+}
+
+test "lines as they're listed" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        for (i, text) in [(1u64, "\t\tif x\tneedle\r\n"), (2, "${"漢".repeat(100)}needle${"字".repeat(100)}\n"), (3, "needle${"a".repeat(1000)}needle")] { std.sys.Fs.write("/docs/$i", std.bytes.of_str(text))? }
+        std.sys.Fs.write("/docs/4", [0xFF, 0x20, 0x6E, 0x65, 0x65, 0x64, 0x6C, 0x65])?
+        assert s.search("needle") == ">docs/1:1 docs/2:1 docs/3:1 docs/4:1"
+        let hits: Vec<Hit> = if s.e.picker is .Some(p) && p.search is .Some(x) { let out: Vec<Hit> = []; for h in x.hits { out.push(Hit { file: h.file, line: h.line, last: h.last, shown: h.shown.clone(), from: h.from, to: h.to }) }; out } else { [] }
+        assert hits[0].shown == "if x needle" && hits[1].shown.starts_with("…漢") && hits[3].to == 0
+        for i in 0..3u64 { assert hits[i].shown[hits[i].from..hits[i].to] == "needle" && hits[i].shown.len() < 210 }
+        for cols in 1..120u64 { for rows in 1..14u64 { let _ = s.screen(cols, rows) } }
+    }
+}
+
+test "lines that are gone since" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Choosing.new()?
+        std.sys.Fs.write("/docs/two", std.bytes.of_str("a\nneedle\n"))?
+        assert s.search("needle") == ">docs/two:2"
+        std.sys.Fs.write("/docs/two", std.bytes.of_str("a\n"))?
+        let _ = s.screen(100, 20)
+        assert s.keys("<ret>") == "/docs/two" && s.e.is_error && s.e.status.contains("isn't there any more") && s.e.main_line() == 0
+        // Nothing found, so Enter isn't waited for any more.
+        s.search("")
+        s.e.key(Key { name: "z", text: "z" })
+        s.e.key(Key { name: "ret", text: "" })
+        assert s.e.picker is .Some(p) && p.wanted == "ret"
+        while s.files.go_on_picking(mut s.e) {}
+        assert s.e.picker is .Some(p) && p.wanted == ""
     }
 }

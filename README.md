@@ -29,8 +29,8 @@ and `:q` to quit.
 ## What works
 
 Selections, motions, jumps, editing, search, match mode, macros, registers, undo and insert mode follow Helix, and are
-checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: searching in
-all files, LSP and the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
+checked against Helix's own integration tests. `src/keymap.blood` lists every key. Not there yet: LSP and
+the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
@@ -46,6 +46,11 @@ Type some letters of the name, go up and down with the arrows or `Ctrl-p` and `C
 `Alt-Enter` opens it and keeps the list, and `Ctrl-t` hides what's shown beside it. `^src`, `.md$`, `'word` and `!test` ask
 for the start, the end, those letters in a row, and what's not to be in the name. `space b` lists the open files, `+`
 being the ones with unsaved changes, and `space '` brings back the last list.
+
+`space /` searches the text of all files in the folder that goblin runs in, as you type. It takes a pattern, as `/`
+does, and lists each line that has it, also where that isn't saved yet. `Enter` goes to the line and `n` to the next
+match there. With nothing typed, `Enter` searches for the last pattern again. `TODO %p src` only looks in files with
+`src` in their names. Files over 10 MB are left out, and it says how many those were.
 
 Unsaved work is kept in `.NAME.goblin-recovery` beside the file, a second after you stop typing or when you go to
 another file.

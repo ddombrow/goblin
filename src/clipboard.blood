@@ -123,7 +123,7 @@ pub fn Editor.with_clipboard(mut e: Editor, c: Clipboard, register: str, cmd: Cm
     e.has_clipboard = true
     e.register = register.clone()
     e.count = count
-    if cmd == .InsertRegister { e.paste_at_cursor() } else if cmd == .AnswerAgain { e.answer("") } else { e.run(cmd) }
+    if cmd == .InsertRegister { e.paste_at_cursor() } else if cmd == .AnswerAgain { if e.picker is .Some(_) { e.search_for_last() } else { e.answer("") } } else { e.run(cmd) }
     e.has_clipboard = false
     e.register = "\""
     e.count = 0
