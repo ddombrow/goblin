@@ -119,7 +119,8 @@ only running the server and drawing what comes back.
       afresh for each command. This one is written in Blood.
 - [x] Core: marks beside and under the text
 - [x] Extension: problems (`]d`), `gd` and hover (`space k`), with a server for each project
-- [ ] Core: a small popup, for hover and then for completion. Git changes can use the marks too.
+- [x] Core: a small popup, for hover
+- [ ] Core: the same for completion. Git changes can use the marks beside the text too.
 - [ ] Extension: `gr`, the lists of problems and symbols, rename, formatting, then completion
 - [ ] Then the host for plugins in Heme as an extension like that, written in Blood and using Heme as it is. The core is left
       with one kind of thing outside it, and another language can be added without changing it.

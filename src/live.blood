@@ -21,9 +21,10 @@
 ///     send DATA                       for the server
 ///     problems N (FROM TO KIND TEXT)...   all there are in the text as it was at N. KIND is `error` or something milder.
 ///     go ID PATH LINE COLUMN UNITS       COLUMN in `utf-8` bytes or `utf-16` units, as only goblin can see that line
+///     show ID TEXT                    in a box beside the cursor
 ///     say ID TEXT | complain ID TEXT
 ///
-/// To each `ask` it answers once, with `go`, `say` or `complain` and its ID, unless there was another since. What it complains
+/// To each `ask` it answers once, with `go`, `show`, `say` or `complain` and its ID, unless there was another since. What it complains
 /// about by itself has 0.
 namespace goblin
 
@@ -467,6 +468,7 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
             let row = e.store.slice(e.root, e.store.line_start(e.root, on), e.store.line_end(e.root, on))
             e.go_to(line, if units == "utf-8" { std.num.min(column, row.len()) } else { bytes_of_units(row, column) })
         }
+        "show" if m.len() == 3 => if l.is_answer(id, m[1], e) { e.pop_up(lossy(m[2])) }
         "say" if m.len() == 3 => if l.is_answer(id, m[1], e) { e.say(one_line(lossy(m[2]))) }
         // This may also come by itself.
         "complain" if m.len() == 3 => {

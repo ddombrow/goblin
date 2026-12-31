@@ -133,9 +133,9 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
 }
 
 /// A one-cell picture of a control character.
-priv fn control(b: u8) -> str { let s = ""; s.push_char(std.text.Char(if b == 0x7F { 0x2421 } else { 0x2400 + b.to_u32() })); s }
+pub fn control(b: u8) -> str { let s = ""; s.push_char(std.text.Char(if b == 0x7F { 0x2421 } else { 0x2400 + b.to_u32() })); s }
 
-priv fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64, theme: Theme) {
+pub fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64, theme: Theme) {
     let bar = theme.bar
     for x in 0..cols { terminal.put_str(mut g, x, row, " ", bar) }
     let (mode, look) = match e.mode { .Normal => ("NOR", theme.normal), .Insert => ("INS", theme.insert), .Select => ("SEL", theme.select) }

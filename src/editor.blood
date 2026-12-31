@@ -41,6 +41,7 @@ pub struct Editor {
     /// The list there is to choose from, and the last one that was closed.
     pub picker: Option<Picker> = .None
     pub last_picker: Option<Picker> = .None
+    pub popup: Option<Popup> = .None
     pub requests: Vec<Request> = []
     /// What a language server found wrong, in order.
     pub problems: Vec<Problem> = []
@@ -353,6 +354,7 @@ pub fn Editor.stop_waiting(mut e: Editor) {
 pub fn Editor.leave_all(mut e: Editor) {
     if e.prompt is .Some(_) { e.go_back(); e.stop_asking(); e.prompt = .None }
     e.picker = .None
+    e.popup = .None
     e.stop_waiting()
     e.let_go()
     e.is_sticky = false
@@ -367,6 +369,8 @@ pub fn Editor.do_steps(mut e: Editor) {
     let register = false
     while e.steps.len() > 0 {
         let step = e.steps.remove(0) ?? break
+        // It was about where the cursor was before this.
+        e.popup = .None
         register = false
         match step {
             .Do { cmd, extend } => {

@@ -17,11 +17,14 @@ args.add_argument("--slow", type=float, default=0, help="wait this many seconds 
 args.add_argument("--split", action="store_true", help="write a few bytes at a time")
 args.add_argument("--busy", type=int, default=0, help="have each question asked again this many times")
 args.add_argument("--markdown", action="store_true", help="hover in Markdown, whatever was asked for")
+args.add_argument("--parts", action="store_true", help="hover in several parts, as older servers do")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
 docs, versions, languages = {}, {}, {}
 root = "."
 left = o.busy
+# What came while it waited for an answer.
+later = []
 
 
 def note_open():
@@ -110,7 +113,7 @@ def word_at(uri, p):
 
 
 while True:
-    m = read()
+    m = later.pop(0) if later else read()
     method, p = m.get("method"), m.get("params")
     if method in ("textDocument/definition", "textDocument/hover") and left:
         # As rust-analyzer does while it's reading the project.
@@ -129,14 +132,9 @@ while True:
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
         r = read()
         while r.get("id") != "a":
-            if r.get("method") == "textDocument/didOpen":
-                d = r["params"]["textDocument"]
-                docs[d["uri"]], versions[d["uri"]], languages[d["uri"]] = d["text"], d["version"], d["languageId"]
+            later.append(r)
             r = read()
         assert r["result"] == [None, None], r
-        note_open()
-        for uri in list(docs):
-            changed(uri)
     elif method == "textDocument/didOpen":
         d = p["textDocument"]
         docs[d["uri"]], versions[d["uri"]], languages[d["uri"]] = d["text"], d["version"], d["languageId"]
@@ -179,6 +177,6 @@ while True:
         send({"jsonrpc": "2.0", "id": m["id"], "result": found})
     elif method == "textDocument/hover":
         said = "word: " + word_at(p["textDocument"]["uri"], p["position"])
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": {"kind": "markdown", "value": f"\n```go\n{said}\n```\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [{"language": "go", "value": "  " + said}, "", "and more"] if o.parts else {"kind": "markdown", "value": f"\n```go\n{said}\n```\n\n\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})
     elif "id" in m and method:
         send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}})

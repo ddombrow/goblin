@@ -274,23 +274,35 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
         }
         .Hover => {
             let said = if r.get_view("contents") is .Some(x) { without_fences(said_in(x)) } else { "" }
-            c.link.say(ask, if said.trim() == "" { "nothing to say about this" } else { said })
+            if said.trim() == "" { c.link.say(ask, "nothing to say about this") } else { c.link.show(ask, said) }
         }
     }
 }
 
-/// Some send Markdown whatever they're asked for. What it says is clear without the lines around code.
+/// Some send Markdown whatever they're asked for. What it says is clear without the lines around code,
+/// and with one empty line where there were several.
 priv fn without_fences(text: str) -> str {
-    let out = ""
-    for line in text.trim().split("\n") { if !line.trim().starts_with("```") { out.push("${if out == "" { "" } else { "\n" }}$line") } }
-    out.trim()
+    let (out, is_blank) = ("", false)
+    for line in text.split("\n") {
+        if line.trim().starts_with("```") { continue }
+        if line.trim() == "" { is_blank = true; continue }
+        out.push("${if out == "" { "" } else if is_blank { "\n\n" } else { "\n" }}$line")
+        is_blank = false
+    }
+    out.trim_end()
 }
 
 /// The text of a hover, which comes in several shapes.
 priv fn said_in(v: std.json.Value) -> str {
     if v.as_str() is .Some(text) { return text }
-    if v.at_view(0) is .Some(first) { return said_in(first) }
-    text_at(v, "value")
+    if v.at_view(0) is .None { return text_at(v, "value") }
+    let (out, i) = ("", 0u64)
+    while v.at_view(i) is .Some(part) {
+        i += 1
+        let text = said_in(part)
+        if text.trim() != "" { out.push("${if out == "" { "" } else { "\n\n" }}$text") }
+    }
+    out
 }
 
 priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Stdio } {

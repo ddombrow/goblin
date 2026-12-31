@@ -15,7 +15,7 @@ pub enum Event {
     Stopped
     /// What the server wrote. It may be any part of a message.
     Bytes { data: Vec<u8> }
-    /// A command, with the cursor at a byte. It's answered once, with `go`, `say` or `complain` and
+    /// A command, with the cursor at a byte. It's answered once, with `go`, `show`, `say` or `complain` and
     /// its `id`, unless there was another since.
     Ask { id: u64, name: str, at: u64 }
 }
@@ -114,6 +114,9 @@ priv fn b(text: str) -> Vec<u8> { std.bytes.of_str(text) }
 /// Has goblin start the server. `Started` or `Stopped` follows.
 pub fn Link.start(l: Link) needs { std.sys.Stdio } { l.tell([b("start")]) }
 pub fn Link.send(l: Link, data: Vec<u8>) needs { std.sys.Stdio } { l.tell([b("send"), data.clone()]) }
+/// Shows some lines beside the cursor.
+pub fn Link.show(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("show"), b("$id"), b(text)]) }
+/// Says something short at the bottom of the screen.
 pub fn Link.say(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("say"), b("$id"), b(text)]) }
 /// `id` is 0 if it's no answer.
 pub fn Link.complain(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("complain"), b("$id"), b(text)]) }

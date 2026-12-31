@@ -70,10 +70,11 @@ server = ["gopls"]
 server = ["rust-analyzer"]
 ```
 
-Lines with a problem get a `●`, and the bottom line says what it is when you're there. `]d` and `[d` go to the next one and
-the one before, `gd` to where something is defined, and `space k` says what it is. There's one server for each project,
-which is the folder with its `go.work` or `go.mod`, its `Cargo.lock` or `Cargo.toml`, or else its `.git`, and it knows what
-isn't saved in all your open files. It's stopped when you close the last of them.
+Lines with a problem get a `●`, and the bottom line says what it is when you're there. `]d` and `[d` go to the next one
+and the one before, `gd` to where something is defined, and `space k` says what it is, in a box that `Ctrl-d` and
+`Ctrl-u` scroll and any other key closes. There's one server for each project, which is the folder with its `go.work` or
+`go.mod`, its `Cargo.lock` or `Cargo.toml`, or else its `.git`, and it knows what isn't saved in all your open files.
+It's stopped when you close the last of them.
 
 The protocol is in an extension (`extensions/blood/lsp`), which is confined like the others: goblin starts the server and
 passes on what they say to each other. The server itself isn't confined, and may do whatever you may.
