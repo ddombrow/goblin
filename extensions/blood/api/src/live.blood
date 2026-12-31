@@ -18,10 +18,21 @@ pub enum Event {
     /// A command, with the cursor at a byte. It's answered once, with `go`, `show`, `say` or `complain` and
     /// its `id`, unless there was another since.
     Ask { id: u64, name: str, at: u64 }
+    /// What can come at a byte, maybe because of a character that was typed. It's answered with `offer`.
+    Complete { id: u64, at: u64, character: str }
+    /// More about one of what was offered for `id`, by its place. It's answered with `detail`.
+    Detail { id: u64, item: u64 }
 }
 
 /// From one byte of the text up to another.
 pub struct Problem { pub from: u64, pub to: u64, pub is_error: bool, pub text: str }
+
+/// Something to complete with. `text` replaces what's between two places, each a line and a column, or the word if there are none.
+/// `name` is what typed letters are compared with.
+pub struct Item { pub label: str, pub kind: str, pub name: str, pub text: str, pub range: Option<((u64, u64), (u64, u64))> = .None }
+
+/// What taking an entry changes elsewhere.
+pub struct Change { pub from: (u64, u64), pub to: (u64, u64), pub text: str }
 
 /// Both ways to goblin.
 pub struct Link { input: std.bytes.Bytes, used: u64 = 0 }
@@ -95,6 +106,8 @@ priv fn event_of(m: Vec<Vec<u8>>) -> Option<Event> {
         "stopped" => .Some(.Stopped)
         "bytes" if m.len() == 2 => .Some(.Bytes { data: m[1].clone() })
         "ask" if m.len() == 4 => .Some(.Ask { id: number(text_in(m[1])), name: text_in(m[2]), at: number(text_in(m[3])) })
+        "complete" if m.len() == 4 => .Some(.Complete { id: number(text_in(m[1])), at: number(text_in(m[2])), character: text_in(m[3]) })
+        "detail" if m.len() == 3 => .Some(.Detail { id: number(text_in(m[1])), item: number(text_in(m[2])) })
         _ => .None
     }
 }
@@ -131,4 +144,30 @@ pub fn Link.problems(l: Link, n: u64, list: Vec<Problem>) needs { std.sys.Stdio 
 /// Goes to a place, also in another file. `in_bytes` is whether `column` is in bytes, or in units of UTF-16.
 pub fn Link.go(l: Link, id: u64, path: str, line: u64, column: u64, in_bytes: bool) needs { std.sys.Stdio } {
     l.tell([b("go"), b("$id"), b(path), b("$line"), b("$column"), b(if in_bytes { "utf-8" } else { "utf-16" })])
+}
+
+/// Says that the server can complete, and by itself after these characters.
+pub fn Link.completes(l: Link, characters: Vec<str>) needs { std.sys.Stdio } {
+    let out = [b("completes")].to_vec()
+    for x in characters { out.push(b(x)) }
+    l.tell(out)
+}
+
+/// What there is to complete with, likeliest first. If that's not all, goblin asks again with more letters. `in_bytes` is as in `go`.
+pub fn Link.offer(l: Link, id: u64, is_all: bool, in_bytes: bool, items: Vec<Item>) needs { std.sys.Stdio } {
+    let out = [b("offer"), b("$id"), b(if is_all { "1" } else { "0" }), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
+    for x in items {
+        out.push(b(x.label))
+        out.push(b(x.kind))
+        out.push(b(x.name))
+        out.push(b(x.text))
+        if x.range is .Some(((a, c), (z, d))) { for n in [a, c, z, d] { out.push(b("$n")) } } else { for _ in 0..4 { out.push([]) } }
+    }
+    l.tell(out)
+}
+
+pub fn Link.detail(l: Link, id: u64, item: u64, text: str, in_bytes: bool, changes: Vec<Change>) needs { std.sys.Stdio } {
+    let out = [b("detail"), b("$id"), b("$item"), b(text), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
+    for x in changes { for n in [x.from.0, x.from.1, x.to.0, x.to.1] { out.push(b("$n")) }; out.push(b(x.text)) }
+    l.tell(out)
 }

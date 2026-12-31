@@ -152,6 +152,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let theme = theme_for(e.theme, screen.caps.color)
         draw(mut screen.grid, e, tones, theme)
         draw_popup(mut screen.grid, mut e, theme)
+        draw_completion(mut screen.grid, e, theme)
         files.draw_picker(mut screen.grid, mut e, mut preview, theme)
         let cursor = if e.prompt is .Some(_) || e.picker is .Some(_) { Mode.Insert } else { e.mode }
         if shape != .Some(cursor) {
@@ -165,7 +166,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
-        let look = live.next_look()
+        let look = live.next_look(e)
         if look != 0 && (due == 0 || due > look) { due = look }
         let got = host.read(due, mut input)
         if got < 0 { break }

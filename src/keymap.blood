@@ -11,7 +11,7 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickCommand, PickAgain, Definition, Hover, NextProblem, PrevProblem, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickCommand, PickAgain, Definition, Hover, Complete, NextProblem, PrevProblem, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -227,6 +227,7 @@ priv fn insert_key(key: str) -> Cmd {
         "ret" | "C-j" => .Newline
         "tab" | "S-tab" => .Tab
         "C-r" => .InsertRegister
+        "C-x" => .Complete
         "left" => .Left
         "right" => .Right
         "up" => .Up

@@ -16,13 +16,13 @@ priv fn shown(mut e: Editor, cols: u64, rows: u64, tones: Vec<Tone>) -> terminal
 }
 
 /// What a row says, without the blanks at its end.
-priv fn row_of(g: terminal.Grid, row: u64) -> str {
+pub fn row_of(g: terminal.Grid, row: u64) -> str {
     let out = ""
     for c in 0..g.cols { if c < g.cols && row < g.rows { out.push(terminal.cell_text(g, c, row)) } }
     out.trim_end().clone()
 }
 
-priv fn style_at(g: terminal.Grid, col: u64, row: u64) -> terminal.Style {
+pub fn style_at(g: terminal.Grid, col: u64, row: u64) -> terminal.Style {
     if col < g.cols && row < g.rows { terminal.cell_style(g, col, row) } else { terminal.default_style() }
 }
 

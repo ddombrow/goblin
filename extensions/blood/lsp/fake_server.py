@@ -18,6 +18,7 @@ args.add_argument("--split", action="store_true", help="write a few bytes at a t
 args.add_argument("--busy", type=int, default=0, help="have each question asked again this many times")
 args.add_argument("--markdown", action="store_true", help="hover in Markdown, whatever was asked for")
 args.add_argument("--parts", action="store_true", help="hover in several parts, as older servers do")
+args.add_argument("--part", action="store_true", help="complete with only what starts with what's typed, and say there's more")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
 docs, versions, languages = {}, {}, {}
@@ -126,7 +127,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -178,5 +179,24 @@ while True:
     elif method == "textDocument/hover":
         said = "word: " + word_at(p["textDocument"]["uri"], p["position"])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [{"language": "go", "value": "  " + said}, "", "and more"] if o.parts else {"kind": "markdown", "value": f"\n```go\n{said}\n```\n\n\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})
+    elif method == "textDocument/completion":
+        uri, at = p["textDocument"]["uri"], p["position"]
+        text = docs[uri]
+        end = offset(text, at)
+        start = end - len(re.search(r"\w*$", text[:end])[0])
+        typed = text[start:end]
+        names = ["field", "other_field"] if text[:start].endswith(".") else re.findall(r"func (\w+)", text) + ["far_away"]
+        assert (p["context"].get("triggerCharacter") == ".") == (p["context"]["triggerKind"] == 2)
+        where = {"start": place(text, start), "end": at}
+        items = [{"label": n + "()", "kind": 3, "filterText": n, "sortText": "%04d" % i, "textEdit": {"range": where, "newText": n}, "data": n}
+                 for i, n in enumerate(names) if n.startswith(typed) or not o.part]
+        time.sleep(o.slow)
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"isIncomplete": o.part, "items": items[::-1]}})
+    elif method == "completionItem/resolve":
+        # What's far away has to be imported.
+        time.sleep(o.slow)
+        top = {"line": 0, "character": 0}
+        more = [{"range": {"start": top, "end": top}, "newText": "use far\n"}] if p["data"] == "far_away" else []
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {**p, "detail": "func " + p["data"], "documentation": "Does it.", "additionalTextEdits": more}})
     elif "id" in m and method:
         send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}})

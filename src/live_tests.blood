@@ -396,3 +396,55 @@ test "hovering in several parts, and while typing something else" {
         s.end()
     }
 }
+
+/// Types `text` and waits for a list.
+priv fn Serving.list_for(mut s: Serving, text: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    s.keys(text)
+    let _ = s.until { s => s.e.completing.list is .Some(_) }
+    s.e.listed()
+}
+
+test "completing with a server" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--utf16 --split", "--part"] {
+            let s = Serving.new("lsp-complete", options, ["func fine\nfunc first\n\u{1D11E} \n"])?
+            assert s.until { s => s.e.completing.triggers == .Some(["."]) }
+            assert s.list_for("geAfi") == if options == "--part" { "fine() first()" } else { "fine() first()" }
+            // It asks by itself, but not while you type.
+            s.keys("r<tab>")
+            assert s.until { s => s.e.completing.list is .Some(c) && c.detail is .Some(_) }
+            s.keys("<ret>.")
+            // At once after a character that's for that.
+            assert s.until { s => s.e.completing.list is .Some(_) } && s.e.listed() == "field() other_field()"
+            s.keys("<tab><ret> ")
+            assert lossy(s.e.text()) == "func fine\nfunc first\n\u{1D11E} first.field \n"
+            // What has to be imported is, also if you've left by then.
+            assert s.list_for("far") == "far_away()"
+            s.keys("<tab><ret><esc>")
+            assert s.until { s => lossy(s.e.text()).starts_with("use far\n") } && lossy(s.e.text()).ends_with(" far_away\n")
+            // The server has the same text.
+            assert s.until { s => s.dump("") == lossy(s.e.text()) }
+            // By hand, without a letter.
+            assert s.list_for("a <C-x>").contains("fine()")
+            s.keys("<C-c><esc>")
+            s.end()
+        }
+    }
+}
+
+test "answers about what was typed before" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-slow-list", "--slow 0.2", ["func fine\nfunc first\n\n"])?
+        assert s.until { s => s.e.completing.triggers is .Some(_) }
+        // Letters typed while it thinks narrow what comes.
+        s.keys("gei<C-x>fi")
+        assert s.until { s => s.e.completing.list is .Some(_) } && s.e.listed() == "fine() first()"
+        s.keys("<C-c><esc>")
+        // Left before it came.
+        s.keys("a<C-x><esc>")
+        std.time.sleep(std.time.millis(500))
+        let _ = s.until { s => true }
+        assert s.e.completing.list is .None && !s.e.is_error
+        s.end()
+    }
+}

@@ -1,0 +1,199 @@
+/// Completion without a server. `src/live_tests.blood` has what needs one.
+namespace goblin
+
+/// A list for what's typed, as if a server had answered.
+priv fn Editor.offered(mut e: Editor, words: Vec<str>) {
+    e.completing.triggers = .Some(["."])
+    e.completing.wanted = .Some(Wanted { at: 0 })
+    let _ = e.ask_completion(1)
+    let items: Vec<Item> = []
+    for w in words { items.push(Item { label: w.clone(), kind: "function", text: w.clone() }) }
+    e.offer(1, items, words, true)
+}
+
+/// The entries in the list, with the one that's in the text in brackets.
+pub fn Editor.listed(e: Editor) -> str {
+    let out = ""
+    if e.completing.list is .Some(c) {
+        for i in 0..c.found.len() { let x = c.items[c.found[i]].label; out.push("${if i > 0 { " " } else { "" }}${if c.chosen == .Some(i) { "[$x]" } else { x.clone() }}") }
+    }
+    out
+}
+
+priv fn typing(text: str, keys: str) -> Editor { let e = Editor.new(std.bytes.of_str(text)); e.keys(keys); e }
+
+test "narrowing the list" {
+    let e = typing("\n", "ipr")
+    e.offered(["other", "print", "Println", "expr", "pr_x"])
+    // In the order it came, with those that start with it first.
+    assert e.listed() == "print pr_x Println expr"
+    e.keys("in")
+    assert e.listed() == "print Println"
+    e.keys("<backspace>")
+    assert e.listed() == "print Println"
+    e.keys("<backspace><backspace>")
+    assert e.listed() == "print pr_x Println expr"
+    let e = typing("\n", "iStr")
+    e.offered(["stringify", "String", "strip", "OStr", "Strip"])
+    assert e.listed() == "String Strip stringify strip OStr"
+    let e = typing("\n", "ip")
+    e.offered(["print"])
+    // With the word gone, or what's no part of one, so is the list.
+    e.keys("<backspace>")
+    assert e.listed() == ""
+    for key in [" ", "(", "<left>", "<esc>", "<ret>", "<C-w>"] {
+        let e = typing("\n", "ipr")
+        e.offered(["print"])
+        assert e.listed() == "print"
+        e.keys(key)
+        assert e.listed() == ""
+    }
+    // One that was asked for without a letter is still of use then.
+    let e = typing("\n", "i")
+    e.offered(["ab", "b"])
+    e.keys("a<backspace>")
+    assert e.listed() == "ab b"
+    // Nor is there one of what's there already.
+    let e = typing("\n", "ipri")
+    e.offered(["print"])
+    e.keys("nt")
+    assert e.listed() == ""
+}
+
+test "taking an entry" {
+    let e = typing("x\n", "A pr")
+    e.offered(["print", "Println"])
+    e.keys("<tab>")
+    assert e.listed() == "[print] Println" && lossy(e.text()) == "x print\n"
+    e.keys("<tab>")
+    assert lossy(e.text()) == "x Println\n"
+    e.keys("<tab><S-tab><up><down>")
+    assert e.listed() == "print [Println]"
+    // Out again, and still inserting.
+    e.keys("<C-c>")
+    assert e.listed() == "" && lossy(e.text()) == "x pr\n" && e.mode == .Insert
+    e.offered(["print", "Println"])
+    // Letters typed since it was asked don't stay.
+    e.keys("in<C-n><ret>(")
+    assert lossy(e.text()) == "x print(\n" && e.listed() == ""
+    e.keys("1)<esc>")
+    assert lossy(e.text()) == "x print(1)\n"
+    // One step to undo, and what was typed before is another.
+    e.keys("u")
+    assert lossy(e.text()) == "x pr\n"
+    e.keys("u")
+    assert lossy(e.text()) == "x\n"
+    e.keys("UU")
+    assert lossy(e.text()) == "x print(1)\n"
+    // Enter is a new line if nothing is picked.
+    let e = typing("", "ipr")
+    e.offered(["print"])
+    e.keys("<ret>x")
+    assert lossy(e.text()) == "pr\nx"
+    // Leaving keeps what was put in.
+    let e = typing("", "ipr")
+    e.offered(["print"])
+    e.keys("<tab><esc>")
+    assert lossy(e.text()) == "print" && e.mode == .Normal
+}
+
+test "an entry with . and in a macro" {
+    let e = typing("a\nb\n", "Q")
+    e.keys("A pr")
+    e.offered(["print", "Println"])
+    e.keys("in<tab>(<esc>")
+    e.keys("Q")
+    assert lossy(e.text()) == "a print(\nb\n"
+    e.keys("j.")
+    assert lossy(e.text()) == "a print(\nb print(\n"
+    e.keys("uq")
+    assert lossy(e.text()) == "a print(\nb print(\n"
+}
+
+test "an entry at several cursors" {
+    let e = typing("a\nb\nc\n", "%<A-s>A pr")
+    e.offered(["print"])
+    e.keys("in<tab><ret>;")
+    assert lossy(e.text()) == "a print;\nb print;\nc print;\n"
+    // Where there's something else before the cursor, what was typed stays.
+    let e = typing("q\nz\n", "%<A-s>Ar")
+    e.offered(["query", "qrs"])
+    e.keys("<C-c>")
+    e.offered(["zr_all", "qr_all"])
+    e.keys("_<tab><ret>;")
+    assert lossy(e.text()).split("\n").filter({ x => x.ends_with("r_all;") }).len() == 1 && lossy(e.text()).split("\n").filter({ x => x.ends_with("r_;") }).len() == 1
+}
+
+test "changes that come with an entry" {
+    let e = typing("top\n\n", "geipr")
+    e.offered(["print"])
+    e.keys("<tab>")
+    assert e.ask_detail() == .Some((1, 0)) && e.ask_detail() is .None
+    // It may come after you've gone on typing.
+    e.keys("<ret>(x")
+    e.learn_detail(1, 0, "", [Change { from: 0, to: 0, text: "use p\n" }])
+    assert lossy(e.text()).starts_with("use p\ntop\n") && lossy(e.text()).contains("print(x")
+    e.keys("y")
+    assert lossy(e.text()).contains("print(xy")
+    // Or is known already.
+    let e = typing("top\n\n", "geipr")
+    e.offered(["print"])
+    e.keys("<tab>")
+    let _ = e.ask_detail()
+    e.learn_detail(1, 0, "", [Change { from: 0, to: 0, text: "use p\n" }])
+    assert !lossy(e.text()).contains("use p")
+    e.keys("<ret>")
+    assert lossy(e.text()).starts_with("use p\ntop\n")
+    // Not if the text it's for has changed.
+    let e = typing("top\n\n", "geipr")
+    e.offered(["print"])
+    e.keys("<tab><ret><esc>ggix<esc>")
+    let was = lossy(e.text())
+    e.learn_detail(1, 0, "", [Change { from: 0, to: 0, text: "use p\n" }])
+    assert lossy(e.text()) == was && e.is_error
+}
+
+test "drawing the list" {
+    let e = typing("ab\n", "A pr")
+    e.offered(["print", "Println"])
+    e.keys("<tab>")
+    let _ = e.ask_detail()
+    e.learn_detail(1, 0, "says something", [])
+    for (cols, rows) in [(60u64, 12u64), (30, 12), (20, 6), (12, 4), (200, 50)] {
+        let g = terminal.new_grid(cols, rows)
+        e.left = 0
+        e.fit(rows)
+        e.fit_columns(cols)
+        draw(mut g, e, [], sixteen())
+        draw_completion(mut g, e, sixteen())
+        if cols == 60 {
+            assert row_of(g, 2).contains("print") && row_of(g, 2).contains("function") && row_of(g, 2).contains("says something") && row_of(g, 3).contains("Println")
+            assert style_at(g, 10, 2).bg == terminal.ansi(8) && style_at(g, 10, 3).bg != terminal.ansi(8)
+        }
+        if cols >= 30 { assert row_of(g, 0) == "   1 ab print" }
+    }
+}
+
+test "completion without being asked" {
+    for (settings, wanted) in [("", true), ("auto-completion = false", false)] {
+        let e = typing("\n", "")
+        e.use_settings(read_settings(settings))
+        e.completing.triggers = .Some(["."])
+        e.keys("ip")
+        assert e.completing.wanted is .None
+        e.keys("r")
+        assert (e.completing.wanted is .Some(_)) == wanted
+        e.keys(".")
+        assert (e.completing.wanted is .Some(_)) == wanted
+        e.keys("<left>")
+        assert e.completing.wanted is .None
+        e.keys("<C-x>")
+        assert e.completing.wanted is .Some(_)
+    }
+    // Nor in a macro.
+    let e = typing("\n", "Qipr<esc>Q")
+    e.completing.triggers = .Some([])
+    e.keys("q")
+    assert e.completing.wanted is .None
+    assert read_settings("auto-completion = 1").problems.len() == 1
+}
