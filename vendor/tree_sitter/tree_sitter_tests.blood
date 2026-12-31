@@ -1439,19 +1439,19 @@ test "ext_scanner_for_lang selects built-in scanners and parser_set_scanner clea
     assert lang_ext_valid(js_asi, 0, 0)
     let p = parser_new()
     assert parser_set_scanner(mut p, js_asi)
-    let py_indent = load_language(build_min_ext_grammar("python", "indent").view_of())?
-    assert !ext_scanner_is_supported(py_indent)
-    assert !parser_set_scanner(mut p, py_indent)
+    let rb_indent = load_language(build_min_ext_grammar("ruby", "indent").view_of())?
+    assert !ext_scanner_is_supported(rb_indent)
+    assert !parser_set_scanner(mut p, rb_indent)
     let js_ext = load_language(build_min_ext_grammar("javascript", "ext0").view_of())?
-    let py_ext = load_language(build_min_ext_grammar("python", "ext0").view_of())?
+    let rb_ext = load_language(build_min_ext_grammar("ruby", "ext0").view_of())?
     assert parser_set_scanner(mut p, js_ext)
     assert p.scanner.kind is .JavaScript
     let js_lex = ext_lexer_start("", 0)
     assert ext_scanner_scan(mut p.scanner, js_ext, 0, mut js_lex, "")
-    assert !parser_set_scanner(mut p, py_ext)
+    assert !parser_set_scanner(mut p, rb_ext)
     assert p.scanner.kind is .None
-    let py_lex = ext_lexer_start("", 0)
-    assert !ext_scanner_scan(mut p.scanner, py_ext, 0, mut py_lex, "")
+    let rb_lex = ext_lexer_start("", 0)
+    assert !ext_scanner_scan(mut p.scanner, rb_ext, 0, mut rb_lex, "")
 }
 
 test "js scanner whitespace, comments, ASI stop bitmask, and ext_valid_mask handle edge cases" {

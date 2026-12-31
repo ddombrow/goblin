@@ -31,8 +31,8 @@ test "functions and the like as objects" {
 test "a run of comments, from any line of it" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let lines = "// a\n// b\n// c"
-        for name in ["a.c", "a.go", "a.js", "a.json", "a.blood"] {
-            let after = match name { "a.go" => "package a", "a.json" => "[1]", "a.blood" => "fn f() {}", _ => "f();" }
+        for name in ["a.c", "a.go", "a.js", "a.json", "a.blood", "a.rs", "a.ts", "a.tsx"] {
+            let after = match name { "a.go" => "package a", "a.json" => "[1]", "a.blood" | "a.rs" => "fn f() {}", _ => "f();" }
             assert wrong(name, "$lines\n$after\n", [("mac", "[$lines]"), ("/b<ret>mac", "[$lines]"), ("/c<ret>mac", "[$lines]"), ("/b<ret>mic", "[// b]"), ("/a<ret>]c", "[a]"), ("ge[c", "<$lines]")]) == ""
         }
         let long = "// x y\n".repeat(3000)
@@ -51,6 +51,11 @@ test "in every language" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         assert wrong("a.go", "package a\n\nfunc TestA(t int) {\n\tb(1, 2)\n}\n", [("/1<ret>maT", "[func TestA(t int) {\n\tb(1, 2)\n}]"), ("/1<ret>maa", "[1,]")]) == ""
         assert wrong("a.js", "let f = (a) => b\nclass C { m() {} }\n", [("/b<ret>maf", "[(a) => b]"), ("/m<ret>mit", "[{ m() {} }]")]) == ""
+        assert wrong("a.rs", "struct S { a: u8, b: u8 }\n#[test]\nfn f(a: u8, b: u8) { g(|x| x + 1, 2) }\n", [("/2<ret>maf", "[#[test]\nfn f(a: u8, b: u8) { g(|x| x + 1, 2) }]"), ("/1<ret>maf", "[|x| x + 1]"), ("/a: u8, b: u8\\)<ret>;hmia", "[b: u8]"), ("/b<ret>mat", "[struct S { a: u8, b: u8 }]")]) == ""
+        assert wrong("a.py", "class C:\n    def f(self, a):\n        return g(1, 2)\n", [("/1<ret>maf", "[def f(self, a):\n        return g(1, 2)]"), ("/1<ret>mif", "[return g(1, 2)]"), ("/1<ret>mia", "[1]"), ("/1<ret>mat", "[class C:\n    def f(self, a):\n        return g(1, 2)]")]) == ""
+        for name in ["a.ts", "a.tsx"] {
+            assert wrong(name, "function f(a: number, b: string) { return g(1, 2) }\nclass C { m() {} }\n", [("/1<ret>maf", "[function f(a: number, b: string) { return g(1, 2) }]"), ("/b: s<ret>mia", "[b: string]"), ("/m\\(<ret>mit", "[{ m() {} }]")]) == ""
+        }
         assert wrong("a.json", "{\"a\": [1, 2]}", [("/1<ret>mae", "[1]"), ("/\\[<ret>mae", "[\"a\": [1, 2]]")]) == ""
         let blood = "/// a\nfn f(a: u8, b: u8) -> u8 { g(a, |x| x) }\nstruct S { a: u8, b: u8 }\ntest \"t\" { f(1) }\n"
         assert wrong("a.blood", blood, [("/g<ret>maf", "[fn f(a: u8, b: u8) -> u8 { g(a, |x| x) }]"), ("/g<ret>mif", "[{ g(a, |x| x) }]"), ("/\\| x<ret>maf", "[|x| x]"), ("/b: u<ret>maa", "[b: u8]"), ("/a:<ret>maa", "[a: u8,]"), ("/g<ret>/a<ret>maa", "[a,]"),
@@ -66,6 +71,15 @@ test "brackets in strings and comments" {
             // On an opening bracket or quote, that pair.
             ("/g\\(<ret>;mim", "[a, \"x) (y\", ')']"), ("/\"x<ret><A-;>;ma\"", "[\"x) (y\"]")]) == ""
         assert wrong("a.js", "f(\"a \\\" (\", `(\u{24}{g(\")\", 1)} ]`, [2])\n", [("mmgl", "[)]"), ("/1<ret>mi(", "[\")\", 1]"), ("/1<ret>2mi(", "[\"a \\\" (\", `(\u{24}{g(\")\", 1)} ]`, [2]]"), ("/1<ret>2mim", "[g(\")\", 1)]"), ("/a<ret>mi\"", "[a \\\" (]")]) == ""
+        // In Rust, Python and TypeScript, where it's code again in `{}` in some strings.
+        assert wrong("a.rs", "fn f() { g(\")\", r#\"\")\"#, ')', 1); /* ) */ }\n", [("/1<ret>mi(", "[\")\", r#\"\")\"#, ')', 1]")]) == ""
+        assert wrong("a.py", "g(\")\", f\"({h(2, 3)}\", 1) # )\n", [("/1<ret>mi(", "[\")\", f\"({h(2, 3)}\", 1]"), ("/2<ret>mi(", "[2, 3]")]) == ""
+        assert wrong("a.ts", "g(\")\", `($${h(2, 3)}`, /\\)/, 1) // )\n", [("/1<ret>mi(", "[\")\", `($${h(2, 3)}`, /\\)/, 1]"), ("/2<ret>mi(", "[2, 3]")]) == ""
+        // In types that are templates, and in what's between tags, which isn't in quotes.
+        assert wrong("a.ts", "type T = [`a](${"$$"}{F<[1, 2]>}`, 3]\n", [("/3<ret>mi[", "[`a](${"$$"}{F<[1, 2]>}`, 3]"), ("/2<ret>mi[", "[1, 2]")]) == ""
+        for name in ["a.tsx", "a.jsx"] {
+            assert wrong(name, "function f() { return g(<b>it's (hi {h(2, 3)}</b>, 1) }\n", [("/1<ret>mi(", "[<b>it's (hi {h(2, 3)}</b>, 1]"), ("/2<ret>mi(", "[2, 3]"), ("/1<ret>mi{", "[ return g(<b>it's (hi {h(2, 3)}</b>, 1) ]")]) == ""
+        }
         // Pairs in words in a comment.
         assert wrong("a.c", "// a (b c) d\nint x;\n", [("/b<ret>mi(", "[b c]"), ("/b<ret>mdm", "[b]")]) == ""
         // It's still like that where there are mistakes, and after a change.

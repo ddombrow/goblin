@@ -1,0 +1,108 @@
+namespace tree_sitter
+
+// ---- tree-sitter-typescript external scanner (port of common/scanner.h), for typescript and tsx ----
+//
+// Added by goblin. What it has in common with JavaScript's is in scanner.blood. The other functions have the same names and
+// order as there, so the two can be compared.
+
+priv const TS_AUTOMATIC_SEMICOLON: u16 = 0
+priv const TS_TEMPLATE_CHARS: u16 = 1
+priv const TS_TERNARY_QMARK: u16 = 2
+priv const TS_HTML_COMMENT: u16 = 3
+priv const TS_LOGICAL_OR: u16 = 4
+priv const TS_ESCAPE_SEQUENCE: u16 = 5
+priv const TS_REGEX_PATTERN: u16 = 6
+priv const TS_JSX_TEXT: u16 = 7
+priv const TS_SIGNATURE_SEMICOLON: u16 = 8
+
+priv fn ts_whitespace_and_comments(mut lex: ExtLexer, src: [u8], mut scanned_comment: bool) -> bool {
+    while true {
+        while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) }
+        if lex.lookahead != '/' { return true }
+        ext_advance(mut lex, src, true)
+        if lex.lookahead == '/' {
+            ext_advance(mut lex, src, true)
+            while lex.lookahead != 0 && lex.lookahead != '\n' { ext_advance(mut lex, src, true) }
+            scanned_comment = true
+        } else if lex.lookahead == '*' {
+            ext_advance(mut lex, src, true)
+            while lex.lookahead != 0 {
+                let is_star = lex.lookahead == '*'
+                ext_advance(mut lex, src, true)
+                if is_star && lex.lookahead == '/' { ext_advance(mut lex, src, true); break }
+            }
+        } else { return false }
+    }
+    false
+}
+
+priv fn ts_automatic_semicolon(mask: u32, mut lex: ExtLexer, src: [u8], mut scanned_comment: bool) -> bool {
+    lex.result_symbol = TS_AUTOMATIC_SEMICOLON
+    ext_mark_end(mut lex)
+    while true {
+        if lex.lookahead == 0 { return true }
+        if lex.lookahead == '}' {
+            // Not in `type F = ({a}: {a: number}) => number;`, unless it's in `a ? {} : b`.
+            ext_advance(mut lex, src, true)
+            while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) }
+            return lex.lookahead != ':' || bl_has(mask, TS_LOGICAL_OR)
+        }
+        if !is_c_wspace(lex.lookahead) { return false }
+        if lex.lookahead == '\n' { break }
+        ext_advance(mut lex, src, true)
+    }
+    ext_advance(mut lex, src, true)
+    if !ts_whitespace_and_comments(mut lex, src, mut scanned_comment) { return false }
+
+    match lex.lookahead {
+        '`' | ',' | '.' | ';' | '*' | '%' | '>' | '<' | '=' | '?' | '^' | '|' | '&' | '/' | ':' => false
+        '{' => !bl_has(mask, TS_SIGNATURE_SEMICOLON)
+        // It ends a type, but not an expression, which is where there can be an operator.
+        '(' | '[' => !bl_has(mask, TS_LOGICAL_OR)
+        '+' => { ext_advance(mut lex, src, true); lex.lookahead == '+' }
+        '-' => { ext_advance(mut lex, src, true); lex.lookahead == '-' }
+        '!' => { ext_advance(mut lex, src, true); lex.lookahead != '=' }
+        // Not before `in` or `instanceof`.
+        'i' => {
+            ext_advance(mut lex, src, true)
+            if lex.lookahead != 'n' { return true }
+            ext_advance(mut lex, src, true)
+            if !is_c_walpha(lex.lookahead) { return false }
+            if !js_match_keyword_tail(mut lex, src, "stanceof") { return true }
+            is_c_walpha(lex.lookahead)
+        }
+        _ => true
+    }
+}
+
+priv fn ts_ternary_qmark(mut lex: ExtLexer, src: [u8]) -> bool {
+    while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) }
+    if lex.lookahead != '?' { return false }
+    ext_advance(mut lex, src, false)
+    if lex.lookahead == '?' || lex.lookahead == '.' { return false }
+    ext_mark_end(mut lex)
+    lex.result_symbol = TS_TERNARY_QMARK
+    // An optional argument has `?:`, maybe with space between them.
+    while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, false) }
+    if lex.lookahead == ':' || lex.lookahead == ')' || lex.lookahead == ',' { return false }
+    if lex.lookahead == '.' {
+        ext_advance(mut lex, src, false)
+        return is_c_wdigit(lex.lookahead)
+    }
+    true
+}
+
+priv fn typescript_scan(lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if bl_has(mask, TS_TEMPLATE_CHARS) { return !bl_has(mask, TS_AUTOMATIC_SEMICOLON) && js_scan_template_chars(mut lex, src) }
+    if bl_has(mask, TS_JSX_TEXT) && js_scan_jsx_text(mut lex, src) { return true }
+    if bl_has(mask, TS_AUTOMATIC_SEMICOLON) || bl_has(mask, TS_SIGNATURE_SEMICOLON) {
+        let scanned_comment = false
+        let ret = ts_automatic_semicolon(mask, mut lex, src, mut scanned_comment)
+        if !ret && !scanned_comment && bl_has(mask, TS_TERNARY_QMARK) && lex.lookahead == '?' { return ts_ternary_qmark(mut lex, src) }
+        return ret
+    }
+    if bl_has(mask, TS_TERNARY_QMARK) { return ts_ternary_qmark(mut lex, src) }
+    if bl_has(mask, TS_HTML_COMMENT) && !bl_has(mask, TS_LOGICAL_OR) && !bl_has(mask, TS_ESCAPE_SEQUENCE) && !bl_has(mask, TS_REGEX_PATTERN) { return js_scan_html_comment(mut lex, src) }
+    false
+}

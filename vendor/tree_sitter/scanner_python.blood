@@ -1,0 +1,232 @@
+namespace tree_sitter
+
+// ---- tree-sitter-python external scanner (port of src/scanner.c) ----
+//
+// Added by goblin. It follows the C closely, so the two can be compared. The state is what that writes: whether we're in a
+// string with `{}` in it, how many strings are open and a byte of flags for each, and two bytes for each level of indentation
+// but the first, which is 0.
+
+priv const PY_NEWLINE: u16 = 0
+priv const PY_INDENT: u16 = 1
+priv const PY_DEDENT: u16 = 2
+priv const PY_STRING_START: u16 = 3
+priv const PY_STRING_CONTENT: u16 = 4
+priv const PY_ESCAPE_INTERPOLATION: u16 = 5
+priv const PY_STRING_END: u16 = 6
+priv const PY_COMMENT: u16 = 7
+priv const PY_CLOSE_PAREN: u16 = 8
+priv const PY_CLOSE_BRACKET: u16 = 9
+priv const PY_CLOSE_BRACE: u16 = 10
+priv const PY_EXCEPT: u16 = 11
+
+priv const PY_SINGLE: u8 = 1
+priv const PY_DOUBLE: u8 = 2
+priv const PY_BACK: u8 = 4
+priv const PY_RAW: u8 = 8
+priv const PY_FORMAT: u8 = 16
+priv const PY_TRIPLE: u8 = 32
+priv const PY_BYTES: u8 = 64
+/// The room C has for the state. Indentation that's deeper than that is forgotten.
+priv const PY_MAX_STATE: u64 = 1024
+
+@inline
+priv fn py_end_character(flags: u8) -> u32 {
+    if flags & PY_SINGLE != 0 { '\'' } else if flags & PY_DOUBLE != 0 { '"' } else if flags & PY_BACK != 0 { '`' } else { 0 }
+}
+
+/// How many strings are open.
+@inline
+priv fn py_strings(state: Vec<u8>) -> u64 { state[1].to_u64() }
+
+@inline
+priv fn py_pop_string(mut state: Vec<u8>) {
+    let n = py_strings(state)
+    for i in n + 1..state.len() - 1 { state[i] = state[i + 1] }
+    state.truncate(state.len() - 1)
+    state[1] = (n - 1).to_u8()
+    state[0] = 0
+}
+
+/// Puts one more after the open strings, before the indentation.
+priv fn py_push_string(mut state: Vec<u8>, flags: u8) {
+    let n = py_strings(state)
+    state[0] = if flags & PY_FORMAT != 0 { 1 } else { 0 }
+    if n >= 255 { return }
+    state.push(0)
+    let i = state.len() - 1
+    while i > n + 2 { state[i] = state[i - 1]; i -= 1 }
+    state[n + 2] = flags
+    state[1] = (n + 1).to_u8()
+}
+
+priv fn python_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if state.len() < 2 { state.clear(); state.push(0); state.push(0) }
+    let error_recovery = bl_has(mask, PY_STRING_CONTENT) && bl_has(mask, PY_INDENT)
+    let within_brackets = bl_has(mask, PY_CLOSE_BRACE) || bl_has(mask, PY_CLOSE_PAREN) || bl_has(mask, PY_CLOSE_BRACKET)
+    let open = py_strings(state)
+    let flags: u8 = if open > 0 { state[open + 1] } else { 0 }
+
+    if bl_has(mask, PY_ESCAPE_INTERPOLATION) && open > 0 && (lex.lookahead == '{' || lex.lookahead == '}') && !error_recovery && flags & PY_FORMAT != 0 {
+        ext_mark_end(mut lex)
+        let brace = lex.lookahead
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == brace { return bl_accept_char(mut lex, src, PY_ESCAPE_INTERPOLATION) }
+        return false
+    }
+
+    if bl_has(mask, PY_STRING_CONTENT) && open > 0 && !error_recovery {
+        let end = py_end_character(flags)
+        let has_content = false
+        while lex.lookahead != 0 {
+            let c = lex.lookahead
+            if (c == '{' || c == '}') && flags & PY_FORMAT != 0 {
+                ext_mark_end(mut lex)
+                lex.result_symbol = PY_STRING_CONTENT
+                return has_content
+            }
+            if c == '\\' {
+                if flags & PY_RAW != 0 {
+                    ext_advance(mut lex, src, false)
+                    // Over an escaped quote, and a newline.
+                    if lex.lookahead == end || lex.lookahead == '\\' { ext_advance(mut lex, src, false) }
+                    if lex.lookahead == '\r' {
+                        ext_advance(mut lex, src, false)
+                        if lex.lookahead == '\n' { ext_advance(mut lex, src, false) }
+                    } else if lex.lookahead == '\n' { ext_advance(mut lex, src, false) }
+                    continue
+                }
+                ext_mark_end(mut lex)
+                lex.result_symbol = PY_STRING_CONTENT
+                if flags & PY_BYTES == 0 { return has_content }
+                ext_advance(mut lex, src, false)
+                // \N{...}, \uXXXX and \UXXXXXXXX mean nothing in bytes.
+                if lex.lookahead != 'N' && lex.lookahead != 'u' && lex.lookahead != 'U' { return has_content }
+                ext_advance(mut lex, src, false)
+            } else if c == end {
+                if flags & PY_TRIPLE != 0 {
+                    ext_mark_end(mut lex)
+                    ext_advance(mut lex, src, false)
+                    if lex.lookahead == end {
+                        ext_advance(mut lex, src, false)
+                        if lex.lookahead == end {
+                            if has_content { lex.result_symbol = PY_STRING_CONTENT } else {
+                                let _ = bl_accept_char(mut lex, src, PY_STRING_END)
+                                py_pop_string(mut state)
+                            }
+                            return true
+                        }
+                    }
+                    ext_mark_end(mut lex)
+                    lex.result_symbol = PY_STRING_CONTENT
+                    return true
+                }
+                if has_content { lex.result_symbol = PY_STRING_CONTENT } else {
+                    ext_advance(mut lex, src, false)
+                    py_pop_string(mut state)
+                    lex.result_symbol = PY_STRING_END
+                }
+                ext_mark_end(mut lex)
+                return true
+            } else if c == '\n' && has_content && flags & PY_TRIPLE == 0 { return false }
+            ext_advance(mut lex, src, false)
+            has_content = true
+        }
+    }
+
+    ext_mark_end(mut lex)
+
+    let found_end_of_line = false
+    let indent: u32 = 0
+    // Of the first comment, or -1.
+    let comment_indent: i64 = -1
+    while true {
+        let c = lex.lookahead
+        if c == '\n' {
+            found_end_of_line = true
+            indent = 0
+            ext_advance(mut lex, src, true)
+        } else if c == ' ' {
+            indent = (indent + 1) & 0xFFFF
+            ext_advance(mut lex, src, true)
+        } else if c == '\r' || c == 12 {
+            indent = 0
+            ext_advance(mut lex, src, true)
+        } else if c == '\t' {
+            indent = (indent + 8) & 0xFFFF
+            ext_advance(mut lex, src, true)
+        } else if c == '#' && (bl_has(mask, PY_INDENT) || bl_has(mask, PY_DEDENT) || bl_has(mask, PY_NEWLINE) || bl_has(mask, PY_EXCEPT)) {
+            // A comment after an expression, which is no reason to indent or dedent.
+            if !found_end_of_line { return false }
+            if comment_indent == -1 { comment_indent = indent.to_i64() }
+            while lex.lookahead != 0 && lex.lookahead != '\n' { ext_advance(mut lex, src, true) }
+            ext_advance(mut lex, src, true)
+            indent = 0
+        } else if c == '\\' {
+            ext_advance(mut lex, src, true)
+            if lex.lookahead == '\r' { ext_advance(mut lex, src, true) }
+            if lex.lookahead != '\n' && !lex.at_eof { return false }
+            ext_advance(mut lex, src, true)
+        } else if lex.at_eof {
+            indent = 0
+            found_end_of_line = true
+            break
+        } else { break }
+    }
+
+    if found_end_of_line {
+        let n = state.len()
+        let has_levels = n > py_strings(state) + 2
+        let current: u32 = if has_levels { state[n - 2].to_u32() | (state[n - 1].to_u32() << 8) } else { 0 }
+        if bl_has(mask, PY_INDENT) && indent > current {
+            if n < PY_MAX_STATE { state.push((indent & 0xFF).to_u8()); state.push((indent >> 8).to_u8()) }
+            lex.result_symbol = PY_INDENT
+            return true
+        }
+        let at_string = lex.lookahead == '"' || lex.lookahead == '\'' || lex.lookahead == '`'
+        if (bl_has(mask, PY_DEDENT) || (!bl_has(mask, PY_NEWLINE) && !(bl_has(mask, PY_STRING_START) && at_string) && !within_brackets))
+            && indent < current && state[0] == 0
+            // Not before all comments with the indentation of this block.
+            && comment_indent < current.to_i64() {
+            state.truncate(n - 2)
+            lex.result_symbol = PY_DEDENT
+            return true
+        }
+        if bl_has(mask, PY_NEWLINE) && !error_recovery {
+            lex.result_symbol = PY_NEWLINE
+            return true
+        }
+    }
+
+    if comment_indent == -1 && bl_has(mask, PY_STRING_START) {
+        let new: u8 = 0
+        while lex.lookahead != 0 {
+            match lex.lookahead {
+                'f' | 'F' | 't' | 'T' => new = new | PY_FORMAT
+                'r' | 'R' => new = new | PY_RAW
+                'b' | 'B' => new = new | PY_BYTES
+                'u' | 'U' => {}
+                _ => break
+            }
+            ext_advance(mut lex, src, false)
+        }
+        let quote = lex.lookahead
+        if quote == '`' || quote == '\'' || quote == '"' {
+            new = new | if quote == '`' { PY_BACK } else if quote == '"' { PY_DOUBLE } else { PY_SINGLE }
+            ext_advance(mut lex, src, false)
+            ext_mark_end(mut lex)
+            if quote != '`' && lex.lookahead == quote {
+                ext_advance(mut lex, src, false)
+                if lex.lookahead == quote {
+                    ext_advance(mut lex, src, false)
+                    ext_mark_end(mut lex)
+                    new = new | PY_TRIPLE
+                }
+            }
+            py_push_string(mut state, new)
+            lex.result_symbol = PY_STRING_START
+            return true
+        }
+    }
+    false
+}

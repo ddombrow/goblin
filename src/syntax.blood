@@ -48,7 +48,7 @@ pub struct Syntax {
     /// Finds functions, strings and the like.
     objects: tree_sitter.Query
     object_patterns: Patterns
-    priv tones: Vec<Tone>
+    priv tones: Vec<Option<Tone>>
     priv parser: tree_sitter.Parser
     priv cursor: tree_sitter.QueryCursor
     priv pieces: Vec<Piece> = []
@@ -94,8 +94,12 @@ pub fn load_syntax(dir: str, language: str) -> Option<Syntax> needs { std.sys.Fs
     let query = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.scm")?, key())?
     let errors = tree_sitter.query_new_with_key(lang, "(ERROR) @stop", key())?
     let every = tree_sitter.query_new_with_key(lang, "_ @it (ERROR) @it", key())?
-    let tones: Vec<Tone> = []
-    for i in 0..tree_sitter.query_capture_count(query) { tones.push(tone_of(lossy(tree_sitter.query_capture_name(query, tree_sitter.CaptureId.from_u32(i))))) }
+    let tones: Vec<Option<Tone>> = []
+    for i in 0..tree_sitter.query_capture_count(query) {
+        let capture = lossy(tree_sitter.query_capture_name(query, tree_sitter.CaptureId.from_u32(i)))
+        // Those with a `_` are only for the query's own use.
+        tones.push(if capture.starts_with("_") { .None } else { .Some(tone_of(capture)) })
+    }
     let objects = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.objects.scm")?, key())?
     // Grammars such as C's say which reading to prefer, for one that `f(x);` calls something and isn't a macro for a type.
     // That's only taken into account in a tree with room for it.
@@ -287,8 +291,8 @@ priv fn Syntax.stopped_at(mut x: Syntax, tree: tree_sitter.Tree, len: u64) -> Op
     if errors > 1 { last } else { .None }
 }
 
-/// The tone of each byte in `from..to`. When captures overlap the innermost wins, and then the
-/// one from the later pattern, as in Helix.
+/// The tone of each byte in `from..to`. When captures overlap the innermost wins, then one that has a colour, and then
+/// the one from the later pattern.
 pub fn Syntax.tones(mut x: Syntax, from: u64, to: u64) -> Vec<Tone> {
     if x.shown_of == .Some((from, to)) { return x.shown.clone() }
     let out: Vec<Tone> = Vec.filled<Tone>(if to > from { to - from } else { 0 }, .Plain)
@@ -305,11 +309,13 @@ pub fn Syntax.tones(mut x: Syntax, from: u64, to: u64) -> Vec<Tone> {
             let captures = tree_sitter.query_cursor_captures(x.cursor, m)
             if !tree_sitter.query_eval_text_predicates(x.query, m.pattern, captures, src, mut x.patterns) { continue }
             for c in captures {
-                let tone = x.tones[c.capture.index()]
-                if tone != .Plain { found.push((std.num.max(c.node.start_byte.to_u64() + p.from, p.shown), std.num.min(c.node.end_byte.to_u64() + p.from, p.to), m.pattern.raw_u16(), tone)) }
+                // Also if it's plain, as `b` is in the string `a${b}`.
+                if x.tones[c.capture.index()] is .Some(tone) { found.push((std.num.max(c.node.start_byte.to_u64() + p.from, p.shown), std.num.min(c.node.end_byte.to_u64() + p.from, p.to), m.pattern.raw_u16(), tone)) }
             }
         }
-        found.sort_by { l, r => (r.1 - std.num.min(r.0, r.1)).cmp(l.1 - std.num.min(l.0, l.1)).then(l.2.cmp(r.2)) }
+        // On the same piece, though, a colour wins from a plain name, whichever comes later. In Helix the later one wins, but
+        // then methods in Blood and constants as arguments in C have no colour.
+        found.sort_by { l, r => (r.1 - std.num.min(r.0, r.1)).cmp(l.1 - std.num.min(l.0, l.1)).then((l.3 != .Plain).cmp(r.3 != .Plain)).then(l.2.cmp(r.2)) }
         for (start, end, _, tone) in found {
             for at in std.num.max(start, from)..std.num.max(std.num.min(end, to), std.num.max(start, from)) { out[at - from] = tone }
         }

@@ -54,55 +54,47 @@ pub enum ScannerKind {
     None,
     JavaScript,
     Blood,
+    Rust,
+    Python,
+    TypeScript,
 }
 
-@derive(Copy)
+/// `state` is what the scanner remembers from one token to the next, for those that do.
 pub struct ExtScanner {
     priv kind: ScannerKind,
+    priv state: Vec<u8> = [],
 }
 
 pub fn ext_scanner_for_lang(lang: Language) -> ExtScanner {
     if lang.external_token_count == 0 {
         return ExtScanner { kind: .None }
     }
-    if lang_name_eq(lang, "javascript") {
-        return ExtScanner { kind: .JavaScript }
-    }
-    if lang_name_eq(lang, "blood") {
-        return ExtScanner { kind: .Blood }
+    let kinds: [(str, ScannerKind); 6] = [("javascript", .JavaScript), ("blood", .Blood), ("rust", .Rust), ("python", .Python), ("typescript", .TypeScript), ("tsx", .TypeScript)]
+    for (name, kind) in kinds {
+        if lang_name_eq(lang, name) { return ExtScanner { kind } }
     }
     ExtScanner { kind: .None }
 }
 
 pub fn ext_scanner_is_supported(lang: Language) -> bool {
-    if lang.external_token_count == 0 {
-        return true
-    }
-    lang_name_eq(lang, "javascript") || lang_name_eq(lang, "blood")
+    lang.external_token_count == 0 || !(ext_scanner_for_lang(lang).kind is .None)
 }
 
 @inline
-pub fn ext_scanner_reset(mut _s: ExtScanner) {
-    ()
+pub fn ext_scanner_reset(mut s: ExtScanner) {
+    s.state.clear()
 }
 
 @inline
 pub fn ext_scanner_serialize(s: ExtScanner, mut buf: Vec<u8>) {
     buf.clear()
-    match s.kind {
-        .None => { () },
-        .JavaScript => { () },
-        .Blood => { () },
-    }
+    if s.state.len() > 0 { buf.push_bytes(s.state) }
 }
 
 @inline
-pub fn ext_scanner_deserialize(mut s: ExtScanner, _bytes: [u8]) {
-    match s.kind {
-        .None => { () },
-        .JavaScript => { () },
-        .Blood => { () },
-    }
+pub fn ext_scanner_deserialize(mut s: ExtScanner, bytes: [u8]) {
+    s.state.clear()
+    if bytes.len() > 0 { s.state.push_bytes(bytes) }
 }
 
 @inline
@@ -564,5 +556,8 @@ pub fn ext_scanner_scan(
         .None => false,
         .JavaScript => js_scan(lang, ext_lex_state, mut lex, src),
         .Blood => blood_scan(lang, ext_lex_state, mut lex, src),
+        .Rust => rust_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .Python => python_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .TypeScript => typescript_scan(lang, ext_lex_state, mut lex, src),
     }
 }

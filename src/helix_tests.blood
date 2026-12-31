@@ -188,7 +188,7 @@ test "helix commands/insert.rs:220 :lang go<ret>i<ret>" { helix_case("//go:gener
 test "helix commands/insert.rs:236 :lang rust<ret>I<ret>" { helix_case("// Hello world!#[|\n]#\n", ":lang rust<ret>I<ret>", "\n#[/|]#/ Hello world!\n") }
 test "helix commands/insert.rs:250 :lang rust<ret>i<ret>" { helix_case("// Hello world!\n// #[|\n]#\n", ":lang rust<ret>i<ret>", "// Hello world!\n//\n// #[|\n]#\n") }
 test "helix commands/insert.rs:315 :lang bash<ret>i<ret>" { helix_case("#!/bin/sh#[|\n]#", ":lang bash<ret>i<ret>", "#!/bin/sh\n#[|\n]#") }
-@skip("needs a grammar for Python")
+@skip("needs to ask the grammar if it's in a string")
 test "helix commands/insert.rs:323 :lang python<ret>i<ret>" { helix_case("s = \"\"\"\n# Title#[|\n]#\"\"\"\n", ":lang python<ret>i<ret>", "s = \"\"\"\n# Title\n#[|\n]#\"\"\"\n") }
 test "helix commands/insert.rs:335 :lang markdown<ret>O" { helix_case("Helix #[is|]# cool", ":lang markdown<ret>O", "#[\n|]#\nHelix is cool\n") }
 test "helix commands/insert.rs:361 :lang markdown<ret>Oarch" { helix_case("I use\nb#[t|]#w.\n", ":lang markdown<ret>Oarch", "I use\narch#[\n|]#\nbtw.\n") }
