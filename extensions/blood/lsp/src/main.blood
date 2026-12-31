@@ -2,10 +2,10 @@
 namespace lsp
 
 /// What a question to the server was about.
-@derive(Copy, Eq) priv enum About { Initialize, Definition, Hover }
+@derive(Copy, Eq) priv enum About { Initialize, Definition, Hover, Complete, Detail { item: u64 } }
 
 /// `until` is how long it's asked again if the server is busy.
-priv struct Waiting { id: u64, about: About, ask: u64, method: str, params: str, until: u64 }
+priv struct Waiting { id: u64, about: About, ask: u64, method: str, params: str, until: u64, version: u64 }
 
 /// What a server says when the project changed under it while it was looking, as while it's still reading that, or when it
 /// had to stop for something else. It's no fault of the question.
@@ -44,6 +44,10 @@ priv struct Client {
     last: u64 = 0
     /// Our number for each question, and goblin's, or 0.
     waiting: Vec<Waiting> = []
+    /// Whether it can say more about what it completes with, and what it had for goblin's question `offered_for`.
+    can_detail: bool = false
+    offered: Vec<std.json.Value> = []
+    offered_for: u64 = 0
 }
 
 pub fn main() -> u8 {
@@ -80,6 +84,8 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             }
             .Bytes { data } => { c.got.push_bytes(data); c.read() }
             .Ask { id, name, at } => c.asked(id, name, at)
+            .Complete { id, at, character } => c.complete(id, at, character)
+            .Detail { id, item } => c.detail(id, item)
         }
     }
 }
@@ -128,13 +134,26 @@ priv fn Client.request(mut c: Client, about: About, ask: u64, method: str, param
 
 priv fn Client.request_until(mut c: Client, until: u64, about: About, ask: u64, method: str, params: str) needs { std.sys.Stdio } {
     c.last += 1
-    c.waiting.push(Waiting { id: c.last, about, ask, method: method.clone(), params: params.clone(), until })
+    c.waiting.push(Waiting { id: c.last, about, ask, method: method.clone(), params: params.clone(), until, version: c.version() })
     c.send("{\"jsonrpc\":\"2.0\",\"id\":${c.last},\"method\":\"$method\",\"params\":$params}")
+}
+
+/// The version of the file you're in.
+priv fn Client.version(c: Client) -> u64 { if c.index(c.front) is .Some(i) { c.files[i].version } else { 0 } }
+
+/// Forgets the questions of one kind, as only the last one matters.
+priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
+    let rest: Vec<Waiting> = []
+    for w in std.mem.replace(mut c.waiting, []) {
+        let is_typing = w.about is .Complete || w.about is .Detail { .. }
+        if w.about is .Initialize || is_typing != typing { rest.push(w.clone()) } else { c.notify("$$/cancelRequest", "{\"id\":${w.id}}") }
+    }
+    c.waiting = move rest
 }
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
@@ -167,13 +186,24 @@ priv fn Client.position(c: Client, i: u64, at: u64) -> str {
 
 priv fn Client.asked(mut c: Client, id: u64, name: str, at: u64) needs { std.sys.Stdio } {
     let .Some(i) = c.index(c.front) else { return }
-    // It's the last question that matters.
-    let rest: Vec<Waiting> = []
-    for w in std.mem.replace(mut c.waiting, []) { if w.ask == 0 { rest.push(w.clone()) } else { c.notify("$$/cancelRequest", "{\"id\":${w.id}}") } }
-    c.waiting = move rest
+    c.forget(false)
     if !c.is_ready { c.link.say(id, if c.has_run { "the language server isn't ready yet, or has stopped" } else { "there's no language server running" }); return }
     let params = "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)}}"
     if name == "definition" { c.request(.Definition, id, "textDocument/definition", params) } else { c.request(.Hover, id, "textDocument/hover", params) }
+}
+
+priv fn Client.complete(mut c: Client, id: u64, at: u64, character: str) needs { std.sys.Stdio } {
+    let .Some(i) = c.index(c.front) else { return }
+    c.forget(true)
+    if !c.is_ready { return }
+    let why = if character == "" { "{\"triggerKind\":1}" } else { "{\"triggerKind\":2,\"triggerCharacter\":${quoted(character)}}" }
+    c.request(.Complete, id, "textDocument/completion", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)},\"context\":$why}")
+}
+
+priv fn Client.detail(mut c: Client, id: u64, item: u64) needs { std.sys.Stdio } {
+    if id != c.offered_for || item >= c.offered.len() || !c.is_ready { return }
+    let v = c.offered[item].clone()
+    if c.can_detail { c.request(.Detail { item }, id, "completionItem/resolve", v.encode()) } else { c.tell_detail(id, item, v) }
 }
 
 // Hearing from it.
@@ -220,6 +250,13 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
             c.waiting.retain { w => w.id != mine }
             if v.get_view("error") is .Some(e) {
                 let code = if e.get_view("code") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+                if about is .Detail { item } { if ask == c.offered_for && item < c.offered.len() { let v = c.offered[item].clone(); c.tell_detail(ask, item, v) }; return }
+                if about is .Complete {
+                    // With other text since, it's for goblin to ask again. What's wrong otherwise is of no interest to who's typing.
+                    let is_busy = code == MODIFIED || code == CANCELLED
+                    if is_busy && c.version() == w.version && std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.offer(ask, !is_busy, c.in_bytes, []) }
+                    return
+                }
                 if code == MODIFIED || code == CANCELLED {
                     if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
                     return
@@ -259,11 +296,19 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if r.get_view("capabilities") is .Some(can) {
                 c.in_bytes = text_at(can, "positionEncoding") == "utf-8"
                 if can.get_view("textDocumentSync") is .Some(sync) { c.takes_changes = (sync.as_u64() ?? number_at(sync, "change")) == 2 }
+                if can.get_view("completionProvider") is .Some(how) {
+                    c.can_detail = how.get_view("resolveProvider") is .Some(x) && x.as_bool() == .Some(true)
+                    let (characters, i) = (Vec.new<str>(), 0u64)
+                    if how.get_view("triggerCharacters") is .Some(list) { while list.at_view(i) is .Some(x) { characters.push(x.as_str() ?? ""); i += 1 } }
+                    c.link.completes(characters)
+                }
             }
             c.notify("initialized", "{}")
             c.is_ready = true
             for i in 0..c.files.len() { c.open(i) }
         }
+        .Complete => c.offer(ask, r)
+        .Detail { item } => c.tell_detail(ask, item, r)
         .Definition => {
             // One place, a list of them, or a list of links to them.
             let one = r.at(0) ?? r.clone()
@@ -278,6 +323,59 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
         }
     }
 }
+
+/// Offers what the server has, in the order it wants.
+priv fn Client.offer(mut c: Client, ask: u64, r: std.json.Value) needs { std.sys.Stdio } {
+    // A list, or something with one.
+    let is_part = r.get_view("isIncomplete") is .Some(x) && x.as_bool() == .Some(true)
+    if r.get_view("items") is .Some(list) { c.offer_all(ask, list, is_part) } else { c.offer_all(ask, r, is_part) }
+}
+
+priv fn Client.offer_all(mut c: Client, ask: u64, all: std.json.Value, is_part: bool) needs { std.sys.Stdio } {
+    let sorted: Vec<(str, u64)> = []
+    while all.at_view(sorted.len()) is .Some(x) { let by = text_at(x, "sortText"); sorted.push((if by == "" { text_at(x, "label") } else { by }, sorted.len())) }
+    sorted.sort_by { x, y => x.cmp(y) }
+    c.offered = []
+    c.offered_for = ask
+    let out: Vec<goblin_api.Item> = []
+    for (_, i) in sorted {
+        let .Some(x) = all.at_view(i) else { continue }
+        let label = text_at(x, "label")
+        let name = text_at(x, "filterText")
+        let item = goblin_api.Item { label: label.trim().clone(), kind: kind_of(number_at(x, "kind")), name: if name == "" { label.trim().clone() } else { name }, text: text_at(x, "insertText") }
+        if x.get_view("textEdit") is .Some(edit) {
+            item.text = text_at(edit, "newText")
+            if edit.get_view("range") is .Some(range) { item.range = .Some(ends_of(range)) }
+        } else if item.text == "" { item.text = label }
+        out.push(move item)
+        c.offered.push(x.to_owned())
+    }
+    c.link.offer(ask, !is_part, c.in_bytes, out)
+}
+
+/// Where a range starts and ends, each a line and a column.
+priv fn ends_of(range: std.json.Value) -> ((u64, u64), (u64, u64)) {
+    let ends: Vec<(u64, u64)> = []
+    for key in ["start", "end"] { ends.push(if range.get_view(key) is .Some(x) { (number_at(x, "line"), number_at(x, "character")) } else { (0, 0) }) }
+    (ends[0], ends[1])
+}
+
+priv fn Client.tell_detail(mut c: Client, ask: u64, item: u64, v: std.json.Value) needs { std.sys.Stdio } {
+    let said = if v.get_view("documentation") is .Some(x) { without_fences(said_in(x)) } else { "" }
+    let what = text_at(v, "detail")
+    let changes: Vec<goblin_api.Change> = []
+    if v.get_view("additionalTextEdits") is .Some(list) {
+        while list.at_view(changes.len()) is .Some(x) {
+            let (from, to) = if x.get_view("range") is .Some(range) { ends_of(range) } else { ((0u64, 0u64), (0u64, 0u64)) }
+            changes.push(goblin_api.Change { from, to, text: text_at(x, "newText") })
+        }
+    }
+    c.link.detail(ask, item, "$what${if what != "" && said != "" { "\n\n" } else { "" }}$said", c.in_bytes, changes)
+}
+
+/// The kinds of things to complete with, as Helix calls them.
+priv const KINDS: [str; 26] = ["", "text", "method", "function", "constructor", "field", "variable", "class", "interface", "module", "property", "unit", "value", "enum", "keyword", "snippet", "color", "file", "reference", "folder", "enum-member", "constant", "struct", "event", "operator", "type-param"]
+priv fn kind_of(n: u64) -> str { if n < KINDS.len() { KINDS[n].clone() } else { "" } }
 
 /// Some send Markdown whatever they're asked for. What it says is clear without the lines around code,
 /// and with one empty line where there were several.

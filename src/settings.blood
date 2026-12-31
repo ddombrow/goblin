@@ -30,6 +30,8 @@ pub struct Settings {
     pub languages: Vec<Customised> = []
     /// Whether a new line after a comment is one too.
     pub continue_comments: bool = true
+    /// Whether completions are offered without being asked for.
+    pub auto_completion: bool = true
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -46,6 +48,7 @@ pub fn read_settings(text: str) -> Settings {
                     if is_theme(v) { s.theme = v.clone() } else { s.problems.push("theme: there's no '$v', only ${theme_names()}") }
                 } else { s.problems.push("theme: it has to be a name in quotes") }
                 "continue-comments" => if x.value is .Bool { v } { s.continue_comments = v } else { s.problems.push("continue-comments: it has to be true or false") }
+                "auto-completion" => if x.value is .Bool { v } { s.auto_completion = v } else { s.problems.push("auto-completion: it has to be true or false") }
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
                     for l in entries { s.languages.push(read_language(l.key, l.value, mut s.problems)) }

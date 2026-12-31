@@ -23,6 +23,11 @@ priv const FOR_KEY: str = "the settings"
 
 /// Something typed.
 pub fn Editor.input(mut e: Editor, x: Input) {
+    // What the list did to the text is noted instead of the keys for it.
+    match x {
+        .Key { key } => if e.completion_key(key) { return }
+        .Paste { .. } => { let _ = e.completion_key(Key { name: "paste", text: "" }) }
+    }
     if e.recording.len() > 0 { e.recording[0].typed.push(x.clone()) }
     e.take(x)
 }
@@ -34,12 +39,14 @@ pub fn Editor.paste_text(mut e: Editor, text: str) { e.input(.Paste { text: text
 priv fn Editor.take(mut e: Editor, x: Input) {
     if x is .Key { key } { if e.popup_key(key) { return } }
     e.popup = .None
+    let was_inserting = e.mode == .Insert
     let inserting = e.mode == .Insert && e.prompt is .None && e.picker is .None
     e.is_new_insert = false
     match x {
         .Key { key } => e.press(key)
         .Paste { text } => e.put_text(text)
     }
+    e.after_typing(x, was_inserting)
     // A key that opens something is no part of the insert, as `.` would open it again.
     if e.requests.any({ r => r is .Pick { .. } || r is .PickCommand { .. } || r is .Open { .. } }) { return }
     if inserting && !e.is_new_insert { e.last_insert.typed.push(x.clone()) }

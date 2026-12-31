@@ -42,6 +42,7 @@ pub struct Editor {
     pub picker: Option<Picker> = .None
     pub last_picker: Option<Picker> = .None
     pub popup: Option<Popup> = .None
+    pub completing: Completing = Completing {}
     pub requests: Vec<Request> = []
     /// What a language server found wrong, in order.
     pub problems: Vec<Problem> = []
@@ -355,6 +356,7 @@ pub fn Editor.leave_all(mut e: Editor) {
     if e.prompt is .Some(_) { e.go_back(); e.stop_asking(); e.prompt = .None }
     e.picker = .None
     e.popup = .None
+    e.end_completion()
     e.stop_waiting()
     e.let_go()
     e.is_sticky = false
@@ -539,6 +541,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PickText => { let register = e.search_register(); e.requests.push(.Pick { what: .Text { dir: ".", register } }) }
         .Definition => e.requests.push(.AskServer { what: "definition" })
         .Hover => e.requests.push(.AskServer { what: "hover" })
+        .Complete => e.complete()
         .NextProblem => e.go_to_problem(n, false)
         .PrevProblem => e.go_to_problem(n, true)
         .PickCommand => e.requests.push(.PickCommand { count: e.count, register: e.register.clone() })

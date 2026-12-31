@@ -76,6 +76,11 @@ and the one before, `gd` to where something is defined, and `space k` says what 
 `go.mod`, its `Cargo.lock` or `Cargo.toml`, or else its `.git`, and it knows what isn't saved in all your open files.
 It's stopped when you close the last of them.
 
+While you type, a list of what can come next opens after a short pause, or at once after a `.` and the like, and
+`Ctrl-x` asks for it. `Tab` and `Shift-Tab` go through it and put each entry into the text to look at. Typing on or
+`Enter` keeps it, and `Ctrl-c` takes it out again. If it needs an import, that's added too. `auto-completion = false` in
+the settings leaves only `Ctrl-x`.
+
 The protocol is in an extension (`extensions/blood/lsp`), which is confined like the others: goblin starts the server and
 passes on what they say to each other. The server itself isn't confined, and may do whatever you may.
 
@@ -188,6 +193,7 @@ is wrong, goblin says what and uses the rest. goblin never reads settings from a
 ```toml
 theme = "forest"
 continue-comments = true                            # Enter, `o` and `O` in a comment start another
+auto-completion = true                              # offer completions while you type, if there's a language server
 
 [keys.normal]
 C-s = ":w"                                          # what you'd type after `:`, plugins' commands too

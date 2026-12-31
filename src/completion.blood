@@ -1,0 +1,417 @@
+/// Completing what's being typed, with what a language server knows. A letter never waits for that: goblin asks after a short
+/// pause, and what's typed meanwhile only narrows the list. As in Helix, Tab puts an entry into the text to look at, anything
+/// typed after that keeps it, and `Ctrl-c` takes it out again. Unlike there, `Ctrl-u` and `Ctrl-d` don't scroll the list.
+///
+/// For `.` and macros an entry counts as what it did to the text, so they need no server.
+namespace goblin
+
+/// How long to wait for another letter before asking, as in Helix.
+priv const PAUSE_NS: u64 = 250000000
+/// How many letters there have to be to ask without being told to.
+priv const ENOUGH: u64 = 2
+priv const MOST_SHOWN: u64 = 10
+/// Words longer than this aren't completed.
+priv const MOST_WORD: u64 = 256
+/// The columns for what's said of an entry: the fewest that are of use, and the most.
+priv const FEWEST_BESIDE: u64 = 24
+priv const MOST_BESIDE: u64 = 64
+
+/// When to ask, and the character it's for if that's one the server waits for.
+pub struct Wanted { at: u64, trigger: str = "", by_hand: bool = false }
+
+/// The text at some point of an insert, to go back to.
+priv struct Kept { root: u32, selection: Selection, changed: Vec<Span>, pending: Option<(u32, Selection)> }
+
+/// What was asked: about the text then, with the cursor at `at` in a word that starts at `start`.
+pub struct Question { id: u64, start: u64, at: u64, by_hand: bool, kept: Kept }
+
+/// Replaces what's from one place up to another, as they were when it was asked.
+pub struct Change { from: u64, to: u64, text: str }
+
+/// An entry. Without a `change` its text replaces the word.
+pub struct Item { label: str, kind: str, text: str, change: Option<(u64, u64)> = .None }
+
+/// What a server says about an entry once it's asked: some text, and changes elsewhere, such as an import.
+priv struct Detail { item: u64, text: str, more: Vec<Change> }
+
+pub struct Completion {
+    question: Question
+    items: Vec<Item>
+    /// What typed letters are compared with, for each of them.
+    names: Vec<str>
+    /// Those that fit, best first, and which of them is in the text.
+    found: Vec<u64> = []
+    chosen: Option<u64> = .None
+    top: u64 = 0
+    /// Before one was put in.
+    typed: Option<Kept> = .None
+    /// Whether these are all. Otherwise more letters may bring others.
+    is_whole: bool
+    detail: Option<Detail> = .None
+    /// The last one that was asked about.
+    asked_about: Option<u64> = .None
+}
+
+/// An entry that was taken before its changes elsewhere were known. `root` is the text before it, in `age`.
+priv struct Late { id: u64, item: u64, at: u64, root: u32, age: u64, is_asked: bool }
+
+pub struct Completing {
+    /// What the server for this file wants to be asked after, if there is one that completes.
+    pub triggers: Option<Vec<str>> = .None
+    wanted: Option<Wanted> = .None
+    question: Option<Question> = .None
+    pub list: Option<Completion> = .None
+    late: Option<Late> = .None
+}
+
+priv fn Editor.keep_text(e: Editor) -> Kept { Kept { root: e.root, selection: e.selection.clone(), changed: e.changed.clone(), pending: e.pending.clone() } }
+
+priv fn Editor.go_back_to(mut e: Editor, k: Kept) {
+    e.root = k.root
+    e.selection = k.selection.clone()
+    e.changed = k.changed.clone()
+    e.pending = k.pending.clone()
+}
+
+priv fn Editor.cursor_at(e: Editor) -> u64 { e.selection.main().cursor(e.store, e.root) }
+
+/// The start of the word that ends at `at`.
+priv fn Editor.word_start(e: Editor, at: u64) -> u64 {
+    let from = std.num.max(e.store.line_start(e.root, e.store.line_of(e.root, at)), at - std.num.min(at, MOST_WORD))
+    let b = e.store.slice(e.root, from, at)
+    let i = b.len()
+    while i > 0 {
+        let k = i - 1
+        while k > 0 && b[k] & 0xC0 == 0x80 { k -= 1 }
+        if !is_word(decode(b[k..i]).code) { break }
+        i = k
+    }
+    from + i
+}
+
+/// Stops completing. What was put into the text stays.
+pub fn Editor.end_completion(mut e: Editor) {
+    e.completing.wanted = .None
+    e.completing.question = .None
+    e.completing.list = .None
+}
+
+/// For `C-x`.
+pub fn Editor.complete(mut e: Editor) {
+    // In a macro and for `.` there's the text that came of it.
+    if e.mode != .Insert || e.is_in_macro() { return }
+    if e.completing.triggers is .None { e.complain("there's no language server that completes here"); return }
+    e.end_completion()
+    e.completing.wanted = .Some(Wanted { at: 0, by_hand: true })
+}
+
+/// Asks soon if there's something to complete at the cursor, or at once after a character the server waits for.
+priv fn Editor.want_completion(mut e: Editor, only_triggers: bool) {
+    let .Some(triggers) = e.completing.triggers.clone() else { return }
+    if !e.settings.auto_completion { return }
+    let at = e.cursor_at()
+    let before = lossy(e.store.slice(e.root, at - std.num.min(at, 8), at))
+    for t in triggers { if t != "" && before.ends_with(t) { e.completing.wanted = .Some(Wanted { at: 0, trigger: t.clone() }); return } }
+    if only_triggers { return }
+    let word = lossy(e.store.slice(e.root, e.word_start(at), at))
+    let n = 0u64
+    for _ in word.chars() { n += 1 }
+    if n >= ENOUGH { e.completing.wanted = .Some(Wanted { at: std.perf.now_ns() + PAUSE_NS }) }
+}
+
+/// Has the list take a key, if it's for that. One that isn't keeps what was put in.
+pub fn Editor.completion_key(mut e: Editor, k: Key) -> bool {
+    let .Some(c) = e.completing.list else { return false }
+    let is_chosen = c.chosen is .Some(_)
+    match k.name {
+        "tab" | "down" | "C-n" => { e.choose_item(false); true }
+        "S-tab" | "up" | "C-p" => { e.choose_item(true); true }
+        "C-x" => true
+        "ret" if is_chosen => { e.take_item(); true }
+        "C-c" => {
+            if e.completing.list is .Some(c) && c.typed is .Some(k) { e.go_back_to(k) }
+            e.end_completion()
+            true
+        }
+        _ => { if is_chosen { e.take_item() }; false }
+    }
+}
+
+/// Sees to completion after `x` was done, if that was in insert mode.
+pub fn Editor.after_typing(mut e: Editor, x: Input, was_inserting: bool) {
+    if e.completing.triggers is .None { return }
+    if e.mode != .Insert || e.is_waiting() || e.is_in_macro() { e.end_completion(); return }
+    // It may be the start of a longer key.
+    if e.prefix != "" || e.held.len() > 0 { return }
+    if !was_inserting { e.end_completion(); e.want_completion(false); return }
+    let .Key { key } = x else { e.end_completion(); return }
+    // This key was for that.
+    if e.completing.wanted is .Some(w) && w.by_hand { return }
+    let is_back = key.name == "backspace" || key.name == "S-backspace" || key.name == "C-h"
+    if key.text == "" && !is_back { e.end_completion(); return }
+    e.completing.wanted = .None
+    let at = e.cursor_at()
+    let start = e.word_start(at)
+    let (from, was_empty): (Option<u64>, bool) = (.None, false)
+    if e.completing.list is .Some(c) { from = .Some(c.question.start); was_empty = c.question.at == c.question.start }
+        else if e.completing.question is .Some(q) { from = .Some(q.start); was_empty = q.at == q.start }
+    if from is .Some(s) {
+        // Still in the word it was about. If all of that is deleted there's nothing to complete, unless there wasn't a letter then.
+        if s == start && (at > start || (is_back && was_empty)) {
+            e.narrow()
+            if e.completing.list is .Some(c) {
+                if c.found.len() > 0 {
+                    if !c.is_whole { e.completing.wanted = .Some(Wanted { at: 0 }) }
+                    return
+                }
+            } else { return }
+        }
+        e.end_completion()
+    }
+    if !is_back { e.want_completion(false) }
+}
+
+/// Finds the entries that fit what's typed of the word. Those that start with it come first, and of these the ones
+/// with the same capitals.
+priv fn Editor.narrow(mut e: Editor) {
+    let at = e.cursor_at()
+    let .Some(c) = std.mem.replace(mut e.completing.list, .None) else { return }
+    let typed = if at > c.question.start { lossy(e.store.slice(e.root, c.question.start, at)) } else { "" }
+    c.found = []
+    c.chosen = .None
+    c.top = 0
+    if typed == "" { for i in 0..c.items.len() { c.found.push(i) } } else {
+        let low = typed.lower()
+        let others: Vec<u64> = []
+        let m = fuzzy.Matcher.new(.Insensitive)
+        // The server's order is by what's likely, which says more than their length, so that's kept among equals.
+        let first: Vec<u64> = []
+        for r in m.rank_lines(typed, c.names, 0, .Fuzzy) { if c.names[r.index].lower().starts_with(low) { first.push(r.index) } else { others.push(r.index) } }
+        first.sort_by { x, y => (!c.names[x].starts_with(typed), x).cmp((!c.names[y].starts_with(typed), y)) }
+        // Not a list of only what's there already.
+        if first.len() == 1 && others.len() == 0 && c.items[first[0]].text == typed && !c.question.by_hand { first = [] }
+        for i in first { c.found.push(i) }
+        for i in others { c.found.push(i) }
+    }
+    e.completing.list = .Some(move c)
+}
+
+/// Notes what is about to be asked, as number `id`.
+pub fn Editor.ask_completion(mut e: Editor, id: u64) -> Option<(u64, str)> {
+    let .Some(w) = std.mem.replace(mut e.completing.wanted, .None) else { return .None }
+    if e.mode != .Insert || e.is_waiting() { return .None }
+    let at = e.cursor_at()
+    e.completing.question = .Some(Question { id, start: e.word_start(at), at, by_hand: w.by_hand, kept: e.keep_text() })
+    .Some((at, w.trigger))
+}
+
+/// Shows what the server has for question `id`.
+pub fn Editor.offer(mut e: Editor, id: u64, items: Vec<Item>, names: Vec<str>, is_whole: bool) {
+    if e.completing.question is .None || (e.completing.question is .Some(q) && q.id != id) { return }
+    let .Some(question) = std.mem.replace(mut e.completing.question, .None) else { return }
+    if e.mode != .Insert { return }
+    let (at, was_at, by_hand) = (e.cursor_at(), question.at, question.by_hand)
+    if items.len() > 0 {
+        e.completing.list = .Some(Completion { question: move question, items: items.clone(), names: names.clone(), is_whole })
+        e.narrow()
+        if e.completing.list is .Some(c) && c.found.len() > 0 {
+            if !is_whole && at != was_at { e.completing.wanted = .Some(Wanted { at: 0 }) }
+            return
+        }
+        e.completing.list = .None
+    }
+    // It may have more for what was typed since.
+    if !is_whole && at != was_at { e.completing.wanted = .Some(Wanted { at: 0, by_hand }) } else {
+        e.completing.list = .None
+        if by_hand { e.say("nothing to complete here") }
+    }
+}
+
+/// Puts the next entry into the text, or the one before, and goes round at the ends.
+priv fn Editor.choose_item(mut e: Editor, back: bool) {
+    // Another list would be for the text without it.
+    e.completing.wanted = .None
+    e.completing.question = .None
+    let .Some(c) = std.mem.replace(mut e.completing.list, .None) else { return }
+    if c.typed is .None { c.typed = .Some(e.keep_text()) }
+    let n = c.found.len()
+    let i = match c.chosen { .None => if back { n - 1 } else { 0 }, .Some(k) => (k + if back { n - 1 } else { 1 }) % n }
+    c.chosen = .Some(i)
+    c.top = std.num.min(c.top, i)
+    if i >= c.top + MOST_SHOWN { c.top = i + 1 - MOST_SHOWN }
+    let extra = if c.typed is .Some(t) { e.typed_since(c.question, t) } else { "" }
+    e.go_back_to(c.question.kept)
+    e.put_in(c.question, c.items[c.found[i]], extra)
+    e.completing.list = .Some(move c)
+}
+
+/// Puts an entry in at every cursor that has the same before it, in the text that was asked about. `extra` is what was typed
+/// since, for the other cursors.
+priv fn Editor.put_in(mut e: Editor, q: Question, item: Item, extra: str) {
+    let at = q.at
+    let (from, to) = item.change ?? (q.start, at)
+    let text = std.bytes.of_str(if e.crlf { item.text.replace("\r\n", "\n").replace("\n", "\r\n") } else { item.text.clone() })
+    let (before, after) = (e.store.slice(e.root, from, at), e.store.slice(e.root, at, to))
+    let len = e.store.len(e.root)
+    let edits: Vec<Edit> = []
+    let last = 0u64
+    for r in e.selection.ranges {
+        let here = r.cursor(e.store, e.root)
+        let (back, on) = (before.len(), after.len())
+        if here < last + back || e.store.slice(e.root, here - back, here) != before {
+            // What was typed there stays.
+            if here >= last && extra != "" { edits.push(Edit { from: here, to: here, text: std.bytes.of_str(extra) }) }
+            continue
+        }
+        edits.push(Edit { from: here - back, to: here, text: text.clone() })
+        last = here
+        if on > 0 && here + on <= len && e.store.slice(e.root, here, here + on) == after { edits.push(Edit { from: here, to: here + on, text: [] }); last = here + on }
+    }
+    e.apply(edits, .None)
+}
+
+/// What was typed between the question and `t`, if it's only that.
+priv fn Editor.typed_since(e: Editor, q: Question, t: Kept) -> str {
+    let at = t.selection.main().cursor(e.store, t.root)
+    if at <= q.at || t.selection.ranges.len() < 2 { return "" }
+    let first = t.selection.ranges[0].cursor(e.store, t.root)
+    let was = q.kept.selection.ranges[0].cursor(e.store, q.kept.root)
+    if first > was { lossy(e.store.slice(t.root, was, first)) } else { "" }
+}
+
+/// Keeps the entry that's in the text. It's one step to undo.
+priv fn Editor.take_item(mut e: Editor) {
+    let .Some(c) = std.mem.replace(mut e.completing.list, .None) else { return }
+    let .Some(i) = c.chosen else { return }
+    let .Some(typed) = c.typed.clone() else { return }
+    let index = c.found[i]
+    let item = c.items[index]
+    let (from, to) = item.change ?? (c.question.start, c.question.at)
+    // For `.` and macros: what there was goes, and the text comes.
+    let cursor = typed.selection.main().cursor(e.store, typed.root)
+    let same: Vec<Input> = []
+    for _ in 0..graphemes(e.store.slice(typed.root, std.num.min(from, cursor), cursor)) { same.push(.Key { key: named_key("backspace") }) }
+    for _ in 0..graphemes(e.store.slice(c.question.kept.root, c.question.at, to)) { same.push(.Key { key: named_key("del") }) }
+    if item.text != "" { same.push(.Paste { text: item.text.replace("\r\n", "\n") }) }
+    for x in same {
+        if e.recording.len() > 0 { e.recording[0].typed.push(x.clone()) }
+        e.last_insert.typed.push(x.clone())
+    }
+    // What was typed before is a step by itself.
+    let extra = e.typed_since(c.question, typed)
+    e.go_back_to(c.question.kept)
+    e.commit()
+    let (root, age) = (e.root, e.age)
+    e.put_in(c.question, item, extra)
+    e.end_completion()
+    e.completing.late = .Some(Late { id: c.question.id, item: index, at: from, root, age, is_asked: c.asked_about == .Some(index) })
+    if c.detail is .Some(d) && d.item == index { e.change_elsewhere(d.more) }
+    e.want_completion(true)
+}
+
+priv fn graphemes(b: [u8]) -> u64 {
+    let (n, i) = (0u64, 0u64)
+    while i < b.len() { i = std.text.next_grapheme_bytes(b, i); n += 1 }
+    n
+}
+
+/// What to ask about an entry, if there's one that isn't known: the question's number and its own.
+pub fn Editor.ask_detail(mut e: Editor) -> Option<(u64, u64)> {
+    if std.mem.replace(mut e.completing.late, .None) is .Some(l) {
+        let what: Option<(u64, u64)> = .None
+        if !l.is_asked { what = .Some((l.id, l.item)) }
+        l.is_asked = true
+        e.completing.late = .Some(move l)
+        if what is .Some(_) { return what }
+    }
+    let .Some(c) = std.mem.replace(mut e.completing.list, .None) else { return .None }
+    let what: Option<(u64, u64)> = .None
+    if c.chosen is .Some(i) && c.asked_about != .Some(c.found[i]) { c.asked_about = .Some(c.found[i]); what = .Some((c.question.id, c.found[i])) }
+    e.completing.list = .Some(move c)
+    what
+}
+
+/// The text that a detail's places are in.
+pub fn Editor.detail_root(e: Editor, id: u64, item: u64) -> Option<u32> {
+    if e.completing.late is .Some(l) && l.id == id && l.item == item && l.age == e.age { return .Some(l.root) }
+    if e.completing.list is .Some(c) && c.question.id == id { return .Some(c.question.kept.root) }
+    .None
+}
+
+/// Takes what the server says about an entry.
+pub fn Editor.learn_detail(mut e: Editor, id: u64, item: u64, text: str, more: Vec<Change>) {
+    if e.completing.late is .Some(l) && l.id == id && l.item == item { e.change_elsewhere(more); return }
+    let .Some(c) = std.mem.replace(mut e.completing.list, .None) else { return }
+    if c.question.id == id && c.asked_about == .Some(item) { c.detail = .Some(Detail { item, text: text.clone(), more: more.clone() }) }
+    e.completing.list = .Some(move c)
+}
+
+/// Makes the changes that come with the entry that was taken last, unless what's before it has changed since.
+priv fn Editor.change_elsewhere(mut e: Editor, more: Vec<Change>) {
+    let .Some(l) = std.mem.replace(mut e.completing.late, .None) else { return }
+    if more.len() == 0 { return }
+    let edits: Vec<Edit> = []
+    let sorted = more.clone()
+    sorted.sort_by { x, y => x.from.cmp(y.from) }
+    let last = 0u64
+    let is_fine = l.age == e.age && l.at <= e.store.len(e.root) && e.store.slice(e.root, 0, l.at) == e.store.slice(l.root, 0, l.at)
+    for x in sorted {
+        if x.from < last || x.to < x.from || x.to > l.at { is_fine = false; break }
+        last = x.to
+        edits.push(Edit { from: x.from, to: x.to, text: std.bytes.of_str(if e.crlf { x.text.replace("\r\n", "\n").replace("\n", "\r\n") } else { x.text.clone() }) })
+    }
+    if !is_fine { e.complain("couldn't make the other changes for that, such as an import"); return }
+    // What it was about is in another place now.
+    e.end_completion()
+    e.apply(edits, .None)
+    if e.mode != .Insert { e.commit() }
+}
+
+/// Draws the list under the word, or above it if there's more room, and beside it what's said of the entry it's at.
+pub fn draw_completion(mut g: terminal.Grid, e: Editor, theme: Theme) {
+    let .Some(c) = e.completing.list else { return }
+    let (cols, rows) = (g.cols, g.rows)
+    if cols < 20 || rows < 6 || c.found.len() == 0 { return }
+    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let start = std.num.min(c.question.start, e.store.len(e.root))
+    let shown_col = column_of(e.store, e.root, start, e.tab)
+    let col = e.gutter() + shown_col - std.num.min(e.left, shown_col)
+    let below = rows - 1 - std.num.min(line + 1, rows - 1)
+    let wanted = std.num.min(c.found.len(), MOST_SHOWN) + 2
+    let is_below = wanted <= below || below >= line
+    let h = std.num.min(wanted, if is_below { below } else { line })
+    if h < 3 { return }
+    let n = h - 2
+    // Fewer may fit than usual.
+    let top = c.top
+    if c.chosen is .Some(i) && i >= top + n { top = i + 1 - n }
+    if top + n > c.found.len() { top = c.found.len() - n }
+    let (names, kinds) = (0u64, 0u64)
+    for i in top..top + n { let x = c.items[c.found[i]]; names = std.num.max(names, width_of(x.label)); kinds = std.num.max(kinds, width_of(x.kind)) }
+    let w = std.num.min(std.num.min(names, 60) + kinds + 5, cols)
+    let names_w = w - 3 - std.num.min(kinds + 2, w - 3)
+    let x = std.num.min(if col > 2 { col - 2 } else { 0 }, cols - w)
+    let y = if is_below { line + 1 } else { line - h }
+    draw_box(mut g, x, y, w, h, theme)
+    for i in 0..n {
+        let item = c.items[c.found[top + i]]
+        let back = if c.chosen == .Some(top + i) { theme.selected } else { theme.text.bg }
+        for k in x + 1..x + w - 1 { terminal.put_str(mut g, k, y + 1 + i, " ", terminal.style_fg_bg(theme.text.fg, back)) }
+        let _ = terminal.put_str_clipped(mut g, x + 2, y + 1 + i, names_w, one_line(item.label), terminal.style_fg_bg(theme.text.fg, back))
+        if kinds + 2 < w { let _ = terminal.put_str_clipped(mut g, x + w - 2 - kinds, y + 1 + i, kinds, item.kind, terminal.style_fg_bg(theme.kind, back)) }
+    }
+    let .Some(d) = c.detail else { return }
+    let .Some(i) = c.chosen else { return }
+    if d.item != c.found[i] || d.text.trim() == "" { return }
+    let (left, right) = (x, cols - x - w)
+    let room = std.num.min(std.num.max(left, right), MOST_BESIDE)
+    if room < FEWEST_BESIDE { return }
+    let lines = wrapped(d.text.trim(), room - 4)
+    let wide = 0u64
+    for l in lines { wide = std.num.max(wide, width_of(l)) }
+    let dw = std.num.min(wide + 4, room)
+    let dh = std.num.min(lines.len() + 2, if is_below { below } else { line })
+    let (dx, dy) = (if right >= left { x + w } else { x - dw }, if is_below { line + 1 } else { line - dh })
+    draw_box(mut g, dx, dy, dw, dh, theme)
+    for k in 0..dh - 2 { let _ = terminal.put_str_clipped(mut g, dx + 2, dy + 1 + k, dw - 4, lines[k], theme.text) }
+}
