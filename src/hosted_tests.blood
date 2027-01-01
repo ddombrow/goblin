@@ -179,6 +179,90 @@ test "a plugin in Goblish that's wrong, changed or in the way of another" {
     }
 }
 
+test "a plugin of several files" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let main = "import MyWords\nlet plugin = [\n    Command { name = \"twice\", doc = \"\", gets = Selections, run = fun c -> [Insert (MyWords.twice c.arg)] }\n    Language { extensions = [\"zz\"], highlight = fun line -> [{ len = Str.len line, tone = MyWords.tone }], parts = None }\n]\n"
+        let words = "import Deep\nlet twice t = Deep.join t t\nlet tone = Comment\n"
+        let t = Try.new("goblish-imports", "\n", [("main.goblish", main), ("my_words.goblish", words.clone()), ("deep.goblish", "let join (a: Str) b = a + b\n")])?
+        let said: Vec<str> = []
+        t.keys(":twice a<ret>")
+        said.push(t.text())
+        // Those that are only imported are no plugins, and nothing is wrong with them.
+        t.keys(":nothing<ret>")
+        said.push(t.e.status.clone())
+        // A change in one that's imported by another, for commands and for colours that were kept.
+        t.keys("u")
+        std.time.sleep(std.time.millis(20))
+        t.write("deep.goblish", "let join a b = a + \"-\" + b\n")
+        t.keys(":twice b<ret>")
+        said.push(t.text())
+        t.e.path = "a.zz"
+        said.push(letters(t.e.plugin_tones(mut t.all, ['a', 'b'])))
+        std.time.sleep(std.time.millis(20))
+        t.write("my_words.goblish", words.replace("Comment", "Keyword"))
+        said.push(letters(t.e.plugin_tones(mut t.all, ['a', 'b'])))
+        // Mistakes say where, also while it runs.
+        for (file, text) in [("deep.goblish", "let join a b =\n    a + 1 + \"\"\n"), ("deep.goblish", "let join a b = Str.repeat (1 / 0) a\n"), ("deep.goblish", "import MyWords\nlet join a b = a\n"), ("deep.goblish", ""), ("my_words.goblish", "import Other\nlet twice (t: Str) = t\nlet tone = Comment\n")] {
+            std.time.sleep(std.time.millis(20))
+            t.write(file, text)
+            t.keys(":twice c<ret>")
+            said.push(t.e.status.clone())
+        }
+        // What was missing is there now.
+        t.write("other.goblish", "let x = 1\n")
+        t.keys("u:twice d<ret>")
+        said.push(t.text())
+        t.end()
+        // What's said is about the last file that something is wrong with.
+        let words_at = "extensions/build/goblish-imports/my_words.goblish"
+        let wanted = ["aa\n", "no such command: nothing", "b-b\n", "##.", "kk."
+            "no such command: twice ($words_at: deep.goblish, line 2, column 13: this is `Str`, but `Int` is needed here)"
+            "twice failed: this divides by zero, in line 1 of deep.goblish"
+            "no such command: twice ($words_at: my_words.goblish, line 1, column 8: these files need each other: `Deep`, `MyWords`, `Deep`)"
+            "no such command: twice ($words_at: line 2, column 15: `Deep` has no `join`)"
+            "no such command: twice ($words_at: line 1, column 8: there's no file for `Other`)"
+            "d\n"]
+        for i in 0..wanted.len() { assert said[i] == wanted[i] }
+    }
+}
+
+test "what's wrong with plugins that import each other" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let plugin = "let plugin = [Command { name = \"hi\", doc = \"\", gets = Selections, run = fun _ -> [Insert \"hi\"] }]\n"
+        let cases: Vec<(str, str, str)> = [
+            // Both are in the round, so it's said about one of them.
+            ("import Two\n$plugin", "import One\nlet x = 1\n", "these files need each other")
+            // `two` fails while goblin asks for the commands.
+            ("import Two\n${plugin.clone().replace("doc = \"\"", "doc = Two.x")}", "let x =\n    Str.repeat (1 / 0) \"a\"\n", "one.goblish: this divides by zero, in line 2 of two.goblish")
+            // It's fine to import, but it's a plugin of its own that's wrong.
+            ("import Two\nlet other = 1\n$plugin", "let plugin = [1]\n", "two.goblish: line 1, column 5: `plugin` is `List<Int>`")
+            // Nothing imports it any more.
+            (plugin.clone(), "let x = 1\n", "two.goblish: line 1, column 1: this has to define `plugin`")
+        ]
+        let said: Vec<str> = []
+        let t = Try.new("goblish-round", "\n", [])?
+        for (one, two, _) in cases {
+            std.time.sleep(std.time.millis(20))
+            t.write("one.goblish", one)
+            t.write("two.goblish", two)
+            t.keys(":nothing<ret>")
+            said.push(t.e.status.clone())
+        }
+        // Only that one changes, and `two` doesn't.
+        std.time.sleep(std.time.millis(20))
+        t.write("one.goblish", "import Two\n$plugin")
+        t.keys(":nothing<ret>")
+        said.push(t.e.status.clone())
+        std.time.sleep(std.time.millis(20))
+        t.write("one.goblish", plugin)
+        t.keys(":nothing<ret>")
+        said.push(t.e.status.clone())
+        t.end()
+        for i in 0..cases.len() { assert "${said[i]} / ${said[i].contains(cases[i].2)}" == "${said[i]} / true" }
+        assert said[4] == "no such command: nothing" && said[5] == said[3]
+    }
+}
+
 priv const COLOURED: str = """
 let plugin = [
     Command { name = "hi", doc = "", gets = Selections, run = fun _ -> [Insert "hi "] }

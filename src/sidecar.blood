@@ -6,7 +6,9 @@
 /// of strings, packed as for other plugins:
 ///
 ///     start NAME SOURCE ...   what plugins can use, the last without a name being the driver
-///     load NAME SOURCE        compiles a plugin; the answer is its commands
+///     imports SOURCE          which modules a file needs besides those
+///     load NAME SOURCE MODULE SOURCE ...    compiles a plugin and the files it needs; the answer is its commands, or `none` and
+///                             why if all that's wrong is that it has no `plugin`
 ///     run NAME ...            runs a command, told as `Editor.input_for` does; the answer is what to do
 ///     colours NAME ENDING LINE ...    for files with that ending: a letter for each byte of each line
 ///     parts NAME ENDING TEXT          what the text consists of, as `decode_part` reads it
@@ -88,12 +90,25 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { gobl
             all.host = host_with(parts)?
             ["ok"]
         }
-        "load" if asked.len() == 3 => {
-            let program = match all.host.compile(asked[2]) {
+        "imports" if asked.len() == 2 => {
+            let out: Vec<str> = ["ok"]
+            for name in goblish.imports(asked[1]) { if !all.host.has_module(name) { out.push(name.clone()) } }
+            out
+        }
+        "load" if asked.len() % 2 == 1 => {
+            let files: Vec<(str, str)> = []
+            for i in 1..(asked.len() - 1) / 2 { files.push((asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())) }
+            let program = match compile_files(all.host, files, asked[2]) {
                 .Ok(p) => p.clone()
-                .Err(wrong) => fail PluginFault { why: "line ${wrong[0].span.line}, column ${wrong[0].span.col}: ${wrong[0].message}" }
+                .Err(wrong) => {
+                    let what = wrong[0].what
+                    let why = "${if wrong[0].file == "" { "" } else { "${goblish.file_of(wrong[0].file)}, " }}line ${what.span.line}, column ${what.span.col}: ${what.message}"
+                    // Goblish's own words for it. There's no other way to tell, and a test would notice if they change.
+                    if wrong[0].file == "" && what.message.starts_with("this has to define `plugin`") { return ["ok", "none", why] }
+                    fail PluginFault { why }
+                }
             }
-            let info = program.call("info", [], goblish.Limits {}) catch { e => fail PluginFault { why: e.fault.message.clone() } }
+            let info = program.call("info", [], goblish.Limits {}) catch { e => fail PluginFault { why: fault_text(e) } }
             let out: Vec<str> = ["ok"]
             if info is .List(list) { for x in list { out.push(x.text() ?? "") } }
             for i in 0..all.programs.len() { if all.programs[i].0 == asked[1] { all.programs[i] = (asked[1].clone(), move program); return out } }
@@ -122,10 +137,25 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { gobl
     }
 }
 
+/// The same as `compile_all`, which copies all of the host, and most plugins don't need that.
+priv fn compile_files(host: goblish.Host, files: Vec<(str, str)>, source: str) -> Result<goblish.Program, Vec<goblish.Problem>> {
+    if source.contains("import") { return host.compile_all(files.view_of(), source) }
+    match host.compile(source) {
+        .Ok(p) => .Ok(p.clone())
+        .Err(wrong) => { let out: Vec<goblish.Problem> = []; for what in wrong { out.push(goblish.Problem { file: "", what: what.clone() }) }; .Err(move out) }
+    }
+}
+
+/// What went wrong while a plugin ran, and where.
+priv fn fault_text(e: goblish.RunError) -> str {
+    let .Some(s) = e.span else { return e.fault.message.clone() }
+    "${e.fault.message}, in line ${s.line}${if e.file == "" { "" } else { " of ${goblish.file_of(e.file)}" }}"
+}
+
 priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [goblish.Value], limits: goblish.Limits) -> goblish.Value needs { goblish.Natives } fails { PluginFault } {
     for p in all.programs {
         if p.0 != plugin { continue }
-        return p.1.call(name, args, limits) catch { e => fail PluginFault { why: "${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}" } }
+        return p.1.call(name, args, limits) catch { e => fail PluginFault { why: fault_text(e) } }
     }
     fail PluginFault { why: "the host doesn't have it" }
 }

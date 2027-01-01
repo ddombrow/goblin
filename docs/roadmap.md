@@ -86,6 +86,7 @@ who only use goblin should need neither Roc nor Blood.
       - [x] Colours and syntax from Goblish, for Roc. (Goblish itself has a grammar now.) It says the same as the one in Roc
             did: in 0.6 ms rather than 1.0 for the colours of 50 lines, and 23 ms rather than 5 for what 1,175 lines consist of.
       - [x] Help while you write one: a grammar for Goblish, its language server, and `goblish.api` with what goblin adds
+      - [x] Plugins of several files, with `import`
       - [x] Plugins in Roc are now **extensions,** for what needs the speed: language servers and heavy computing
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
