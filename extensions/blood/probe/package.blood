@@ -1,0 +1,8 @@
+// The same as `extensions/tests/probe.goblish`, which says what it's for.
+Package {
+    name: "probe"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "goblin_api", source: .Path { path: "../api" } }]
+    entry: "probe.main"
+}

@@ -1,0 +1,65 @@
+/// That the core goes by plugins and extensions, and not by the languages they're in.
+namespace goblin
+
+/// The packages that run a language, and how the files start that may use them.
+priv const PACKAGES: [(str, str); 3] = [("goblish", "goblish_"), ("pinfeather", "roc_"), ("lua", "lua_")]
+
+/// The line without its comment and with the texts in it empty, as far as that matters here.
+priv fn bare_code(line: str) -> str {
+    let out = ""
+    let in_text = false
+    let i = 0u64
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '\\' && in_text { i += 2; continue }
+        if b == '"' { in_text = !in_text }
+        if b == '/' && !in_text && i + 1 < line.len() && line.byte(i + 1) == '/' { break }
+        if !in_text && b < 128 { out.push(line[i..i + 1]) }
+        i += 1
+    }
+    out
+}
+
+/// Whether `code` has something of the package `name`, as in `name.Host`.
+priv fn has_package(code: str, name: str) -> bool {
+    let rest = code.clone()
+    while rest.contains("$name.") {
+        let at = rest.find("$name.") ?? 0
+        let before = if at > 0 { rest.byte(at - 1) } else { ' ' }
+        if !((before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9') || before == '_' || before == '.') { return true }
+        rest = rest[at + name.len() + 1..rest.len()].clone()
+    }
+    false
+}
+
+test "only a language's own files use its package" {
+    assert has_package("let h: goblish.Host = x", "goblish") && !has_package("my_goblish.x + e.goblish.y", "goblish")
+    assert bare_code("a(\"b \\\" goblish.c\") // goblish.d") == "a(\") "
+    provide { std.sys.SystemFs } {
+        let wrong: Vec<str> = []
+        let own = 0u64
+        for f in std.sys.Fs.list("src")? {
+            if !f.name.ends_with(".blood") { continue }
+            let text = lossy(std.sys.Fs.read("src/${f.name}")?)
+            for (package, start) in PACKAGES {
+                if !text.contains("$package.") { continue }
+                let n = 0u64
+                for line in text.split("\n") {
+                    n += 1
+                    if !has_package(bare_code(line), package) { continue }
+                    if f.name.starts_with(start) { own += 1 } else { wrong.push("${f.name}:$n uses $package") }
+                }
+            }
+        }
+        assert "${std.text.join(wrong, ", ")}" == ""
+        // It would also say nothing if it found nothing.
+        assert own > 0
+    }
+}
+
+test "a file's ending says which language a plugin is in" {
+    assert plugin_language("a/b.goblish") == "goblish" && plugin_language("b.extension") == "" && plugin_language("goblish") == ""
+    // `Plugins.refresh` passes over these too.
+    assert plugin_language(".roc") == "" && plugin_language("a/.goblish") == "" && plugin_language("a/b.roc") == "roc"
+    assert is_for_extensions("/a/extensions/") && is_for_extensions("/a/extensions/build/") && !is_for_extensions("/a/plugins/") && !is_for_extensions("/")
+}

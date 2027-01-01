@@ -5,8 +5,8 @@ priv const SECOND: u64 = 1000000000
 
 /// What a host is told first.
 priv fn api() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let api: Vec<str> = ["start"]
-    for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] { api.push("$name"); api.push(lossy(std.sys.Fs.read("runtime/goblish/$file.goblish")?)) }
+    let api: Vec<str> = ["start", "goblish"]
+    for file in ["syntax", "editor", "comments", "driver"] { api.push("$file"); api.push(lossy(std.sys.Fs.read("runtime/goblish/$file.goblish")?)) }
     api
 }
 
@@ -24,8 +24,8 @@ priv fn asked(list: Vec<Vec<str>>, timeout_ns: u64) -> Vec<str> needs { std.sys.
     out
 }
 
-priv fn with_commands(run: str) -> Vec<str> { ["load", "p", "let run (c: Context) = $run\nlet plugin = [Command { name = \"x\", doc = \"\", gets = Lines, run = run }]\n"] }
-priv const GO: [str; 5] = ["run", "p", "command", "1", "x"]
+priv fn with_commands(run: str) -> Vec<str> { ["load", "p.goblish", "let run (c: Context) = $run\nlet plugin = [Command { name = \"x\", doc = \"\", gets = Lines, run = run }]\n"] }
+priv const GO: [str; 5] = ["run", "p.goblish", "command", "1", "x"]
 
 /// Runs the command on nothing.
 priv fn run_with_nothing() -> Vec<str> {
@@ -41,9 +41,9 @@ test "a plugin in Goblish does what the one in Roc does" {
         e.path = "a.c"
         e.keys("%")
         let spans = e.touched_spans()
-        let input: Vec<str> = ["run", "comment"]
+        let input: Vec<str> = ["run", "comment.goblish"]
         for x in e.input_for("comment", "", 1, "\"", spans) ?? [] { input.push(x.clone()) }
-        let got = asked([["load", "comment", lossy(std.sys.Fs.read("plugins/comment.goblish")?)], input], 5 * SECOND)?
+        let got = asked([["load", "comment.goblish", lossy(std.sys.Fs.read("plugins/comment.goblish")?)], input], 5 * SECOND)?
         assert got == ["command|3|comment|lines|Turn line comments on or off|", "replace|3|  // a||  //   b|"]
         e.perform(decode_actions(["replace", "3", "  // a", "", "  //   b"])?, spans, .Lines)
         assert lossy(e.text()) == "  // a\n\n  //   b\n"
@@ -56,9 +56,9 @@ test "a plugin's own faults leave the host as it was" {
         for x in GO { go.push("$x") }
         let ctx = run_with_nothing()
         let got = asked([
-            ["load", "p", "let x = "], with_commands("[Status 1]"), with_commands("[Status (failwith \"no\")]"), ctx.clone(),
+            ["load", "p.goblish", "let x = "], with_commands("[Status 1]"), with_commands("[Status (failwith \"no\")]"), ctx.clone(),
             with_commands("\n    while true do ()\n    []"), ctx.clone(), with_commands("[Status (Str.repeat 1000000000 \"a\")]"), ctx.clone(),
-            go, ["run", "other"], ["what", ""], with_commands("[Status \"fine\", Insert \"i\", Select [{ from = 1, to = 2, back = true }], Change [{ from = 0, to = 3, text = \"t\" }]]"), ctx.clone(),
+            go, ["run", "other.goblish"], ["what", ""], with_commands("[Status \"fine\", Insert \"i\", Select [{ from = 1, to = 2, back = true }], Change [{ from = 0, to = 3, text = \"t\" }]]"), ctx.clone(),
         ], 5 * SECOND)?
         for i in [0u64, 1] { assert got[i].starts_with("!line ") && !got[i].starts_with("!!") }
         assert got[2] == "command|3|x|lines||" && got[3].starts_with("!") && got[3].contains("no") && !got[3].starts_with("!!")
@@ -108,5 +108,18 @@ test "a host that dies in the middle of a call is over, and says so" {
         assert slow == "true it took too long"
         // A new one works.
         assert asked([["what", ""]], 5 * SECOND)? == ["!it was asked something unknown"]
+    }
+}
+
+test "a plugin that never ends or wants too much while it's loaded is only wrong itself" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let spin = "let spin u =\n    while true do ()\n    []\n"
+        let fine: Vec<str> = with_commands("[Status \"fine\"]")
+        let got = asked([
+            ["load", "p.goblish", "${spin}let plugin = spin ()\n"],
+            ["load", "p.goblish", "let plugin = [Command { name = \"x\", doc = Str.repeat 2000000000 \"a\", gets = Lines, run = fun c -> [] }]\n"],
+            fine, run_with_nothing(),
+        ], PLUGIN_TIMEOUT_NS)?
+        assert got[0].starts_with("!this took too long") && got[1].starts_with("!this needed too much memory") && got[3] == "status|1|fine|"
     }
 }

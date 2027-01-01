@@ -16,7 +16,7 @@ Everything else is a plugin. Where a feature is part one and part the other, the
 (a list to pick from) and a plugin the rest (which files are in it). If a plugin can't do something, the first question
 is what the plugin API lacks, not how to add it to the core.
 
-| Core (Blood) | Plugins (Goblish) and extensions (Roc) |
+| Core (Blood) | Plugins (Goblish, Roc) and extensions (Roc, Blood) |
 | --- | --- |
 | Search, regex selection, match mode, macros, jumps | Comments, increment, sort, reflow (all done), case styles |
 | Open files, and the picker's list and matching | What's in each picker: files, open files, text in files, symbols |
@@ -121,6 +121,16 @@ who only use goblin should need neither Roc nor Blood.
       - [x] Help while you write one: a grammar for Goblish, its language server, and `goblish.api` with what goblin adds
       - [x] Plugins of several files, with `import`
       - [x] Plugins in Roc are now **extensions,** for what needs the speed: language servers and heavy computing
+- [ ] **Two paths, two languages on each.** Extensions are native programs, in Blood or Roc. Plugins are text files, in Goblish or
+      Roc, which [Pinfeather](https://github.com/ddombrow/pinfeather) runs without Roc being installed. The core knows plugins
+      and extensions, and never the language, so any one of them could be dropped.
+      - [x] What the plugin host does for a language is behind one interface (`src/runtimes.blood`), and only a language's own
+            files use its package, which a test checks
+      - [x] The same cases for each language on both paths (`src/contract_tests.blood`): all that can be said both ways, a crash and
+            a script that never ends
+      - [x] Plugins in Roc, with Pinfeather behind the same interface and one copy of the platforms for both paths
+      - [x] What a script may do and hold, measured: an endless one in Roc runs out in 1.5 s at most, and goblin waits for 5
+      - [ ] Later, Lua, with Blood's own package. It needs the line of a mistake first
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
 

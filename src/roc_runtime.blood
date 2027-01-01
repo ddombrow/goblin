@@ -1,0 +1,94 @@
+/// Plugins in Roc, in the plugin host: its side of `src/runtimes.blood`. Pinfeather runs them, so nobody needs Roc for it. They're on
+/// the same platforms as extensions in Roc (`extensions/platform`, which `runtime/roc` is a link to), so the same file can be
+/// either. Those turn what crosses over into the types that scripts see, and back, so here it stays a list of strings. Only this
+/// file knows the `pinfeather` package.
+namespace goblin
+
+/// The same as for Goblish. An endless one is out of these in 1 to 1.5 s on a desktop.
+priv const ROC_RUN_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 300000000, max_bytes: 268435456 }
+priv const ROC_TONES_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 50000000, max_bytes: 268435456 }
+/// For what a script works out before it's asked anything.
+priv const ROC_LOAD_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 5000000 }
+
+/// The files that have a platform each. The others in `runtime/roc` are modules.
+priv const PLATFORMS: [str; 3] = ["main", "highlighter", "language"]
+
+/// What's in `runtime/roc`.
+pub struct RocRuntime { platform: Vec<pinfeather.Source> }
+pub struct RocScript { program: pinfeather.Program }
+
+pub fn start_roc(files: Vec<(str, str)>) -> RocRuntime fails { PluginFault } {
+    for name in PLATFORMS { if !files.any({ f => f.0 == name }) { fail PluginFault { why: "$name.roc isn't there" } } }
+    let platform: Vec<pinfeather.Source> = []
+    for (name, text) in files { platform.push(pinfeather.Source { path: "platform/$name.roc", text: text.clone() }) }
+    RocRuntime { platform }
+}
+
+pub fn RocRuntime.imports(_r: RocRuntime, source: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if !source.contains("import") { return out }
+    for needed in pinfeather.imports(source) { if !needed.is_platform { out.push((needed.path.clone(), needed.path.clone())) } }
+    out
+}
+
+/// Which platform it's on goes by what it gives to that. Where its header says that is doesn't matter here: all a script can
+/// do is in goblin's own.
+priv fn platform_of(source: str) -> Option<str> {
+    let p = pinfeather.syntax.parse(pinfeather.syntax.Ast.new(), source)
+    let .App { provides, .. } = p.header else { return .None }
+    let all: Vec<str> = []
+    for g in provides { all.push(p.ast.names[g.name].clone()) }
+    .Some(if all.contains("parts") { "language" } else if all.contains("highlight") { "highlighter" } else { "main" })
+}
+
+pub fn RocRuntime.load(r: RocRuntime, source: str, files: Vec<(str, str)>) -> (Option<RocScript>, Vec<str>) fails { PluginFault } {
+    let name = platform_of(source) ?? return (.None, ["none", "this is no plugin: it has to start with `app [commands] { pf: platform \"platform/main.roc\" }`"])
+    // The platform's own file goes first, and then the modules.
+    let platform: Vec<pinfeather.Source> = []
+    for s in r.platform { if s.path == "platform/$name.roc" { platform.push(s.clone()) } }
+    for s in r.platform { if !PLATFORMS.any({ p => s.path == "platform/$p.roc" }) { platform.push(s.clone()) } }
+    let script: Vec<pinfeather.Source> = [pinfeather.Source { path: "", text: source.clone() }]
+    for (path, text) in files { script.push(pinfeather.Source { path: path.clone(), text: text.clone() }) }
+    let program = pinfeather.compile(script, platform, []) catch { pinfeather.Mistakes { list } => fail PluginFault { why: if list.len() > 0 { mistake_text(list[0]) } else { "it needs what only Roc itself has" } } }
+    let wrong = program.check_values(ROC_LOAD_LIMITS)
+    if wrong.len() > 0 { fail PluginFault { why: mistake_text(wrong[0]) } }
+    let done = RocScript { program: move program }
+    let offers = done.call("goblin_commands", .Unit, ROC_LOAD_LIMITS)?
+    (.Some(move done), move offers)
+}
+
+pub fn RocScript.run(s: RocScript, told: [str]) -> Vec<str> fails { PluginFault } { s.call("goblin_run", roc_list("", told), ROC_RUN_LIMITS)? }
+
+// As for an extension, the ending isn't said.
+pub fn RocScript.colours(s: RocScript, _ending: str, lines: [str]) -> Vec<str> fails { PluginFault } { s.call("goblin_run", roc_list("colours", lines), ROC_TONES_LIMITS)? }
+pub fn RocScript.parts(s: RocScript, _ending: str, text: str) -> Vec<str> fails { PluginFault } { s.call("goblin_run", roc_list("parts", [text.clone()]), ROC_RUN_LIMITS)? }
+
+/// `first`, if it's anything, and the rest.
+priv fn roc_list(first: str, rest: [str]) -> pinfeather.Value {
+    let out: Vec<pinfeather.Value> = []
+    if first != "" { out.push(.Str(first.clone())) }
+    for x in rest { out.push(.Str(x.clone())) }
+    .List(move out)
+}
+
+/// Calls what the platform `provides` by that name. Nothing is kept from one call to the next.
+priv fn RocScript.call(s: RocScript, name: str, move told: pinfeather.Value, limits: pinfeather.Limits) -> Vec<str> fails { PluginFault } {
+    // The platforms have nothing `hosted`, so a script can only compute.
+    provide { pinfeather.Natives.None } {
+        let step = try { let one = s.program.run(limits)?; one.begin(s.program, name, [move told])? } catch { e => fail PluginFault { why: crash_text(e) } }
+        let .Done(answer) = step else { fail PluginFault { why: "it waits for something" } }
+        let out: Vec<str> = []
+        if answer.value is .List(list) { for x in list { out.push(x.text() ?? "") } }
+        out
+    }
+}
+
+/// Where and what, with the hint if there is one. The plugin itself has no path here.
+priv fn mistake_text(m: pinfeather.Mistake) -> str {
+    "${if m.path == "" { "" } else { "${m.path}, " }}line ${m.what.span.line}, column ${m.what.span.col}: ${m.what.message}${if m.what.hint == "" { "" } else { " (${m.what.hint})" }}"
+}
+
+priv fn crash_text(e: pinfeather.RunError) -> str {
+    let .Some(at) = e.span else { return e.fault.message.clone() }
+    "${e.fault.message}, in line ${at.line}${if e.file == "" { "" } else { " of ${e.file}" }}"
+}

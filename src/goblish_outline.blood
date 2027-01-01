@@ -6,8 +6,8 @@ namespace goblin
 /// How the file starts, so that nobody else's is written over.
 priv const OUTLINE_START: str = "// What scripts can use here. The program that runs them writes this file.\n"
 
-/// What's in `goblish.api`, from the modules in the folder `dir`.
-pub fn outline_from(dir: str) -> str needs { std.sys.Fs } fails { PluginFault } { host_with(read_modules(dir)?)?.outline() }
+/// What's in `goblish.api`, from the modules in the folder `goblish` in `dir`.
+pub fn outline_from(dir: str) -> str needs { std.sys.Fs } fails { PluginFault } { goblish_host(read_modules(dir, "goblish")?)?.outline() }
 
 /// Writes it next to one of your own plugins when you open or save that, if it isn't there or from another goblin.
 pub fn Plugins.keep_outline(mut all: Plugins, e: Editor) needs { std.sys.Fs } {

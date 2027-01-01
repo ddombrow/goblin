@@ -2,7 +2,7 @@ Package {
     name: "goblin"
     version: "0.1.0"
     src: "src"
-    deps: [Dep { name: "ui.tokens", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "tree_sitter", source: .Path { path: "vendor/tree_sitter" }, caps: [.Random] }, Dep { name: "regex", source: .Blood }, Dep { name: "fuzzy", source: .Blood }, Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }, Dep { name: "toml", source: .Blood }, Dep { name: "goblish", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.7.0", path: "lang" }, caps: [] }]
+    deps: [Dep { name: "ui.tokens", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "tree_sitter", source: .Path { path: "vendor/tree_sitter" }, caps: [.Random] }, Dep { name: "regex", source: .Blood }, Dep { name: "fuzzy", source: .Blood }, Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }, Dep { name: "toml", source: .Blood }, Dep { name: "goblish", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.7.0", path: "lang" }, caps: [] }, Dep { name: "pinfeather", source: .Git { url: "https://github.com/ddombrow/pinfeather.git", branch: "roc-0.1.0", path: "lang" }, caps: [] }]
     entry: "goblin.main"
     // For the terminal, for starting plugins, for confining them (src/confine.blood), and for going to a folder or the shell
     // (src/folder.blood).

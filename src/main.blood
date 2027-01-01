@@ -1,7 +1,7 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]...\n       goblin FOLDER      to pick a file in it\n\nPlugins are .goblish files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
+priv const USAGE: str = "usage: goblin [FILE]...\n       goblin FOLDER      to pick a file in it\n\nPlugins are .goblish and .roc files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 /// How often to look whether an extension has been built.
@@ -25,7 +25,7 @@ priv fn config_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     from_here("${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/goblin")
 }
 
-/// Yours, and then the ones that came with goblin. Each may have both kinds in it.
+/// Yours, and then the ones that came with goblin. Extensions can be in any of them, and plugins only in `plugins`.
 priv fn plugin_dirs() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return [from_here(d)] }
     ["${config_dir()}/plugins", "${config_dir()}/extensions", "${program_dir()}/plugins", "${program_dir()}/extensions/build"]
@@ -42,20 +42,20 @@ priv fn own_program() -> str needs { std.os.Libc } {
     std.os.self_path() catch { std.os.Errno { .. } => "" }
 }
 
-/// Where the grammars and what plugins in Goblish can use are: next to the program unless told otherwise.
+/// Where the grammars and what plugins can use are: next to the program unless told otherwise.
 priv fn runtime_dir() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } { from_here(std.sys.Env.var_non_empty("GOBLIN_RUNTIME") ?? "${program_dir()}/runtime") }
 
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, Shell, goblish.Natives.None,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, Shell,
     } {
         try { start()? } catch { std.sys.IoError { .. } => 1 }
     }
 }
 
 priv fn start() -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, Shell, goblish.Natives }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, Shell }
     fails { std.sys.IoError }
 {
     let args = std.os.args()
@@ -95,7 +95,7 @@ priv fn start() -> u8
         return 1
     }
     let clipboard = find_clipboard()
-    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/goblish" }
+    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: runtime_dir() }
     let live = Live { home: std.sys.Env.var_non_empty("HOME") ?? "", search_path: std.sys.Env.var_non_empty("PATH") ?? "" }
     files.home = live.home.clone()
     let git = Git { env: git_env() }

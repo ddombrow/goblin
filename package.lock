@@ -35,6 +35,15 @@ Lock {
       path: "lang"
     }
     LockedDep {
+      name: "pinfeather"
+      url: "https://github.com/ddombrow/pinfeather.git"
+      version: "0.1.0"
+      ref: "refs/heads/roc-0.1.0"
+      commit: "5194757936ffe41d29e8a4e16cb16c42121c7a0c"
+      hash: "blake3:a6a5f88273e39ed34277f944709845737887ae74e1119aa87a1f3cba3c0e1e05"
+      path: "lang"
+    }
+    LockedDep {
       name: "regex"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

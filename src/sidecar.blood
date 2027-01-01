@@ -1,17 +1,17 @@
-/// The plugin host: goblin started once more, as `goblin --host-plugins`, to run plugins written in Goblish. It's confined
-/// before it's given anything, so that even a plugin that breaks out of Goblish's machine has nowhere to go, and if it
-/// crashes that costs one answer. goblin reads the files and sends them, as the host can't.
+/// The plugin host: goblin started once more, as `goblin --host-plugins`, to run plugins. It's confined before it's given
+/// anything, so that even a plugin that breaks out of its language's machine has nowhere to go, and if it crashes that costs
+/// one answer. goblin reads the files and sends them, as the host can't.
 ///
 /// Both sides are the same program, so what they say can change freely. A message is its length in 4 bytes and then a list
-/// of strings, packed as for other plugins:
+/// of strings, packed as for extensions. PLUGIN is the path of its file, whose ending says which of the `PLUGIN_LANGUAGES` it's in:
 ///
-///     start NAME SOURCE ...   what plugins can use, the last without a name being the driver
-///     imports SOURCE          which modules a file needs besides those
-///     load NAME SOURCE MODULE SOURCE ...    compiles a plugin and the files it needs; the answer is its commands, or `none` and
-///                             why if all that's wrong is that it has no `plugin`
-///     run NAME ...            runs a command, told as `Editor.input_for` does; the answer is what to do
-///     colours NAME ENDING LINE ...    for files with that ending: a letter for each byte of each line
-///     parts NAME ENDING TEXT          what the text consists of, as `decode_part` reads it
+///     start LANGUAGE NAME SOURCE ...     what plugins in it can use: the files in `runtime/LANGUAGE`
+///     imports LANGUAGE SOURCE            what a file needs besides those, as names and the files they're in
+///     load PLUGIN SOURCE NAME SOURCE ... gets a plugin ready, with the files it needs; the answer is its commands, or `none`
+///                                        and why if all that's wrong is that it's no plugin
+///     run PLUGIN ...                     runs a command, told as `Editor.input_for` does; the answer is what to do
+///     colours PLUGIN ENDING LINE ...     for files with that ending: a letter for each byte of each line
+///     parts PLUGIN ENDING TEXT           what the text consists of, as `decode_part` reads it
 ///
 /// An answer starts with `ok`, or with `problem` and why.
 namespace goblin
@@ -20,20 +20,15 @@ pub const HOST_PLUGINS: str = "--host-plugins"
 pub const CONFINED: str = "confined"
 /// Longer than any message should be.
 priv const MAX_MESSAGE: u64 = 268435456
-/// What one command may do and hold. Steps should run out before goblin's own limit on the time does, as that costs the host.
-priv const RUN_LIMITS: goblish.Limits = goblish.Limits { max_steps: 200000000, max_bytes: 268435456 }
-/// The same for colours, which goblin waits for less long.
-priv const TONES_LIMITS: goblish.Limits = goblish.Limits { max_steps: 50000000 }
-/// What a part can be, in the order of `number` in `runtime/goblish/driver.goblish`.
-priv const PART_NAMES: [str; 16] = ["named", "mark", "text", "code", "+f", "+t", "+a", "+c", "+T", "+e", "-f", "-t", "-a", "-c", "-T", "-e"]
 
 // The host's side.
 
-priv struct Hosted { host: goblish.Host, programs: Vec<(str, goblish.Program)> }
+/// The languages that have been started, and the plugins that are ready, by the path of their file.
+priv struct Hosted { runtimes: Vec<(str, Runtime)>, scripts: Vec<(str, Script)> }
 
 /// What the host does until goblin goes away.
 /// `again` is whether it's confined already, as on macOS it has to start itself once more for that.
-pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel, goblish.Natives } {
+pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel } {
     let own = ""
     if !std.os.linux() && !again {
         own = std.os.self_path() catch { std.os.Errno { .. } => "" }
@@ -42,7 +37,7 @@ pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os
     }
     let trouble = confine_self(own, [HOST_PLUGINS.clone(), CONFINED.clone()], again)
     if trouble != "" { let _ = try { std.sys.Stdio.write_out(framed(["problem", trouble.clone()]))?; true } catch { std.sys.IoError { .. } => false }; return 1 }
-    let all = Hosted { host: goblish.Host.new(), programs: [] }
+    let all = Hosted { runtimes: [], scripts: [] }
     let input = std.bytes.Bytes.new()
     let used = 0u64
     try {
@@ -59,6 +54,48 @@ pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os
     0
 }
 
+/// Where a language is in `runtimes`, and a plugin in `scripts`.
+priv fn Hosted.place_of(all: Hosted, language: str) -> u64 fails { PluginFault } {
+    for i in 0..all.runtimes.len() { if all.runtimes[i].0 == language { return i } }
+    fail PluginFault { why: "the host hasn't started `$language`" }
+}
+priv fn Hosted.place_of_script(all: Hosted, plugin: str) -> u64 fails { PluginFault } {
+    for i in 0..all.scripts.len() { if all.scripts[i].0 == plugin { return i } }
+    fail PluginFault { why: "the host doesn't have it" }
+}
+
+priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { PluginFault } {
+    if asked.len() < 2 { fail PluginFault { why: "it was asked nothing" } }
+    let given: Vec<str> = []
+    match asked[0] {
+        "start" => {
+            let r = start_runtime(asked[1], pairs_of(asked.view_of()[2..asked.len()]))?
+            all.runtimes.retain({ x => x.0 != asked[1] })
+            all.scripts.retain({ x => plugin_language(x.0) != asked[1] })
+            all.runtimes.push((asked[1].clone(), move r))
+        }
+        "imports" if asked.len() == 3 => for (name, file) in all.runtimes[all.place_of(asked[1])?].1.imports(asked[2]) { given.push(name.clone()); given.push(file.clone()) }
+        "load" if asked.len() % 2 == 1 => {
+            let (script, offers) = all.runtimes[all.place_of(plugin_language(asked[1]))?].1.load(asked[2], pairs_of(asked.view_of()[3..asked.len()]))?
+            if move script is .Some(s) { all.scripts.retain({ x => x.0 != asked[1] }); all.scripts.push((asked[1].clone(), move s)) }
+            given = move offers
+        }
+        "run" => given = all.scripts[all.place_of_script(asked[1])?].1.run(asked.view_of()[2..asked.len()])?
+        "colours" if asked.len() > 2 => given = all.scripts[all.place_of_script(asked[1])?].1.colours(asked[2], asked.view_of()[3..asked.len()])?
+        "parts" if asked.len() == 4 => given = all.scripts[all.place_of_script(asked[1])?].1.parts(asked[2], asked[3])?
+        _ => fail PluginFault { why: "it was asked something unknown" }
+    }
+    let out: Vec<str> = ["ok"]
+    for x in given { out.push(x.clone()) }
+    out
+}
+
+priv fn pairs_of(list: [str]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..list.len() / 2 { out.push((list[i * 2].clone(), list[i * 2 + 1].clone())) }
+    out
+}
+
 priv fn framed(list: Vec<str>) -> Vec<u8> {
     let body = pack(list)
     let out: Vec<u8> = Vec.with_capacity<u8>(body.len() + 4)
@@ -68,153 +105,6 @@ priv fn framed(list: Vec<str>) -> Vec<u8> {
 }
 
 priv fn has_message(b: [u8]) -> bool { b.len() >= 4 && b.len() - 4 >= std.bytes.load_u32_le(b, 0).to_u64() }
-
-/// A host with these modules, by name, and the driver, which has none.
-pub fn host_with(parts: Vec<(str, str)>) -> goblish.Host fails { PluginFault } {
-    let host = goblish.Host.new()
-    for (name, source) in parts {
-        if name == "" { host.expect("plugin", "List<Offer>") catch { d => fail PluginFault { why: d.message.clone() } } }
-        let wrong = if name == "" { host.driver(source) } else { host.module(name, source) }
-        if wrong.len() > 0 { fail PluginFault { why: "$name line ${wrong[0].span.line}: ${wrong[0].message}" } }
-    }
-    host
-}
-
-priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { goblish.Natives } fails { PluginFault } {
-    if asked.len() < 2 { fail PluginFault { why: "it was asked nothing" } }
-    match asked[0] {
-        "start" => {
-            all.programs = []
-            let parts: Vec<(str, str)> = []
-            for i in 0..(asked.len() - 1) / 2 { parts.push((asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())) }
-            all.host = host_with(parts)?
-            ["ok"]
-        }
-        "imports" if asked.len() == 2 => {
-            let out: Vec<str> = ["ok"]
-            for name in goblish.imports(asked[1]) { if !all.host.has_module(name) { out.push(name.clone()) } }
-            out
-        }
-        "load" if asked.len() % 2 == 1 => {
-            let files: Vec<(str, str)> = []
-            for i in 1..(asked.len() - 1) / 2 { files.push((asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())) }
-            let program = match compile_files(all.host, files, asked[2]) {
-                .Ok(p) => p.clone()
-                .Err(wrong) => {
-                    let what = wrong[0].what
-                    let why = "${if wrong[0].file == "" { "" } else { "${goblish.file_of(wrong[0].file)}, " }}line ${what.span.line}, column ${what.span.col}: ${what.message}"
-                    // Goblish's own words for it. There's no other way to tell, and a test would notice if they change.
-                    if wrong[0].file == "" && what.message.starts_with("this has to define `plugin`") { return ["ok", "none", why] }
-                    fail PluginFault { why }
-                }
-            }
-            let info = program.call("info", [], goblish.Limits {}) catch { e => fail PluginFault { why: fault_text(e) } }
-            let out: Vec<str> = ["ok"]
-            if info is .List(list) { for x in list { out.push(x.text() ?? "") } }
-            for i in 0..all.programs.len() { if all.programs[i].0 == asked[1] { all.programs[i] = (asked[1].clone(), move program); return out } }
-            all.programs.push((asked[1].clone(), move program))
-            out
-        }
-        "run" => {
-            let (command, context) = told_to(asked)?
-            actions_out(all.call(asked[1], "run", [.Str(command), move context], RUN_LIMITS)?)
-        }
-        "colours" if asked.len() > 2 => {
-            let lines: Vec<goblish.Value> = []
-            for i in 3..asked.len() { lines.push(.Str(asked[i].clone())) }
-            let out: Vec<str> = ["ok"]
-            if all.call(asked[1], "colours", [.Str(asked[2].clone()), .List(move lines)], TONES_LIMITS)? is .List(list) { for x in list { out.push(x.text() ?? "") } }
-            out
-        }
-        "parts" if asked.len() == 4 => {
-            let out: Vec<str> = ["ok"]
-            if all.call(asked[1], "parts", [.Str(asked[2].clone()), .Str(asked[3].clone())], RUN_LIMITS)? is .List(list) {
-                for i in 0..list.len() / 3 { out.push("${PART_NAMES[(list[i * 3].int() ?? 0).to_u64()]} ${list[i * 3 + 1].int() ?? 0} ${list[i * 3 + 2].int() ?? 0}") }
-            }
-            out
-        }
-        _ => fail PluginFault { why: "it was asked something unknown" }
-    }
-}
-
-/// The same as `compile_all`, which copies all of the host, and most plugins don't need that.
-priv fn compile_files(host: goblish.Host, files: Vec<(str, str)>, source: str) -> Result<goblish.Program, Vec<goblish.Problem>> {
-    if source.contains("import") { return host.compile_all(files.view_of(), source) }
-    match host.compile(source) {
-        .Ok(p) => .Ok(p.clone())
-        .Err(wrong) => { let out: Vec<goblish.Problem> = []; for what in wrong { out.push(goblish.Problem { file: "", what: what.clone() }) }; .Err(move out) }
-    }
-}
-
-/// What went wrong while a plugin ran, and where.
-priv fn fault_text(e: goblish.RunError) -> str {
-    let .Some(s) = e.span else { return e.fault.message.clone() }
-    "${e.fault.message}, in line ${s.line}${if e.file == "" { "" } else { " of ${goblish.file_of(e.file)}" }}"
-}
-
-priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [goblish.Value], limits: goblish.Limits) -> goblish.Value needs { goblish.Natives } fails { PluginFault } {
-    for p in all.programs {
-        if p.0 != plugin { continue }
-        return p.1.call(name, args, limits) catch { e => fail PluginFault { why: fault_text(e) } }
-    }
-    fail PluginFault { why: "the host doesn't have it" }
-}
-
-priv fn number_of(text: str) -> goblish.Value { .Int(std.num.parse_i64(text) ?? 0) }
-
-/// The command and its `Context`, from what `Editor.input_for` says after the plugin's name.
-priv fn told_to(asked: Vec<str>) -> (str, goblish.Value) fails { PluginFault } {
-    let command = ""
-    let fields: Vec<(str, goblish.Value)> = []
-    let at = 2u64
-    while at < asked.len() {
-        let (what, v) = next_of(asked, mut at)?
-        let one = if v.len() > 0 { v[0].clone() } else { "" }
-        match what {
-            "command" => command = one
-            "count" | "tab" => fields.push((what.clone(), number_of(one)))
-            "comment" => {
-                let marks: Vec<goblish.Value> = []
-                for i in 2..v.len() { marks.push(.Str(v[i].clone())) }
-                fields.push(("comment", .Record([("line", .List(move marks)), ("open", .Str(one)), ("close", .Str(if v.len() > 1 { v[1].clone() } else { "" }))])))
-            }
-            "selections" | "texts" => {
-                let list: Vec<goblish.Value> = []
-                for i in 0..v.len() / 3 {
-                    let (a, b, c) = (number_of(v[i * 3]), number_of(v[i * 3 + 1]), v[i * 3 + 2].clone())
-                    list.push(.Record(if what == "texts" { [("from", move a), ("line", move b), ("text", .Str(c))] } else { [("from", move a), ("to", move b), ("back", .Bool(c == "back"))] }))
-                }
-                fields.push((what.clone(), .List(move list)))
-            }
-            _ => fields.push((what.clone(), .Str(one)))
-        }
-    }
-    (move command, .Record(move fields))
-}
-
-/// The actions, as other plugins answer them.
-priv fn actions_out(done: goblish.Value) -> Vec<str> {
-    let out: Vec<str> = ["ok"]
-    let .List(list) = done else { return out }
-    for one in list {
-        let .Case { name, held } = one else { continue }
-        if held.len() == 0 { continue }
-        out.push(name.lower())
-        match held[0] {
-            .Str(text) => { out.push("1"); out.push(text.clone()) }
-            .List(items) => {
-                out.push(if name == "Replace" { "${items.len()}" } else { "${items.len() * 3}" })
-                for x in items {
-                    if x is .Str(text) { out.push(text.clone()); continue }
-                    for f in ["from", "to"] { out.push(if x.field(f) is .Some(v) { "${v.int() ?? 0}" } else { "" }) }
-                    out.push(if x.field("text") is .Some(v) { v.text() ?? "" } else if x.field("back") is .Some(v) && (v.bool() ?? false) { "back" } else { "" })
-                }
-            }
-            _ => out.push("0")
-        }
-    }
-    out
-}
 
 // goblin's side.
 
@@ -227,7 +117,8 @@ pub struct Sidecar {
     /// What there is of the answer, and when all of it has to be there.
     got: std.bytes.Bytes
     until: u64 = 0
-    /// The plugins it has been given, and how old they were.
+    /// The languages it has started, and the plugins it has been given, with how old they were.
+    pub languages: Vec<str> = []
     pub has: Vec<(str, i64)> = []
 }
 

@@ -27,7 +27,7 @@ let colours ending (lines: List<Str>) =
 
 let thing_number thing = match thing with AFunction -> 0 | AType -> 1 | AnArgument -> 2 | AComment -> 3 | ATest -> 4 | AnEntry -> 5
 
-// Places in `PART_NAMES` in `src/sidecar.blood`.
+// Places in `PART_NAMES` in `src/goblish_runtime.blood`.
 let number is = match is with Named -> 0 | Mark -> 1 | Quoted -> 2 | Code -> 3 | All thing -> 4 + thing_number thing | Inside thing -> 10 + thing_number thing
 
 // Three numbers for each part, as there can be very many.

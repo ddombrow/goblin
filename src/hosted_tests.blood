@@ -18,20 +18,20 @@ let plugin = [Command { name = "put", doc = "Puts it in", gets = Selections, run
 """
 
 /// An editor with the plugins in a folder of its own.
-priv struct Try { e: Editor, all: Plugins, d: Disk = Disk {}, files: Files = Files {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "runtime/grammars" } }
+struct Try { e: Editor, all: Plugins, d: Disk = Disk {}, files: Files = Files {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "runtime/grammars" } }
 
-priv fn Try.new(name: str, text: str, files: Vec<(str, str)>) -> Try needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Try.new(name: str, text: str, files: Vec<(str, str)>) -> Try needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = "extensions/build/$name"
     std.sys.Fs.make_dir_all(dir)?
     for f in std.sys.Fs.list(dir)? { std.sys.Fs.remove("$dir/${f.name}")? }
     for (file, source) in files { std.sys.Fs.write("$dir/$file", std.bytes.of_str(source))? }
     let e = Editor.new(std.bytes.of_str(text))
     e.path = "a.c"
-    Try { e: move e, all: Plugins { dirs: [dir], helper: built_goblin(), api: "runtime/goblish" } }
+    Try { e: move e, all: Plugins { dirs: [dir], helper: built_goblin(), api: "runtime" } }
 }
 
 /// As the main loop does it.
-priv fn Try.keys(mut t: Try, keys: str) needs { std.sys.Fs, std.sys.Process } {
+fn Try.keys(mut t: Try, keys: str) needs { std.sys.Fs, std.sys.Process } {
     for k in parse_keys(keys) {
         t.e.key(k.clone())
         let _ = serve(mut t.e, mut t.d, mut t.files, mut t.all, mut t.clipboard, mut t.grammar)
@@ -44,22 +44,22 @@ priv fn Try.keys(mut t: Try, keys: str) needs { std.sys.Fs, std.sys.Process } {
     }
 }
 
-priv fn Try.wait(mut t: Try) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn Try.wait(mut t: Try) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     while t.all.is_waiting() { std.time.sleep(std.time.millis(5)); t.e.go_on_hosting(mut t.all) }
 }
 
 // Without `?`, as nothing may leave while there's a host.
 pub fn sh(what: str) needs { std.sys.Process } { let _ = ask(["/bin/sh", "-c", what.clone()], [], PLUGIN_TIMEOUT_NS, false) catch { PluginFault { .. } => [] } }
-priv fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write("${t.all.dirs[0]}/$file", std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} } }
+fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write("${t.all.dirs[0]}/$file", std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} } }
 
 /// Ends it, and takes its folder away.
-priv fn Try.end(move t: Try) needs { std.sys.Process } {
+fn Try.end(move t: Try) needs { std.sys.Process } {
     let Try { all, .. } = move t
     if all.dirs[0].starts_with("extensions/build/") { sh("rm -rf ${all.dirs[0]}") }
     all.stop()
 }
 
-priv fn Try.text(t: Try) -> str { lossy(t.e.text()) }
+fn Try.text(t: Try) -> str { lossy(t.e.text()) }
 
 test "a command of a plugin in Goblish" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
@@ -174,7 +174,7 @@ test "a plugin in Goblish that's wrong, changed or in the way of another" {
         let none = t.e.status.clone()
         assert wrong.contains("wrong.goblish: line 2, column 15") && first == "xa\n"
         assert killed == ("xa\n", "put failed: the plugin host stopped") && after.contains("z") && changed.contains("new")
-        assert both == "put is from put.goblish, but also in zoo.goblish" && none.contains("couldn't start the plugin host: /nothing/syntax.goblish")
+        assert both == "put is from put.goblish, but also in zoo.goblish" && none.contains("couldn't start the plugin host: /nothing/goblish")
         t.end()
     }
 }
@@ -271,7 +271,7 @@ let plugin = [
 """
 
 /// Asks for the colours of its text, as the main loop does, and returns how many there are.
-priv fn Try.tones(mut t: Try) -> u64 needs { std.sys.Fs, std.sys.Process } { let raw = t.e.text(); t.e.plugin_tones(mut t.all, raw).len() }
+fn Try.tones(mut t: Try) -> u64 needs { std.sys.Fs, std.sys.Process } { let raw = t.e.text(); t.e.plugin_tones(mut t.all, raw).len() }
 
 test "a host that's lost over colours leaves the commands" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
@@ -309,7 +309,7 @@ test "a host that can't start is only tried again when it's asked for" {
         let none = t.tones()
         let marked = t.all.loaded.len() == 2 && t.all.loaded[0].problem.starts_with("couldn't start") && t.all.loaded[1].problem.starts_with("couldn't start")
         // It could now, but a letter isn't a reason to try.
-        t.all.api = "runtime/goblish"
+        t.all.api = "runtime"
         let still = t.tones()
         let idle = t.all.hosted is .None
         t.keys(":hi<ret>")
@@ -343,26 +343,30 @@ test "one in Goblish takes the place of the same in Roc" {
         let t = Try.new("goblish-both", "a\n", [("put.goblish", PLUGIN.clone()), ("put.extension", ""), (".goblish", "")])?
         t.all.dirs.push("extensions/build/goblish-both")
         t.all.refresh()
-        assert t.all.loaded.len() == 1 && t.all.loaded[0].is_goblish
+        assert t.all.loaded.len() == 1 && t.all.loaded[0].language == "goblish"
         t.end()
     }
 }
 
-test "the example in the README" {
-    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+test "the examples in the README" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         let readme = lossy(std.sys.Fs.read("README.md")?)
-        let from = (readme.find("```fsharp\n") ?? 0) + 10
-        let rest = readme[from..readme.len()].clone()
-        let t = Try.new("goblish-readme", "ab\n", [("shout.goblish", rest[0..rest.find("```") ?? 0].clone())])?
-        t.keys("vl:shout<ret>")
-        assert t.text() == "AB\n" && !t.e.is_error
-        t.end()
+        for (start, file) in [("```fsharp\n", "shout.goblish"), ("```roc\n", "shout.roc")] {
+            let from = (readme.find(start) ?? 0) + start.len()
+            let rest = readme[from..readme.len()].clone()
+            let t = Try.new("goblish-readme", "ab\n", [(file.clone(), rest[0..rest.find("```") ?? 0].clone())])?
+            t.keys("vl:shout<ret>")
+            t.wait()
+            let (text, status) = (t.text(), if t.e.is_error { t.e.status.clone() } else { "" })
+            t.end()
+            assert "$file $text$status" == "$file AB\n"
+        }
     }
 }
 
 test "the plugins that come with goblin" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
-        let t = Try { e: Editor.new([]), all: Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/goblish" } }
+        let t = Try { e: Editor.new([]), all: Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime" } }
         let wrong = ""
         let cases = plugin_cases()
         for (text, keys, wanted) in [("b\na\n", "%:sort<ret>", "[a\nb\n]"), ("ab c\n", "vl:shout<ret>", "[AB] c\n"), ("ab c\n", "vl:surround *<ret>", "[*ab*] c\n"), ("a\n", ":trim<ret>", "[a]\n")] {

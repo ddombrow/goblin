@@ -1,5 +1,5 @@
-/// Plugins in Goblish, which are text files that the plugin host (`src/sidecar.blood`) runs. goblin starts that before the first
-/// command, gives it each plugin when it's new or has changed, and starts another if anything happens to it.
+/// Plugins, which are text files that the plugin host (`src/sidecar.blood`) runs. goblin starts that before the first command,
+/// gives it each plugin when it's new or has changed, and starts another if anything happens to it.
 namespace goblin
 
 /// How long goblin waits for a command before it goes on, so that a quick one is done before the next key.
@@ -29,7 +29,7 @@ pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins) needs { std.sys.Pro
         let has = false
         for c in p.commands { if c.name == run.name { has = true } }
         if !has { continue }
-        if !p.is_goblish { e.run_program_plugin(all, run.name, told); return }
+        if p.language == "" { e.run_program_plugin(all, run.name, told); return }
         path = p.path.clone()
         break
     }
@@ -77,27 +77,49 @@ priv fn Editor.failed_run(mut e: Editor, mut all: Plugins, name: str, f: HostFau
 pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Process, std.sys.Fs } {
     // It can only do one thing at a time.
     if all.is_waiting() { return }
-    if all.is_hostless && !asked {
-        let is_new = false
-        for p in all.loaded { if p.is_goblish && p.problem == "" { is_new = true } }
-        if !is_new { return }
+    // Those that can't be started: the last time, which is only tried again for a reason, and now.
+    let idle: Vec<str> = []
+    for l in all.unstarted { if !asked && !all.loaded.any({ p => p.language == l && p.problem == "" }) { idle.push(l.clone()) } }
+    // If the host is lost on the way, what it already had goes to the next one. What ended it isn't tried again, so this ends too.
+    while all.give_each(mut idle) {}
+    // A file without a `plugin` is fine if it's there for others to import.
+    for i in 0..all.loaded.len() {
+        let p = all.loaded[i].clone()
+        if p.missing != "" { all.loaded[i].problem = if all.loaded.any({ q => q.path != p.path && q.uses.any({ x => x.0 == p.path }) }) { "" } else { p.missing.clone() } }
     }
+}
+
+/// Gives the host each plugin it doesn't have, but for those in the languages that are `idle`. Returns whether a host was lost that
+/// others were in.
+priv fn Plugins.give_each(mut all: Plugins, mut idle: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let is_lost = false
     for i in 0..all.loaded.len() {
         let one = (all.loaded[i].path.clone(), all.loaded[i].modified)
-        if !all.loaded[i].is_goblish || all.loaded[i].is_bad { continue }
-        if all.hosted is .None {
-            let trouble = all.start_hosting()
-            all.is_hostless = trouble != ""
+        let language = all.loaded[i].language.clone()
+        if language == "" || all.loaded[i].is_bad || idle.contains(language) { continue }
+        let is_started = if all.hosted is .Some(s) { s.languages.contains(language) } else { false }
+        if !is_started {
+            let has_others = all.hosted is .Some(_)
+            let trouble = all.start_language(language)
+            // Else it would end their host again with each command.
+            let is_harmful = has_others && all.hosted is .None
+            if is_harmful { is_lost = true }
+            let others: Vec<str> = []
+            for l in all.unstarted { if l != language { others.push(l.clone()) } }
+            all.unstarted = move others
             if trouble != "" {
-                // It would be the same for the others.
+                all.unstarted.push(language.clone())
+                // It would be the same for the others in it.
+                idle.push(language.clone())
                 for k in 0..all.loaded.len() {
-                    if !all.loaded[k].is_goblish || all.loaded[k].is_bad { continue }
+                    if all.loaded[k].language != language || all.loaded[k].is_bad { continue }
                     all.loaded[k].commands = []
                     all.loaded[k].syntaxes = []
                     all.loaded[k].trees = []
                     all.loaded[k].problem = "couldn't start the plugin host: $trouble"
+                    if is_harmful { all.loaded[k].is_bad = true }
                 }
-                return
+                continue
             }
         }
         let .Some(s) = std.mem.replace(mut all.hosted, .None) else { continue }
@@ -112,7 +134,7 @@ pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Proce
             all.loaded[i].uses = []
             all.loaded[i].missing = ""
             let input = ["load", one.0.clone(), source.clone()].to_vec()
-            s.add_imports(mut input, one.0[0..one.0.rfind("/") ?? 0].clone(), source, mut all.loaded[i].uses)?
+            s.add_imports(mut input, language, one.0[0..one.0.rfind("/") ?? 0].clone(), source, mut all.loaded[i].uses)?
             let answer = s.ask(input, PLUGIN_TIMEOUT_NS)?
             if answer.len() == 2 && answer[0] == "none" { all.loaded[i].missing = answer[1].clone() }
             else { all.loaded[i].commands = decode_offers(answer, 0, mut all.loaded[i].syntaxes, mut all.loaded[i].trees)? }
@@ -125,17 +147,13 @@ pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Proce
         if all.loaded[i].lost.contains("colours") { all.loaded[i].syntaxes = [] }
         if all.loaded[i].lost.contains("parts") { all.loaded[i].trees = [] }
         // The next plugin gets another host, and this one none.
-        if is_over { all.loaded[i].is_bad = true; s.stop(); continue }
+        if is_over { all.loaded[i].is_bad = true; if s.has.len() > 0 { is_lost = true }; s.stop(); continue }
         let rest: Vec<(str, i64)> = [one.clone()]
         for h in s.has { if h.0 != one.0 { rest.push(h.clone()) } }
         s.has = move rest
         put_host(mut all, move s)
     }
-    // A file without a `plugin` is fine if it's there for others to import.
-    for i in 0..all.loaded.len() {
-        let p = all.loaded[i].clone()
-        if p.missing != "" { all.loaded[i].problem = if all.loaded.any({ q => q.path != p.path && q.uses.any({ x => x.0 == p.path }) }) { "" } else { p.missing.clone() } }
-    }
+    is_lost
 }
 
 /// Drops what's known from the plugin at `path`, as a file it imports has changed, so that the host gets it again.
@@ -155,17 +173,19 @@ priv const MOST_IMPORTS: u64 = 200
 
 /// Adds the files that a plugin in the folder `dir` imports, and those that they do. They're next to it. The host says which,
 /// so that goblin doesn't have to read what's in them. One that isn't there is left out, and then the plugin is wrong.
-priv fn Sidecar.add_imports(mut s: Sidecar, mut input: Vec<str>, dir: str, source: str, mut uses: Vec<(str, Option<i64>)>) needs { std.sys.Process, std.sys.Fs } fails { HostFault, PluginFault } {
+priv fn Sidecar.add_imports(mut s: Sidecar, mut input: Vec<str>, language: str, dir: str, source: str, mut uses: Vec<(str, Option<i64>)>) needs { std.sys.Process, std.sys.Fs } fails { HostFault, PluginFault } {
     let todo = [source.clone()].to_vec()
     while todo.len() > 0 {
         let next = todo.pop() catch { NotFound => break }
-        // Most import nothing, and then there's nothing to ask.
-        if !next.contains("import") { continue }
-        for name in s.ask(["imports", move next], PLUGIN_TIMEOUT_NS)? {
-            // Nothing that could leave the folder, or be a hidden file.
-            if name == "" { fail PluginFault { why: "it imports something without a name" } }
-            for i in 0..name.len() { let b = name.byte(i); if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { fail PluginFault { why: "it imports something that's no name" } } }
-            let path = "$dir/${goblish.file_of(name)}"
+        let needed = s.ask(["imports", language.clone(), move next], PLUGIN_TIMEOUT_NS)?
+        for k in 0..needed.len() / 2 {
+            let (name, file) = (needed[k * 2].clone(), needed[k * 2 + 1].clone())
+            // Nothing that could leave the folder, or be a hidden file or one of another kind.
+            if file == ".$language" { fail PluginFault { why: "it imports something without a name" } }
+            if plugin_language(file) != language { fail PluginFault { why: "it imports something that isn't in its language" } }
+            let stem = file[0..file.len() - language.len() - 1].clone()
+            for i in 0..stem.len() { let b = stem.byte(i); if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { fail PluginFault { why: "it imports something that's no name" } } }
+            let path = "$dir/$file"
             if uses.any({ x => x.0 == path }) { continue }
             if uses.len() == MOST_IMPORTS { fail PluginFault { why: "it imports more than $MOST_IMPORTS files" } }
             uses.push((path.clone(), age_of(path)))
@@ -180,9 +200,9 @@ priv fn Sidecar.add_imports(mut s: Sidecar, mut input: Vec<str>, dir: str, sourc
 /// Asks the plugin at `i`, which is for the open file, something about its language.
 pub fn Editor.ask_language(e: Editor, mut all: Plugins, i: u64, what: str, rest: Vec<str>, timeout_ns: u64) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     let input: Vec<str> = [what.clone()]
-    if all.loaded[i].is_goblish { input.push(all.loaded[i].path.clone()); input.push(e.ending_for(if what == "parts" { all.loaded[i].trees.clone() } else { all.loaded[i].syntaxes.clone() }) ?? "") }
+    if all.loaded[i].language != "" { input.push(all.loaded[i].path.clone()); input.push(e.ending_for(if what == "parts" { all.loaded[i].trees.clone() } else { all.loaded[i].syntaxes.clone() }) ?? "") }
     for x in rest { input.push(x.clone()) }
-    if !all.loaded[i].is_goblish { return unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), timeout_ns)?)? }
+    if all.loaded[i].language == "" { return unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), timeout_ns)?)? }
     if all.running is .Some(r) { fail PluginFault { why: "${r.name} is still running" } }
     let .Some(s) = std.mem.replace(mut all.hosted, .None) else { fail PluginFault { why: "there's no plugin host" } }
     let fault: Option<HostFault> = .None
@@ -201,24 +221,31 @@ pub fn Editor.ask_language(e: Editor, mut all: Plugins, i: u64, what: str, rest:
     answer
 }
 
-/// What plugins can use, from the folder `dir`: modules, and the driver without a name.
-pub fn read_modules(dir: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { PluginFault } {
+/// What plugins in a language can use: the files in its folder in `dir`, by name without the ending.
+pub fn read_modules(dir: str, language: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { PluginFault } {
     let out: Vec<(str, str)> = []
-    for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] {
-        out.push((name.clone(), lossy(std.sys.Fs.read("$dir/$file.goblish") catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "$dir/$file.goblish: ${why(kind)}" } })))
-    }
+    let at = "$dir/$language"
+    try {
+        for f in std.sys.Fs.list(at)? {
+            if f.name.ends_with(".$language") { at = "$dir/$language/${f.name}"; out.push((f.name[0..f.name.len() - language.len() - 1].clone(), lossy(std.sys.Fs.read(at)?))) }
+        }
+    } catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "$at: ${why(kind)}" } }
     out
 }
 
-/// Starts the host and gives it what plugins can use, from the folder `all.api`. Returns what's wrong, or nothing.
-priv fn Plugins.start_hosting(mut all: Plugins) -> str needs { std.sys.Process, std.sys.Fs } {
-    let input: Vec<str> = ["start"]
-    for (name, source) in read_modules(all.api) catch { PluginFault { why } => return why.clone() } { input.push(name.clone()); input.push(source.clone()) }
-    let s = start_sidecar(all.helper) catch { std.sys.IoError { kind, .. } => return why(kind) }
-    let trouble = try { let _ = s.ask(input, PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, .. } => if why == "" { "it said nothing" } else { why.clone() } }
-    if trouble != "" { s.stop(); return trouble }
+/// Starts the host if there's none, and a language in it, with what its plugins can use from the folder `all.api`. Returns
+/// what's wrong, or nothing.
+priv fn Plugins.start_language(mut all: Plugins, language: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let input: Vec<str> = ["start", language.clone()]
+    for (name, source) in read_modules(all.api, language) catch { PluginFault { why } => return why.clone() } { input.push(name.clone()); input.push(source.clone()) }
+    let s = match std.mem.replace(mut all.hosted, .None) { .Some(s) => s, .None => start_sidecar(all.helper) catch { std.sys.IoError { kind, .. } => return why(kind) } }
+    let is_over = false
+    let trouble = try { let _ = s.ask(input, PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, is_over: over } => { is_over = over; if why == "" { "it said nothing" } else { why.clone() } } }
+    if trouble == "" { s.languages.push(language.clone()) }
+    // Others may be running in it.
+    if is_over || s.languages.len() == 0 { s.stop(); return trouble }
     put_host(mut all, move s)
-    ""
+    trouble
 }
 
 priv fn put_host(mut all: Plugins, move s: Sidecar) needs { std.sys.Process } { stop_hosting(std.mem.replace(mut all.hosted, .Some(move s))) }
