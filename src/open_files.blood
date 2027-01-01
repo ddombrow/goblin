@@ -31,6 +31,9 @@ pub struct Files {
     pub folder_before: str = ""
     /// Where it's asked to go.
     pub folder_wanted: Option<str> = .None
+    /// A shell command to run, and whether the one that's running is to be stopped.
+    pub run_wanted: Option<(Piping, str)> = .None
+    pub stop_wanted: bool = false
 }
 
 /// The file itself, whatever links and dots are in `path`. It may not be there yet.

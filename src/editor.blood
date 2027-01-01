@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, RunShell { how: Piping, line: str }, StopShell, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -578,6 +578,11 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PrevProblem => e.go_to_problem(n, true)
         .FirstProblem => e.go_to_far_problem(false)
         .FinalProblem => e.go_to_far_problem(true)
+        .ShellPipe => e.ask_for(.Shell { how: .Replace })
+        .ShellPipeTo => e.ask_for(.Shell { how: .Ignore })
+        .ShellInsert => e.ask_for(.Shell { how: .Insert })
+        .ShellAppend => e.ask_for(.Shell { how: .Append })
+        .ShellKeep => e.ask_for(.Shell { how: .Keep })
         .GoWord => e.label_words(extend)
         .SelectUses => e.requests.push(.AskServer { what: USES_HERE })
         .PickJump => e.requests.push(.Pick { what: .Jumps })
@@ -1136,7 +1141,7 @@ priv fn Editor.values(e: Editor) -> Vec<Vec<u8>> {
     values
 }
 
-priv fn with_endings(text: Vec<u8>, crlf: bool) -> Vec<u8> {
+fn with_endings(text: Vec<u8>, crlf: bool) -> Vec<u8> {
     if !crlf && !text.contains(13) { return text.clone() }
     let out: Vec<u8> = Vec.with_capacity<u8>(text.len())
     for i in 0..text.len() {
@@ -1403,6 +1408,7 @@ priv fn Editor.prompt_key(mut e: Editor, k: Key) {
         "esc" | "C-c" => { e.go_back(); e.stop_asking(); e.steps = [] }
         "ret" => if e.asking == .Command { e.command(line) }
             else if e.asking == .Rename { if line.trim() != "" { e.requests.push(.Rename { to: line.trim().clone() }) } }
+            else if e.asking is .Shell { how } { if line.trim() != "" { e.requests.push(.RunShell { how, line: line.clone() }) } }
             else if line == "" && is_clipboard(e.asked_register) { e.requests.push(.Paste { register: e.asked_register.clone(), cmd: .AnswerAgain, count: 0 }) }
             else { e.answer(line) }
         "backspace" | "C-h" => if line != "" {
@@ -1422,6 +1428,8 @@ priv fn Editor.ask_plugin_for(mut e: Editor, name: str) { e.requests.push(.Plugi
 pub fn Editor.command(mut e: Editor, line: str) {
     let text = line.trim()
     if text == "" { return }
+    // `:!ls` too, as in Vim.
+    if text.starts_with("!") || text.starts_with("|") { e.requests.push(.RunShell { how: if text.starts_with("!") { .Show } else { .Replace }, line: text[1..text.len()].trim().clone() }); return }
     let space = text.find(" ") ?? text.len()
     let name = text[0..space].clone()
     let arg = text[space..text.len()].trim()
@@ -1467,6 +1475,12 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "set-option" | "set" => e.set_option(arg)
         "toggle-option" | "toggle" => e.toggle_option(arg)
         "get-option" | "get" => e.get_option(arg)
+        "run-shell-command" | "sh" => e.requests.push(.RunShell { how: .Show, line: move arg })
+        "pipe" => e.requests.push(.RunShell { how: .Replace, line: move arg })
+        "pipe-to" => e.requests.push(.RunShell { how: .Ignore, line: move arg })
+        "insert-output" => e.requests.push(.RunShell { how: .Insert, line: move arg })
+        "append-output" => e.requests.push(.RunShell { how: .Append, line: move arg })
+        "sh-stop" => e.requests.push(.StopShell)
         "theme" => e.pick_theme(arg)
         "lang" | "set-language" => e.pick_language(arg)
         "config-open" => e.requests.push(.OpenSettings)

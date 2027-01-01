@@ -33,6 +33,13 @@ test "settings by command" {
     assert e.theme == "terminal"
 }
 
+test "what runs shell commands" {
+    assert set_up_and_told("", ["set shell ['bash', '-c']"]) == "shell = ['bash', '-c']" && set_up_and_told("", ["get shell"]) == "shell = ['sh', '-c']" && set_up_and_told("", ["set shell bash"]).starts_with("!shell: ")
+    assert set_up_and_told("", ["set shell [\"it's\"]"]) == "shell = [\"it's\"]"
+    assert read_settings("shell = ['bash', '-c']").shell == ["bash", "-c"] && read_settings("").shell == ["sh", "-c"]
+    for bad in ["shell = 'sh'", "shell = []", "shell = ['']", "shell = [1]"] { let s = read_settings(bad); assert s.problems.len() == 1 && s.shell == ["sh", "-c"] }
+}
+
 test "every setting can be asked for" {
     for x in OPTIONS { assert !set_up_and_told("", ["get $x"]).starts_with("!") && !set_up_and_told("", ["get $x"]).contains("there's no") }
 }

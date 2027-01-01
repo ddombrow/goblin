@@ -57,6 +57,13 @@ folder or replaces what's there. A language server isn't asked to change what re
 again and `:reload-all` all that are open, which `u` takes back. `:earlier` and `:later` go through everything the text
 ever was, by so many changes or by time, as in `:earlier 10m` or `:later 1h 30m`.
 
+`|` runs a shell command for each selection and puts what it says in its place, such as `|sort` or `|jq .`. `!` puts what a command
+says before each selection and `Alt-!` after it, `$` keeps the selections for which a command succeeds, and `Alt-|` only gives
+them to it. If it fails for one of them nothing changes, and you see why. While it runs, other keys wait and `Ctrl-c` stops it.
+`:sh make`, or `:!make`, shows what a command says in a box once it's done (the start and the end if it's a lot), and you can go on typing meanwhile. `:sh` shows
+that again, and `:sh-stop` stops it, as quitting does. A warning shows at the bottom, where Helix puts it in your text. These can
+be bound to keys too, as in `F5 = ":sh make"`. Plugins can't run them, and nothing in a project's folder can.
+
 `:cd FOLDER` goes to another folder, `:cd` to your own, `:cd -` back to the last one, and `:pwd` says which it is.
 `Ctrl-z` goes back to the shell, where `fg` brings goblin back.
 
@@ -291,6 +298,7 @@ insert-final-newline = true                         # when saving, end the last 
 trim-trailing-whitespace = false                    # and take out blanks at the ends of lines
 trim-final-newlines = false                         # and empty lines at the end
 editor-config = true                                # do as a project's `.editorconfig` says
+shell = ["sh", "-c"]                                # what runs the commands for `|` and the like
 auto-format = false                                 # format files when they're saved, if the language server can
 
 [keys.normal]

@@ -38,7 +38,7 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
       - [x] Commands: `:reload-all`, `:cd`, `:update`, `:move`, `:earlier`, `:later`, `:lsp-restart`, `:set`
       - [x] Settings: relative line numbers, the margin when scrolling, rulers, blanks at the ends of lines and the last line's
             end when saving, `.editorconfig`
-- [ ] **Shell commands:** `|` `!` `$` and `:sh`, with what step 4 says about asking for things
+- [x] **Shell commands:** `|` `!` `$` and `:sh`, for what you type yourself. Plugins that ask for a program are in step 4
 - [ ] **Snippets** in completion
 - [ ] **Shell, HTML and CSS** syntax
 

@@ -175,7 +175,7 @@ priv fn told(findings: Vec<Finding>, errors: bool) -> str {
     "${if errors { "" } else { ", with a warning" }}: $place${f.what}$count"
 }
 
-priv fn first_line(text: str) -> str {
+fn first_line(text: str) -> str {
     for line in text.split("\n") { if line.trim() != "" { return "${line.trim()}" } }
     ""
 }

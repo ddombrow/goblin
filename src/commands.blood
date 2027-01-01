@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 222] = [
+pub const NAMED: [Named; 227] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -73,6 +73,11 @@ pub const NAMED: [Named; 222] = [
     Named { name: "goto_last_diag", cmd: .FinalProblem, extend: .None, doc: "Go to the last problem in the file (language server)" },
     Named { name: "select_references_to_symbol_under_cursor", cmd: .SelectUses, extend: .None, doc: "Select this name wherever it's used in the file (language server)" },
     Named { name: "jumplist_picker", cmd: .PickJump, extend: .None, doc: "List the places you jumped from" },
+    Named { name: "shell_pipe", cmd: .ShellPipe, extend: .None, doc: "Replace each selection with what a shell command makes of it" },
+    Named { name: "shell_pipe_to", cmd: .ShellPipeTo, extend: .None, doc: "Give each selection to a shell command" },
+    Named { name: "shell_insert_output", cmd: .ShellInsert, extend: .None, doc: "Put what a shell command says before each selection" },
+    Named { name: "shell_append_output", cmd: .ShellAppend, extend: .None, doc: "Put what a shell command says after each selection" },
+    Named { name: "shell_keep_pipe", cmd: .ShellKeep, extend: .None, doc: "Keep the selections for which a shell command succeeds" },
     Named { name: "suspend", cmd: .Shell, extend: .None, doc: "Go back to the shell, where fg brings goblin back" },
     Named { name: "goto_definition", cmd: .Definition, extend: .None, doc: "Go to where this is defined (language server)" },
     Named { name: "goto_declaration", cmd: .Declaration, extend: .None, doc: "Go to where this is declared (language server)" },
@@ -234,7 +239,7 @@ pub const NAMED: [Named; 222] = [
 ]
 
 /// What `Editor.command` knows.
-pub const TYPED: [Typed; 44] = [
+pub const TYPED: [Typed; 50] = [
     Typed { names: "write w", needs: false, doc: "Save the file, under another name if one follows" },
     Typed { names: "write! w!", needs: false, doc: "Save the file, even if it has changed on disk" },
     Typed { names: "write-quit wq x", needs: false, doc: "Save the file and quit" },
@@ -272,6 +277,12 @@ pub const TYPED: [Typed; 44] = [
     Typed { names: "set-option set", needs: true, doc: "Change a setting until you quit" },
     Typed { names: "toggle-option toggle", needs: true, doc: "Turn a setting on or off until you quit" },
     Typed { names: "get-option get", needs: true, doc: "Say what a setting is" },
+    Typed { names: "run-shell-command sh !", needs: true, doc: "Run a shell command and show what it says" },
+    Typed { names: "sh-stop", needs: false, doc: "Stop what :sh is running" },
+    Typed { names: "pipe |", needs: true, doc: "Replace each selection with what a shell command makes of it" },
+    Typed { names: "pipe-to", needs: true, doc: "Give each selection to a shell command" },
+    Typed { names: "insert-output", needs: true, doc: "Put what a shell command says before each selection" },
+    Typed { names: "append-output", needs: true, doc: "Put what a shell command says after each selection" },
     Typed { names: "theme", needs: true, doc: "Change the theme" },
     Typed { names: "set-language lang", needs: true, doc: "Change the language of the file" },
     Typed { names: "config-open", needs: false, doc: "Open the settings" },

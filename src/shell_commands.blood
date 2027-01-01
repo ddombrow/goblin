@@ -1,0 +1,282 @@
+/// `|`, `!`, `$` and `:sh`: runs what you typed as a shell would, and does something with what it says. It's only ever what you typed
+/// or bound to a key. Plugins can't get here, and neither can a project.
+///
+/// Unlike in Helix, goblin goes on drawing meanwhile, `Ctrl-c` stops it, nothing changes unless it worked for every selection, and
+/// what it says of errors is never put in the text.
+namespace goblin
+
+/// What's done with each selection, or with what the command says.
+@derive(Copy, Eq, Show)
+pub enum Piping { Replace, Ignore, Insert, Append, Keep, Show }
+
+fn Piping.label(p: Piping) -> str {
+    match p { .Replace => "pipe:", .Ignore => "pipe-to:", .Insert => "insert-output:", .Append => "append-output:", .Keep => "keep-pipe:", .Show => "sh:" }
+}
+
+/// How many run at once.
+priv const AT_ONCE: u64 = 8
+/// The most that all of them may say together, and how much is kept of what one says of errors.
+priv const MOST_SAID: u64 = 268435456
+priv const MOST_WRONG: u64 = 4096
+/// How much is kept of the start and of the end of what `:sh` says. Together it's what fits in the box.
+priv const HALF_SHOWN: u64 = 32000
+/// How much is read before something else gets a turn. No pipe holds more.
+priv const ONE_TURN: u64 = 1048576
+/// How long to wait before the screen shows that it's running.
+priv const AT_FIRST_NS: u64 = 20000000
+
+/// The command for one selection, the one at `nth`.
+priv struct Piped { nth: u64, child: std.sys.IoChild, input: Vec<u8>, sent: u64 = 0, out: std.bytes.Bytes, is_cut: bool = false, wrong: std.bytes.Bytes }
+
+/// A command, and what it was asked for: in `file`, whose text was `root` then.
+priv struct Errand {
+    how: Piping
+    line: str
+    file: u64
+    root: u32
+    age: u64
+    ranges: Vec<Range>
+    primary: u64
+    /// How many times it's to be run, how many times it has been started, and how many of those are done.
+    count: u64
+    next: u64 = 0
+    done: u64 = 0
+    runs: Vec<Piped> = []
+    /// What each said, and whether it went well.
+    outs: Vec<Vec<u8>> = []
+    went_well: Vec<bool> = []
+    size: u64 = 0
+    /// The first thing that was wrong, and what ended that.
+    wrong: str = ""
+    trouble: str = ""
+    began: u64
+}
+
+pub struct Shells {
+    /// Keys wait for this one, as what they do depends on what it makes of the text.
+    held: Option<Errand> = .None
+    /// `:sh`, which doesn't keep you waiting.
+    beside: Option<Errand> = .None
+    /// What `:sh` said last, and whether you've still to see it.
+    last: str = ""
+    is_new: bool = false
+}
+
+/// Whether keys have to wait.
+pub fn Shells.is_holding(s: Shells) -> bool { s.held is .Some(_) }
+
+/// When to look again, or 0 if nothing is running.
+pub fn Shells.next_look(s: Shells) -> u64 {
+    let now = std.perf.now_ns()
+    if s.held is .Some(x) { return now + if now - x.began < 300000000 { 2000000 } else { 10000000 } }
+    if s.beside is .Some(x) { return now + if now - x.began < 1000000000 { 5000000 } else { 50000000 } }
+    0
+}
+
+/// Starts what was asked for, and goes on with what's running. For the main loop.
+pub fn Shells.step(mut s: Shells, mut e: Editor, mut files: Files) needs { std.sys.Process } {
+    if std.mem.replace(mut files.stop_wanted, false) { s.stop_beside(mut e) }
+    if std.mem.replace(mut files.run_wanted, .None) is .Some((how, line)) { s.start(mut e, how, line) }
+    if std.mem.replace(mut s.held, .None) is .Some(x) {
+        if e.file != x.file || e.root != x.root || e.age != x.age { x.trouble = "the text has changed since" }
+        x.go_on(e)
+        if x.is_over() { e.take_from(x); x.end() } else {
+            e.say("running ${x.line}${if x.count > 1 { " (${x.done} of ${x.count})" } else { "" }}; Ctrl-c stops it")
+            end_errand(std.mem.replace(mut s.held, .Some(move x)))
+        }
+    }
+    if std.mem.replace(mut s.beside, .None) is .Some(x) {
+        x.go_on(e)
+        if x.is_over() {
+            let said = if x.outs.len() > 0 { lossy(x.outs[0]) } else { "" }
+            if said.trim() != "" { s.last = move said; s.is_new = true }
+            if x.trouble != "" { e.complain("${x.line}: ${x.trouble}") } else { e.say("ran ${x.line}") }
+            x.end()
+        } else { end_errand(std.mem.replace(mut s.beside, .Some(move x))) }
+    }
+    // Not while you're typing, as the next key would close it.
+    if s.is_new && e.mode != .Insert && !e.is_waiting() && e.prefix == "" && !e.is_playing() { s.is_new = false; e.pop_up(s.last) }
+}
+
+/// Goes on for a moment, so that what takes no time isn't drawn in between.
+pub fn Shells.wait_a_little(mut s: Shells, mut e: Editor, mut files: Files) needs { std.sys.Process } { s.wait_until(mut e, mut files, std.perf.now_ns() + AT_FIRST_NS) }
+
+fn Shells.wait_until(mut s: Shells, mut e: Editor, mut files: Files, until: u64) needs { std.sys.Process } {
+    while s.is_holding() && std.perf.now_ns() < until {
+        if std.mem.replace(mut s.held, .None) is .Some(x) {
+            if x.runs.len() > 0 { let _ = x.runs[0].child.wait_within(1000000) catch { std.sys.IoError { .. } => .None } }
+            end_errand(std.mem.replace(mut s.held, .Some(move x)))
+        }
+        s.step(mut e, mut files)
+    }
+}
+
+priv fn Shells.start(mut s: Shells, mut e: Editor, how: Piping, line: str) needs { std.sys.Process } {
+    if line.trim() == "" {
+        if how != .Show { e.complain("run what?") } else if s.last == "" { e.complain("run what? Nothing has said anything yet") } else { s.is_new = true }
+        return
+    }
+    if how == .Show && s.beside is .Some(x) { e.complain("still running ${x.line}; :sh-stop stops it"); return }
+    e.commit()
+    // These say the same whatever is selected.
+    let count = if how == .Insert || how == .Append || how == .Show { 1 } else { e.selection.ranges.len() }
+    let x = Errand { how, line: line.trim().clone(), file: e.file, root: e.root, age: e.age, ranges: e.selection.ranges.clone(), primary: e.selection.primary, count, began: std.perf.now_ns() }
+    for _ in 0..count { x.outs.push([]); x.went_well.push(false) }
+    if how == .Show { e.say("running ${x.line}"); end_errand(std.mem.replace(mut s.beside, .Some(move x))) } else { end_errand(std.mem.replace(mut s.held, .Some(move x))) }
+}
+
+/// For `Ctrl-c`.
+pub fn Shells.stop_held(mut s: Shells, mut e: Editor) needs { std.sys.Process } {
+    if std.mem.replace(mut s.held, .None) is .Some(x) {
+        e.complain("stopped ${x.line}")
+        e.steps = []
+        x.end()
+    }
+}
+
+/// For `:sh-stop`.
+pub fn Shells.stop_beside(mut s: Shells, mut e: Editor) needs { std.sys.Process } {
+    if std.mem.replace(mut s.beside, .None) is .Some(x) { e.say("stopped ${x.line}"); x.end() } else { e.complain("nothing is running") }
+}
+
+/// As goblin quits.
+pub fn Shells.stop(move s: Shells) needs { std.sys.Process } {
+    let Shells { held, beside, .. } = move s
+    if move held is .Some(x) { x.end() }
+    if move beside is .Some(x) { x.end() }
+}
+
+priv fn Errand.end(move x: Errand) needs { std.sys.Process } {
+    let Errand { runs, .. } = move x
+    for r in move runs { let Piped { child, .. } = move r; std.sys.IoChild.abort(move child) }
+}
+
+priv fn end_errand(move x: Option<Errand>) needs { std.sys.Process } { if move x is .Some(old) { old.end() } }
+
+priv fn Errand.is_over(x: Errand) -> bool { x.trouble != "" || x.done == x.count }
+
+/// Starts as many as there may be, and passes on what they take and say.
+priv fn Errand.go_on(mut x: Errand, e: Editor) needs { std.sys.Process } {
+    while x.trouble == "" && x.next < x.count && x.runs.len() < AT_ONCE {
+        let takes = x.how == .Replace || x.how == .Ignore || x.how == .Keep
+        let cmd = std.sys.command(e.settings.shell[0])
+        for i in 1..e.settings.shell.len() { cmd.args.push(e.settings.shell[i].clone()) }
+        cmd.args.push(x.line.clone())
+        // In a group of its own, so that it can be stopped with all it has started, and can't take keys from goblin.
+        let options = std.sys.SpawnOptions { stdin: if takes { .Pipe } else { .Null }, stdout: .Capture, stderr: if x.how == .Show { .MergeStdout } else { .Capture }, own_group: true, reset_sigpipe: true }
+        let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => { x.trouble = "couldn't start ${e.settings.shell[0]}: ${why(kind)}"; return } }
+        let input: Vec<u8> = if takes { e.store.slice(x.root, x.ranges[x.next].from(), x.ranges[x.next].to()) } else { [] }
+        x.runs.push(Piped { nth: x.next, child: move child, input, out: std.bytes.Bytes.new(), wrong: std.bytes.Bytes.new() })
+        x.next += 1
+    }
+    let i = 0u64
+    while i < x.runs.len() && x.trouble == "" {
+        // Before reading, so that one that has ended has said all it will. What it left running may go on without end.
+        let exit = x.runs[i].child.try_wait() catch { std.sys.IoError { kind, .. } => { x.trouble = why(kind); return } }
+        let n = x.runs[i].pass_on(x.how != .Show)
+        if x.how == .Show { x.runs[i].cut_middle() } else { x.size += n }
+        if x.size > MOST_SAID { x.trouble = "it says too much"; return }
+        let .Some(end) = exit else { i += 1; continue }
+        let r = x.runs.swap_remove(i) catch { std.NotFound { .. } => return }
+        x.take_end(move r, end)
+    }
+}
+
+/// Leaves only the start and the end of what it said, if that's a lot. What's wrong is mostly told at the end.
+priv fn Piped.cut_middle(mut r: Piped) {
+    let n = r.out.len()
+    if n <= 2 * HALF_SHOWN { return }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(r.out.view_of()[0..HALF_SHOWN])
+    out.push_bytes(r.out.view_of()[n - HALF_SHOWN..n])
+    r.out = move out
+    r.is_cut = true
+}
+
+/// What it said, with a line in place of what was cut and the parts of lines around that.
+priv fn said_in(out: [u8], is_cut: bool) -> Vec<u8> {
+    if !is_cut { return out.to_vec() }
+    let (a, b) = (HALF_SHOWN, HALF_SHOWN)
+    while a > 0 && out[a - 1] != '\n' { a -= 1 }
+    while b < out.len() && out[b] != '\n' { b += 1 }
+    // Unless it's all one line.
+    if a == 0 { a = HALF_SHOWN }
+    if b + 1 >= out.len() { b = HALF_SHOWN } else { b += 1 }
+    let all = out[0..a].to_vec()
+    if all[a - 1] != '\n' { all.push('\n') }
+    all.push_bytes(b"...\n")
+    all.push_bytes(out[b..out.len()])
+    all
+}
+
+/// Gives it what it takes and reads what it says, without waiting. How much that was.
+priv fn Piped.pass_on(mut r: Piped, has_wrong: bool) -> u64 needs { std.sys.Process } {
+    while r.sent < r.input.len() {
+        // One that has read enough is no trouble, as `head` does.
+        let n = r.child.write_some(r.input.view_of()[r.sent..r.input.len()]) catch { std.sys.IoError { kind, .. } => if kind == .WouldBlock { break } else { r.input.len() - r.sent } }
+        r.sent += n
+    }
+    if r.sent == r.input.len() { r.child.close_stdin() }
+    let had = r.out.len()
+    while r.out.len() - had < ONE_TURN { if (r.child.read_stdout_within(mut r.out, 0) catch { std.sys.IoError { .. } => 0 }) == 0 { break } }
+    let n = r.out.len() - had
+    if !has_wrong { return n }
+    let some = std.bytes.Bytes.new()
+    while some.len() < ONE_TURN { if (r.child.read_stderr_within(mut some, 0) catch { std.sys.IoError { .. } => 0 }) == 0 { break } }
+    let room = MOST_WRONG - std.num.min(MOST_WRONG, r.wrong.len())
+    r.wrong.push_bytes(some.view_of()[0..std.num.min(room, some.len())])
+    n
+}
+
+priv fn Errand.take_end(mut x: Errand, move r: Piped, end: std.sys.Exit) needs { std.sys.Process } {
+    let Piped { nth, child, out, is_cut, wrong, .. } = move r
+    // What it has left running goes on.
+    let _ = std.sys.IoChild.close_exit(move child) catch { std.sys.IoError { .. } => .Unknown }
+    let how_it_ended = match end { .Code { code } => if code == 0 { "" } else { "it ended with $code" }, .Signal { number } => "it was stopped by signal $number", .Unknown => "it crashed" }
+    let first = first_line(lossy(wrong.view_of()).trim())
+    if x.wrong == "" { x.wrong = first.clone() }
+    x.outs[nth] = said_in(out.view_of(), is_cut)
+    x.went_well[nth] = how_it_ended == ""
+    x.done += 1
+    if how_it_ended != "" && x.how != .Keep { x.trouble = if first != "" { first } else { how_it_ended } }
+}
+
+/// Does with the text what the command was for.
+priv fn Editor.take_from(mut e: Editor, x: Errand) {
+    if x.trouble != "" { e.complain("${x.line}: ${x.trouble}"); return }
+    if x.how == .Keep {
+        let (kept, primary) = (Vec.new<Range>(), 0u64)
+        let has_primary = false
+        for i in 0..x.ranges.len() {
+            if !x.went_well[i] { continue }
+            if i >= x.primary && !has_primary { primary = kept.len(); has_primary = true }
+            kept.push(x.ranges[i])
+        }
+        if kept.len() == 0 { e.complain("no selections remaining${if x.wrong != "" { "; ${x.wrong}" } else { "" }}"); return }
+        e.say("")
+        e.select(kept, if has_primary { primary } else { kept.len() - 1 })
+        return
+    }
+    if x.how != .Ignore {
+        let (edits, ranges) = (Vec.new<Edit>(), Vec.new<Range>())
+        let (put, took) = (0u64, 0u64)
+        for i in 0..x.ranges.len() {
+            let r = x.ranges[i]
+            let (from, to) = match x.how { .Insert => (r.from(), r.from()), .Append => (r.to(), r.to()), _ => (r.from(), r.to()) }
+            let text = with_endings(x.outs[if x.how == .Replace { i } else { 0 }], e.crlf)
+            // Commands end their last line, and it's only kept if that was selected too.
+            if r.from() < r.to() && e.store.byte(e.root, r.to() - 1) != '\n' && text.len() > 0 && text[text.len() - 1] == '\n' { text.truncate(text.len() - if text.len() > 1 && text[text.len() - 2] == '\r' { 2 } else { 1 }) }
+            let start = from + put - took
+            let end = start + text.len()
+            ranges.push(if r.anchor > r.head { Range.new(end, start) } else { Range.new(start, end) })
+            put += text.len()
+            took += to - from
+            if text.view_of() != e.store.slice(e.root, from, to).view_of() { edits.push(Edit { from, to, text: move text }) }
+        }
+        // A language server may have selected something else meanwhile. Undoing goes back to what the command was given.
+        e.select(x.ranges, x.primary)
+        if edits.len() > 0 { e.apply(edits, .Some(move ranges)); e.commit() }
+    }
+    // A warning is still worth knowing.
+    e.say(if x.wrong != "" { x.wrong.clone() } else if x.how == .Ignore { "ran ${x.line}" } else { "" })
+}

@@ -12,7 +12,7 @@ pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
     FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, GoFile, PickFile, PickFileHere, PickFileBeside, PickChanged, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, SignatureHelp, NextProblem, PrevProblem, FirstProblem, FinalProblem,
-    GoWord, SelectUses, PickJump, Shell, NextChange, PrevChange, FirstChange, FinalChange, NextParagraph, PrevParagraph,
+    GoWord, SelectUses, PickJump, Shell, ShellPipe, ShellPipeTo, ShellInsert, ShellAppend, ShellKeep, NextChange, PrevChange, FirstChange, FinalChange, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -142,6 +142,11 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "C-d" => .HalfDown
         "C-s" => .SaveJump
         "C-z" => .Shell
+        "|" => .ShellPipe
+        "A-|" => .ShellPipeTo
+        "!" => .ShellInsert
+        "A-!" => .ShellAppend
+        "$$" => .ShellKeep
         "C-o" => .JumpBack
         // Most terminals send the same for both.
         "C-i" | "tab" => .JumpForward
