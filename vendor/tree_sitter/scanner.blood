@@ -57,6 +57,10 @@ pub enum ScannerKind {
     Rust,
     Python,
     TypeScript,
+    Toml,
+    Yaml,
+    Markdown,
+    MarkdownInline,
 }
 
 /// `state` is what the scanner remembers from one token to the next, for those that do.
@@ -69,7 +73,8 @@ pub fn ext_scanner_for_lang(lang: Language) -> ExtScanner {
     if lang.external_token_count == 0 {
         return ExtScanner { kind: .None }
     }
-    let kinds: [(str, ScannerKind); 6] = [("javascript", .JavaScript), ("blood", .Blood), ("rust", .Rust), ("python", .Python), ("typescript", .TypeScript), ("tsx", .TypeScript)]
+    let kinds: [(str, ScannerKind); 10] = [("javascript", .JavaScript), ("blood", .Blood), ("rust", .Rust), ("python", .Python), ("typescript", .TypeScript), ("tsx", .TypeScript),
+        ("toml", .Toml), ("yaml", .Yaml), ("markdown", .Markdown), ("markdown_inline", .MarkdownInline)]
     for (name, kind) in kinds {
         if lang_name_eq(lang, name) { return ExtScanner { kind } }
     }
@@ -559,5 +564,16 @@ pub fn ext_scanner_scan(
         .Rust => rust_scan(mut s.state, lang, ext_lex_state, mut lex, src),
         .Python => python_scan(mut s.state, lang, ext_lex_state, mut lex, src),
         .TypeScript => typescript_scan(lang, ext_lex_state, mut lex, src),
+        .Toml => toml_scan(lang, ext_lex_state, mut lex, src),
+        .Yaml => yaml_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .Markdown => markdown_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .MarkdownInline => markdown_inline_scan(mut s.state, lang, ext_lex_state, mut lex, src),
     }
+}
+
+/// Which external tokens from `first` on can be here, as a bit for each. For grammars with more of them than fit in a `u32`.
+priv fn ext_valid_bits(lang: Language, ext_lex_state: u16, first: u16) -> u64 {
+    let bits: u64 = 0
+    for i in 0..64u16 { if lang_ext_valid(lang, ext_lex_state, first + i) { bits = bits | (1u64 << i.to_u64()) } }
+    bits
 }

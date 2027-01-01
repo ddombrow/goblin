@@ -76,7 +76,9 @@ priv fn Syntax.parts_of(mut x: Syntax, piece: u64, node: Option<tree_sitter.Quer
         for c in tree_sitter.query_cursor_captures(x.cursor, m) {
             let n = c.node
             if is_first && node is .Some(_) { is_first = false; continue }
-            if n.start_byte < n.end_byte || is_first { out.push(Part { from: from + n.start_byte.to_u64(), to: from + n.end_byte.to_u64(), is_named: n.is_named(), piece, node: .Some(n) }) }
+            let end = x.text.len() - x.added
+            let (a, b) = (std.num.min(from + n.start_byte.to_u64(), end), std.num.min(from + n.end_byte.to_u64(), end))
+            if a < b || is_first { out.push(Part { from: a, to: b, is_named: n.is_named(), piece, node: .Some(n) }) }
             is_first = false
         }
     }
@@ -110,7 +112,7 @@ priv fn Syntax.whole(mut x: Syntax) -> Option<Level> {
         if roots.len() > 0 && roots[0].node is .Some(n) { x.add_parts(i, n, mut parts) }
     }
     whole.from = if parts.len() > 0 { parts[0].from } else { 0 }
-    whole.to = x.text.len()
+    whole.to = x.text.len() - x.added
     whole.node = .None
     .Some(Level { part: whole, at: 0, parts: .Some(parts) })
 }

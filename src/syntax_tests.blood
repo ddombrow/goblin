@@ -1,74 +1,165 @@
 namespace goblin
 
-priv fn tones_of(name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
+priv fn tones_of(name: str, text: str) -> str needs { std.sys.Fs } {
     let e = Editor.new(std.bytes.of_str(text))
-    let out = ""
-    if load_syntax("runtime/grammars", language_of(name))? is .Some(found) {
-        let list: Vec<Syntax> = [found]
-        list[0].update(e)
-        out = letters(list[0].tones(0, text.len()))
-    }
-    out
+    e.path = name.clone()
+    let g = Grammar { dir: "runtime/grammars" }
+    g.load(mut e)
+    if g.found.len() == 0 { return e.status.clone() }
+    g.found[0].update(e)
+    letters(g.tones(0, text.len()))
 }
+
+priv fn letters_end(tones: str, n: u64) -> str { tones[tones.len() - n..tones.len()].clone() }
 
 priv fn letters(tones: Vec<Tone>) -> str {
     let out = ""
     for t in tones {
-        out.push(match t { .Plain => ".", .Comment => "#", .Keyword => "k", .Text => "s", .Constant => "c", .Function => "f", .Type => "t", .Attribute => "a", .Special => "!" })
+        out.push(match t { .Plain => ".", .Comment => "#", .Keyword => "k", .Text => "s", .Constant => "c", .Function => "f", .Type => "t", .Attribute => "a", .Special => "!", .Strong => "*", .Emphasis => "/" })
     }
     out
 }
 
 test "colours" {
     provide { std.sys.SystemFs } {
-        assert tones_of("a.c", "int x = 1; // hi")? == "ttt.....c..#####"
+        assert tones_of("a.c", "int x = 1; // hi") == "ttt.....c..#####"
         // Not a macro for a type, which it could be as well.
-        assert tones_of("a.c", "void f() { g(x); }")? == "tttt.f.....f......"
-        assert tones_of("a.go", "func f() string { return `a` }")? == "kkkk.f...tttttt...kkkkkk.sss.."
-        assert tones_of("a.txt", "int")? == ""
+        assert tones_of("a.c", "void f() { g(x); }") == "tttt.f.....f......"
+        assert tones_of("a.go", "func f() string { return `a` }") == "kkkk.f...tttttt...kkkkkk.sss.."
+        assert tones_of("a.txt", "int") == ""
     }
 }
 
 test "colours in Rust, Python and TypeScript" {
     provide { std.sys.SystemFs } {
         // An empty comment, a raw string with its hashes, nested comments, and numbers that are floats or not.
-        assert tones_of("a.rs", "//\nlet x = 1;")? == "##.kkk.....c."
-        assert tones_of("a.rs", "let s = r#\"a\"b\"#; /* c /* d */ e */")? == "kkk.....ssssssss..#################"
-        assert tones_of("a.rs", "fn f(x: &'a str) { 1.5e3; 1.max(2) }")? == "kk.f....kaa.ttt....ccccc..c.fff.c..."
+        assert tones_of("a.rs", "//\nlet x = 1;") == "##.kkk.....c."
+        assert tones_of("a.rs", "let s = r#\"a\"b\"#; /* c /* d */ e */") == "kkk.....ssssssss..#################"
+        assert tones_of("a.rs", "fn f(x: &'a str) { 1.5e3; 1.max(2) }") == "kk.f....kaa.ttt....ccccc..c.fff.c..."
         // Indentation, a docstring, and code in a string.
-        assert tones_of("a.py", "def f(a):\n    if a:\n        return 1\n    # b\n    return a\n")? == "kkk.f.........kk............kkkkkk.c.....###.....kkkkkk..."
-        assert tones_of("a.py", "def f():\n    \"\"\"a\n    b\"\"\"\n    pass\n")? == "kkk.f........sssssssssssss.....kkkk."
-        assert tones_of("a.py", "s = f\"a{b!r}c\" + rb'\\''")? == "....sss..ss.ss...ssssss"
+        assert tones_of("a.py", "def f(a):\n    if a:\n        return 1\n    # b\n    return a\n") == "kkk.f.........kk............kkkkkk.c.....###.....kkkkkk..."
+        assert tones_of("a.py", "def f():\n    \"\"\"a\n    b\"\"\"\n    pass\n") == "kkk.f........sssssssssssss.....kkkk."
+        assert tones_of("a.py", "s = f\"a{b!r}c\" + rb'\\''") == "....sss..ss.ss...ssssss"
         // Semicolons that aren't there, a type in a pattern, and code in a string.
-        assert tones_of("a.ts", "let a = 1\nlet s = `a$${b}c`\n")? == "kkk.....c.kkk.....ss....ss."
-        assert tones_of("a.ts", "type F = ({a}: {a: number}) => number")? == "kkkk.t.............tttttt......tttttt"
-        assert tones_of("a.tsx", "let a = <b c=\"d\">it's {1}</b>")? == "kkk......a.a.sss.......c...a."
-        assert tones_of("a.js", "let s = `a$${b}c`")? == "kkk.....ss....ss"
+        assert tones_of("a.ts", "let a = 1\nlet s = `a$${b}c`\n") == "kkk.....c.kkk.....ss....ss."
+        assert tones_of("a.ts", "type F = ({a}: {a: number}) => number") == "kkkk.t.............tttttt......tttttt"
+        assert tones_of("a.tsx", "let a = <b c=\"d\">it's {1}</b>") == "kkk......a.a.sss.......c...a."
+        assert tones_of("a.js", "let s = `a$${b}c`") == "kkk.....ss....ss"
     }
 }
 
 test "the rest is coloured after a mistake in Rust, Python and TypeScript" {
     provide { std.sys.SystemFs } {
-        assert tones_of("a.rs", "fn a() {\n let x = ;\n}\nfn b() { 5 }")? == "kk........kkk.........kk.f.....c.."
-        assert tones_of("a.py", "def a():\n    x = \n    return 1\n\ndef b():\n    return 2\n")? == "kkk...................kkkkkk.c..kkk.f........kkkkkk.c."
-        assert tones_of("a.ts", "class A {\n a() {\n  this.\n }\n}\nconst c = 1")?.ends_with("kkkkk.....c")
+        assert tones_of("a.rs", "fn a() {\n let x = ;\n}\nfn b() { 5 }") == "kk........kkk.........kk.f.....c.."
+        assert tones_of("a.py", "def a():\n    x = \n    return 1\n\ndef b():\n    return 2\n") == "kkk...................kkkkkk.c..kkk.f........kkkkkk.c."
+        assert tones_of("a.ts", "class A {\n a() {\n  this.\n }\n}\nconst c = 1").ends_with("kkkkk.....c")
+    }
+}
+
+test "colours of Markdown, TOML and YAML" {
+    provide { std.sys.SystemFs } {
+        assert tones_of("a.md", "# a `b` **c**\n\nd *e* [f](g)\n") == "kkkkkskkkk*kkk..../...f..c.."
+        assert tones_of("a.toml", "[a.b]\nk = \"v\"\nd = 1979-05-27\n") == ".t.t..a...sss.a...!!!!!!!!!!."
+        assert tones_of("a.yaml", "a: b\n\"q\": 12\nl:\n  - &x true\n  - |\n    c\n") == "a..s.aaa..cc.a.......t.cccc......sssssss"
+        // A heading is one before it has a line's end after it.
+        assert tones_of("a.md", "a\n\n# b") == "...kkk"
+        assert tones_of("a.md", "> a *b*\n") == "..###/##"
+    }
+}
+
+/// Where the lists are in Markdown that was read.
+priv fn lists_in(mut x: Syntax) -> str fails { tree_sitter.BadQuery } {
+    let q = tree_sitter.query_new_with_key(x.lang, "(list) @it", key())?
+    let out = ""
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
+    let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
+    tree_sitter.query_cursor_exec_root(mut x.cursor, x.pieces[0].tree)
+    while tree_sitter.query_cursor_next_match(mut x.cursor, q, x.pieces[0].tree, x.lang) is .Some(m) {
+        for c in tree_sitter.query_cursor_captures(x.cursor, m) { out.push("${if out == "" { "" } else { ", " }}list ${c.node.start_byte}-${c.node.end_byte}") }
+    }
+    out
+}
+
+test "a list mark far to the right" {
+    provide { std.sys.SystemFs } {
+        // An empty one can only be that after a link's definition. From 18 on, what the scanner opens isn't a list item to it
+        // any more, so that ends with the line, as in C.
+        for (spaces, wanted) in [(8u64, "list 7-17"), (17, "list 7-28"), (18, "list 7-27"), (300, "list 7-309")] {
+            let text = "[a]: b\n${" ".repeat(spaces)}*\nu\n"
+            if load_grammar("runtime/grammars", "markdown")? is .Some(found) {
+                let l: Vec<Syntax> = [found]
+                l[0].read(std.bytes.of_str(text))
+                let got = lists_in(mut l[0])?
+                assert "$spaces: $got" == "$spaces: $wanted"
+            }
+        }
+    }
+}
+
+test "one language in another" {
+    provide { std.sys.SystemFs } {
+        assert tones_of("a.md", "---\na: 1\n---\n") == "....a..c....."
+        // By name or by ending, and without what the quote puts before each line.
+        assert tones_of("a.md", "```rust\nfn f() {}\n```\n") == "...aaaaskk.f.........s"
+        assert tones_of("a.md", "> ```py\n> \"\"\"a\n> b\"\"\"\n> ```\n") == ".....aas..sssss..ssss......s"
+        // One there's no grammar for.
+        assert tones_of("a.md", "```sh\nfn f\n```\n") == "...aassssss...s"
+        // Something in Markdown in Markdown.
+        assert tones_of("a.md", "~~~~md\n# a\n```json\n[1]\n```\n~~~~\n") == "....aaskkkk...aaaas.c.....s....s"
+        assert tones_of("a.rs", "fn f() { a!(1, b!(\"c\", x.d(2))); }") == "kk.f.....ff.c..ff.sss....f.c......"
+        assert tones_of("a.c", "#define F(x) return 1\n") == "kkkkkkk.f....kkkkkk.c."
+        assert tones_of("a.ts", "json`{\"a\": 1}`") == "ffffs.aaa..c.s"
+        // Markdown in Markdown that doesn't end in a `\n`, as its lines end in `\r`.
+        assert tones_of("a.md", "~~~~md\r```rs\rfn f() {}\r~~~~\r") == "....aas...aaskk.f..........s"
+        // The same text again isn't as deep in other macros, so there's more to say about it.
+        let deep = "fn f() { a!(b!(c!(d!(p!(x.q()))))); "
+        assert letters_end(tones_of("a.rs", "${deep}d!(p!(x.q())); }"), 16) == "ff.ff...f......."
+        // Go's comments aren't Markdown here, as they are in Helix.
+        assert tones_of("a.go", "// *a*\npackage b\n").starts_with("######.")
+    }
+}
+
+/// Changes to a file with others in it, with only some of it on screen, give what a fresh start gives.
+test "colours that were kept are the right ones" (seed: u64) {
+    provide { std.sys.SystemFs } {
+        let bits: Vec<str> = ["`", "```", "\n", "*", "> ", "# ", "a", "\"", "rs", "py", "- ", "{", "1", "    ", "|", "~~~", "---\n"]
+        let rng = seed % 1000003 * 7919 + 77
+        let e = Editor.new(b"---\na: 1\n---\n# a *b*\n\n```rs\nfn f() { g!(1) }\n```\n\n> c `d`\n> ```py\n> return 1\n> ```\n\n- e **f**\n\n| a | b |\n| - | - |\n| *c* | d |\n")
+        e.path = "a.md"
+        let g = Grammar { dir: "runtime/grammars" }
+        g.load(mut e)
+        for n in 0..12u64 {
+            let len = e.store.len(e.root)
+            let from = next(mut rng, len + 1)
+            let edit: Vec<Edit> = [Edit { from, to: std.num.min(len, from + next(mut rng, 4)), text: std.bytes.of_str(bits[next(mut rng, bits.len())]) }]
+            e.root = e.store.edit(e.root, edit)
+            g.found[0].update(e)
+            let size = e.store.len(e.root)
+            let a = next(mut rng, size + 1)
+            let b = a + next(mut rng, size - a + 1)
+            let _ = g.tones(a, b)
+            let all = letters(g.tones(0, size))
+            assert letters(g.tones(a, b)) == all[a..b]
+            let now = lossy(e.text())
+            if all != tones_of("a.md", now) { assert "edit $n" == now }
+        }
     }
 }
 
 test "a plain name for something doesn't take away its colour" {
     provide { std.sys.SystemFs } {
         // Blood's query has a second, plain name for methods and variants, and C's for constants that are arguments.
-        assert tones_of("a.blood", "fn f() { x.foo(); x.foo<u8>() }")? == "kk.f.......fff......fff.tt....."
-        assert tones_of("a.blood", "enum E { A, B(u8) }")? == "kkkk.....c..c.tt..."
-        assert tones_of("a.blood", "fn f() { \"a$${x.y}b\" }")?.starts_with("kk.f.....ss")
-        assert tones_of("a.c", "int x = f(MAX, y);")? == "ttt.....f.ccc....."
-        assert tones_of("a.json", "{\"a\": 1}")? == ".sss..c."
+        assert tones_of("a.blood", "fn f() { x.foo(); x.foo<u8>() }") == "kk.f.......fff......fff.tt....."
+        assert tones_of("a.blood", "enum E { A, B(u8) }") == "kkkk.....c..c.tt..."
+        assert tones_of("a.blood", "fn f() { \"a$${x.y}b\" }").starts_with("kk.f.....ss")
+        assert tones_of("a.c", "int x = f(MAX, y);") == "ttt.....f.ccc....."
+        assert tones_of("a.json", "{\"a\": 1}") == ".aaa..c."
     }
 }
 
 test "colours go on after syntax errors" {
     provide { std.sys.SystemFs } {
-        assert tones_of("a.js", "let x = = 3;\nlet s = \"a\"; // b\n) }\nreturn 1")?
+        assert tones_of("a.js", "let x = = 3;\nlet s = \"a\"; // b\n) }\nreturn 1")
             == "kkk.......c..kkk.....sss..####.....kkkkkk.c"
     }
 }
@@ -76,19 +167,19 @@ test "colours go on after syntax errors" {
 test "Blood's own colours" {
     provide { std.sys.SystemFs } {
         // The scanner's work: a raw string, a closure's brace, and a member on the next line.
-        assert tones_of("a.blood", "fn f() -> u64 { 1 } // x")? == "kk.f......ttt...c...####"
-        assert tones_of("a.blood", "fn f() { let a = r#\"b\"c\"# }")? == "kk.f.....kkk.....ssssssss.."
-        assert tones_of("a.blood", "fn f() { let n = xs\n    .map { x => \"a$$b\" } }")? == "kk.f.....kkk........................ss!!s...."
+        assert tones_of("a.blood", "fn f() -> u64 { 1 } // x") == "kk.f......ttt...c...####"
+        assert tones_of("a.blood", "fn f() { let a = r#\"b\"c\"# }") == "kk.f.....kkk.....ssssssss.."
+        assert tones_of("a.blood", "fn f() { let n = xs\n    .map { x => \"a$$b\" } }") == "kk.f.....kkk........................ss!!s...."
     }
 }
 
 test "a mistake in a Blood function leaves the rest of it coloured" {
     provide { std.sys.SystemFs } {
         // The parser never got to finish `a`, so its name is plain.
-        assert tones_of("a.blood", "fn a() {\n let x = = 3\n if y { 4 }\n}\nfn b() {}")?
+        assert tones_of("a.blood", "fn a() {\n let x = = 3\n if y { 4 }\n}\nfn b() {}")
             == "kk........kkk.......c..kk.....c.....kk.f....."
         // Not closed yet.
-        assert tones_of("a.blood", "fn a() {\n if y {\n 4\n}\nfn b() { 5 }")?
+        assert tones_of("a.blood", "fn a() {\n if y {\n 4\n}\nfn b() { 5 }")
             == "kk........kk......c......f.....c.."
     }
 }
@@ -142,5 +233,8 @@ test "changes give the same colours as a fresh start" (seed: u64) {
         keeps_up("a.ts", "let a = `b$${c}d`\nfunction f(x?: number): string { return /r/g.test(x) ? \"a\" : \"b\" }\n// one\nclass T<U> { m(): void { f(1) } }\ninterface I { k: string }\n", seed, 12)?
         keeps_up("a.tsx", "const a = (p: P) => <b c=\"d\">it's {p.x} <i/></b>\nfunction f(x: number) { return x }\n// one\n", seed, 12)?
         keeps_up("a.json", "{ \"a\": [1, 2, { \"b\": null }], \"c\": \"d\", \"e\": { \"f\": true } }\n", seed, 12)?
+        keeps_up("a.toml", "# one\na = 1\n[b.c]\nd = \"e\"\nf = \"\"\"g\nh\"\"\"\n[[i]]\nj = [1, { k = true }]\n", seed, 12)?
+        keeps_up("a.yaml", "# one\na: 1\nb:\n  - c\n  - d: 'e'\n    f: [1, {g: h}]\ni: |\n  j\n   k\n---\nl: &m n\n", seed, 12)?
+        keeps_up("a.md", "# a\n\nb *c*\nd\n\n- e\n  - f\n\n> g\n> ```\n> h\n> ```\n\n| a | b |\n| - | - |\n| c | d |\n\n<p>\n\n    i\n", seed, 12)?
     }
 }

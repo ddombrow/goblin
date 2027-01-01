@@ -38,24 +38,6 @@ priv fn own_program() -> str needs { std.os.Libc } {
 /// Where the grammars and what plugins in Heme can use are: next to the program unless told otherwise.
 priv fn runtime_dir() -> str needs { std.sys.Env, std.os.Libc } { std.sys.Env.var_non_empty("GOBLIN_RUNTIME") ?? "${program_dir()}/runtime" }
 
-/// The grammar for the open file, if there is one in `dir`.
-pub struct Grammar { dir: str, language: Option<str> = .None, found: Vec<Syntax> = [] }
-
-/// The next text isn't the one it knows, even if it seems so.
-pub fn Grammar.forget_text(mut g: Grammar) { if g.found.len() > 0 { g.found[0].ready = false } }
-
-/// Loads it if the language isn't what it was.
-pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
-    let language = e.language()
-    if g.language == .Some(language.clone()) { return }
-    g.language = .Some(language.clone())
-    g.found = try { match load_syntax(g.dir, language)? { .Some(x) => [x], .None => [] } } catch {
-        std.sys.IoError { kind, .. } => { e.complain("couldn't load the grammar: ${why(kind)}"); [] }
-        tree_sitter.BadTable { msg } => { e.complain("bad grammar: $msg"); [] }
-        tree_sitter.BadQuery { .. } => { e.complain("bad highlight query for $language"); [] }
-    }
-}
-
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
@@ -144,7 +126,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if is_early {} else if grammar.found.len() > 0 {
             let (from, to) = e.visible()
             grammar.found[0].update(e)
-            tones = grammar.found[0].tones(from, to)
+            tones = grammar.tones(from, to)
         } else {
             let (from, to) = e.visible()
             tones = e.plugin_tones(mut plugins, e.store.slice(e.root, from, to))

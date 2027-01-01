@@ -34,6 +34,41 @@ test "growing and shrinking" {
     }
 }
 
+test "a line's end that isn't in the file" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // To Markdown's grammar there's one after `b`.
+        assert selected_in("a.md", "a\n\n# b", "/b<ret><A-o>") == "[# b]"
+        assert selected_in("a.md", "a\n\n# b", "/b<ret><A-o><A-o><A-o><A-o>") == "[a\n\n# b]"
+    }
+}
+
+/// The parts without any text in Markdown that was read.
+priv fn empty_parts(mut x: Syntax) -> str {
+    let out = ""
+    let todo: Vec<Part> = []
+    if x.top() is .Some(top) { if top.parts is .Some(first) { for p in first { todo.push(p) } } }
+    while todo.len() > 0 {
+        let p = todo.pop() catch { NotFound => break }
+        if p.from >= p.to { out.push("${p.from}-${p.to} ") }
+        for q in x.inside(p) { todo.push(q) }
+    }
+    out
+}
+
+test "there are no parts without text" {
+    provide { std.sys.SystemFs } {
+        // Here the line's end that was added is all there is of the code.
+        for text in ["> ~~~ a\n> ", "> ~~~   foo\n> ", "a\n\n> ```\n> "] {
+            if load_grammar("runtime/grammars", "markdown")? is .Some(found) {
+                let l: Vec<Syntax> = [found]
+                l[0].read(std.bytes.of_str(text))
+                let got = empty_parts(mut l[0])
+                assert "$text: $got" == "$text: "
+            }
+        }
+    }
+}
+
 test "what's next to it, and inside" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         for (keys, wanted) in [("/22<ret><A-n>", "[]]"), ("/22<ret><A-n><A-n>", "[,]"), ("/22<ret><A-p>", "<,]"), ("/22<ret><A-p><A-p>", "<1]"),

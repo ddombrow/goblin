@@ -16,6 +16,15 @@ typedef struct { uint16_t lex_state, external_lex_state, reserved_word_set_id; }
 #else
 #define NEW(field, otherwise) field
 #endif
+#ifdef ABI_13
+#define PRIMARY(l) ((const uint16_t *)0)
+#else
+#define PRIMARY(l) (l)->primary_state_ids
+#endif
+
+#ifndef UNUSED
+#define UNUSED __attribute__((unused))
+#endif
 
 #undef START_LEXER
 #undef ADVANCE
@@ -101,7 +110,7 @@ static Dfa dfa(LexFn fn, unsigned states) {
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     const TSLanguage *l = GRAMMAR();
-    if (l->abi_version != 14 && l->abi_version != 15) { fprintf(stderr, "unsupported ABI %u\n", l->abi_version); return 1; }
+    if (l->abi_version != 13 && l->abi_version != 14 && l->abi_version != 15) { fprintf(stderr, "unsupported ABI %u\n", l->abi_version); return 1; }
     uint32_t names = l->symbol_count + l->alias_count, small = l->state_count - l->large_state_count;
     Buf b = {0};
 
@@ -178,7 +187,7 @@ int main(int argc, char **argv) {
         l->state_count, l->large_state_count, l->field_count, l->production_id_count, l->max_alias_sequence_length,
         main_lex.states, main_lex.runs, main_lex.ranges, kw.states, kw.runs, kw.ranges,
         l->keyword_capture_token, words, word_max, entries, items, fields, small_len, large_words,
-        l->primary_state_ids ? 1 : 0,
+        PRIMARY(l) ? 1 : 0,
     };
     for (size_t i = 0; i < sizeof head / sizeof head[0]; i++) u32(&b, head[i]);
     str(&b, argv[1]);
@@ -196,7 +205,7 @@ int main(int argc, char **argv) {
     for (uint32_t i = 0; i < l->external_token_count; i++) u16(&b, l->external_scanner.symbol_map[i]);
     for (uint32_t i = 0; i < ext * l->external_token_count; i++) u8(&b, l->external_scanner.states[i]);
     for (uint32_t i = 0; i < words * word_max; i++) u16(&b, NEW(l->reserved_words[i], 0));
-    for (uint32_t i = 0; l->primary_state_ids && i < l->state_count; i++) u16(&b, l->primary_state_ids[i]);
+    for (uint32_t i = 0; PRIMARY(l) && i < l->state_count; i++) u16(&b, PRIMARY(l)[i]);
 
     FILE *f = fopen(argv[2], "wb");
     if (!f || fwrite(b.b, 1, b.n, f) != b.n || fclose(f)) { perror(argv[2]); return 1; }

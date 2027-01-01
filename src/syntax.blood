@@ -11,7 +11,7 @@ priv const MAX_PIECES: u64 = 2000
 
 /// What colour a byte gets. `Plain` leaves it as it is.
 @derive(Copy, Eq, Show)
-pub enum Tone { Plain, Comment, Keyword, Text, Constant, Function, Type, Attribute, Special }
+pub enum Tone { Plain, Comment, Keyword, Text, Constant, Function, Type, Attribute, Special, Strong, Emphasis }
 
 /// Blood only allows statements inside a function, so a piece that starts in the middle of one is
 /// read as if this came first.
@@ -49,6 +49,10 @@ pub struct Syntax {
     objects: tree_sitter.Query
     object_patterns: Patterns
     priv tones: Vec<Option<Tone>>
+    /// Finds text in another language, if the grammar has any, and which that is for each pattern.
+    inside: Option<tree_sitter.Query>
+    inside_patterns: Patterns
+    insides: Vec<Inside>
     priv parser: tree_sitter.Parser
     priv cursor: tree_sitter.QueryCursor
     priv pieces: Vec<Piece> = []
@@ -57,6 +61,8 @@ pub struct Syntax {
     /// What trees are made in, before a copy just big enough is kept.
     priv scratch: tree_sitter.Tree
     priv text: Vec<u8> = []
+    /// How much of the end of `text` isn't in the file.
+    added: u64 = 0
     /// The version of the text that `pieces` is for.
     priv root: u32 = 0
     priv age: u64 = 0
@@ -79,6 +85,12 @@ pub fn tone_of(capture: str) -> Tone {
         else if is_a(capture, "function") || is_a(capture, "constructor") { .Function }
         else if is_a(capture, "type") || is_a(capture, "namespace") { .Type }
         else if is_a(capture, "attribute") || is_a(capture, "label") || is_a(capture, "tag") { .Attribute }
+        // Of Markdown.
+        else if is_a(capture, "markup.heading") { .Keyword } else if is_a(capture, "markup.bold") { .Strong }
+        else if is_a(capture, "markup.italic") { .Emphasis } else if is_a(capture, "markup.raw") { .Text }
+        else if is_a(capture, "markup.quote") || is_a(capture, "markup.strikethrough") { .Comment }
+        else if is_a(capture, "markup.link.url") { .Constant } else if is_a(capture, "markup.link") { .Function }
+        else if is_a(capture, "markup.list") { .Special }
         else { .Plain }
 }
 
@@ -86,7 +98,11 @@ priv fn key() -> std.crypto.SipKey { let zero: [u8; 16] = [0; 16]; std.crypto.Si
 
 /// Loads the grammar for `language` from `dir`. `None` if there isn't one; fails with why if it's bad.
 pub fn load_syntax(dir: str, language: str) -> Option<Syntax> needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
-    let name = grammar_of(language)
+    load_grammar(dir, grammar_of(language))?
+}
+
+/// The same by the name of the grammar.
+pub fn load_grammar(dir: str, name: str) -> Option<Syntax> needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {
     if name == "" || !std.sys.Fs.exists("$dir/$name.bstb")? { return .None }
     let lang = tree_sitter.load_language(std.sys.Fs.read("$dir/$name.bstb")?)?
     let parser = tree_sitter.parser_new()
@@ -98,7 +114,10 @@ pub fn load_syntax(dir: str, language: str) -> Option<Syntax> needs { std.sys.Fs
     for i in 0..tree_sitter.query_capture_count(query) {
         let capture = lossy(tree_sitter.query_capture_name(query, tree_sitter.CaptureId.from_u32(i)))
         // Those with a `_` are only for the query's own use.
-        tones.push(if capture.starts_with("_") { .None } else { .Some(tone_of(capture)) })
+        tones.push(if capture.starts_with("_") { .None }
+            // In these the names of things are the point, and shouldn't look like the values.
+            else if capture == "variable.other.member" && (name == "json" || name == "toml" || name == "yaml") { .Some(.Attribute) }
+            else { .Some(tone_of(capture)) })
     }
     let objects = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.objects.scm")?, key())?
     // Grammars such as C's say which reading to prefer, for one that `f(x);` calls something and isn't a macro for a type.
@@ -106,11 +125,20 @@ pub fn load_syntax(dir: str, language: str) -> Option<Syntax> needs { std.sys.Fs
     let scratch = tree_sitter.tree_new(0, 0, true)
     let patterns = patterns_in(query)
     let object_patterns = patterns_in(objects)
-    .Some(Syntax { name, lang: move lang, query: move query, errors: move errors, every: move every, patterns: move patterns, objects: move objects, object_patterns: move object_patterns, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: move scratch })
+    let inside: Option<tree_sitter.Query> = .None
+    let inside_patterns = Patterns { by_id: [] }
+    let insides: Vec<Inside> = []
+    if std.sys.Fs.exists("$dir/$name.injections.scm")? {
+        let q = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.injections.scm")?, key())?
+        inside_patterns = patterns_in(q)
+        insides = insides_in(mut q, name)
+        inside = .Some(move q)
+    }
+    .Some(Syntax { name: name.clone(), inside: move inside, inside_patterns: move inside_patterns, insides: move insides, lang: move lang, query: move query, errors: move errors, every: move every, patterns: move patterns, objects: move objects, object_patterns: move object_patterns, tones: move tones, parser: move parser, cursor: tree_sitter.query_cursor_new(), scratch: move scratch })
 }
 
 /// The regular expressions in a query.
-priv fn patterns_in(query: tree_sitter.Query) -> Patterns {
+fn patterns_in(query: tree_sitter.Query) -> Patterns {
     let by_id: Vec<Option<regex.Matcher>> = []
     for _ in 0..tree_sitter.query_string_count(query) { by_id.push(.None) }
     for p in 0..tree_sitter.query_pattern_count(query) {
@@ -155,7 +183,24 @@ pub fn Syntax.update(mut x: Syntax, e: Editor) {
     x.root = e.root
     x.age = e.age
     if e.store.len(e.root) > SYNTAX_MAX { x.text = []; x.pieces = []; x.next = Place { from: 0, line_end: 0, tries: 0 }; return }
-    let was = std.mem.replace(mut x.text, e.text())
+    x.change_to(e.text())
+}
+
+/// Parses text that has nothing to do with the last.
+pub fn Syntax.read(mut x: Syntax, move text: Vec<u8>) {
+    x.ready = false
+    x.shown_of = .None
+    x.text = []
+    x.pieces = []
+    x.next = Place { from: 0, line_end: 0, tries: 0 }
+    x.change_to(move text)
+}
+
+priv fn Syntax.change_to(mut x: Syntax, move text: Vec<u8>) {
+    // To this grammar a heading without a line's end after it is an error, and you type those.
+    x.added = 0
+    if x.name == "markdown" && text.len() > 0 && text[text.len() - 1] != '\n' { text.push('\n'); x.added = 1 }
+    let was = std.mem.replace(mut x.text, move text)
     let (head, tail) = in_common(was, x.text)
     let old_end = was.len() - tail
     let new_end = x.text.len() - tail

@@ -56,6 +56,10 @@ test "in every language" {
         for name in ["a.ts", "a.tsx"] {
             assert wrong(name, "function f(a: number, b: string) { return g(1, 2) }\nclass C { m() {} }\n", [("/1<ret>maf", "[function f(a: number, b: string) { return g(1, 2) }]"), ("/b: s<ret>mia", "[b: string]"), ("/m\\(<ret>mit", "[{ m() {} }]")]) == ""
         }
+        // A bracket in text isn't one in code.
+        assert wrong("a.toml", "a = [1, \")\", 2] # )\n", [("/2<ret>mi[", "[1, \")\", 2]")]) == ""
+        assert wrong("a.yaml", "a: [1, \"]\", 2] # ]\n", [("/2<ret>mi[", "[1, \"]\", 2]")]) == ""
+        assert wrong("a.md", "a (b\n\nc (d) e", [("/d<ret>mi(", "[d]"), ("/a<ret>lmm", "[ ]")]) == ""
         assert wrong("a.json", "{\"a\": [1, 2]}", [("/1<ret>mae", "[1]"), ("/\\[<ret>mae", "[\"a\": [1, 2]]")]) == ""
         let blood = "/// a\nfn f(a: u8, b: u8) -> u8 { g(a, |x| x) }\nstruct S { a: u8, b: u8 }\ntest \"t\" { f(1) }\n"
         assert wrong("a.blood", blood, [("/g<ret>maf", "[fn f(a: u8, b: u8) -> u8 { g(a, |x| x) }]"), ("/g<ret>mif", "[{ g(a, |x| x) }]"), ("/\\| x<ret>maf", "[|x| x]"), ("/b: u<ret>maa", "[b: u8]"), ("/a:<ret>maa", "[a: u8,]"), ("/g<ret>/a<ret>maa", "[a,]"),

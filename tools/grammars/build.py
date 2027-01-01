@@ -41,14 +41,16 @@ def build(name, repo, rev, folder):
         exe = os.path.join(tmp, "bstb")
         files = [os.path.join(here, "bstb.c")]
         if os.path.exists(os.path.join(src, "src/scanner.c")): files.append(os.path.join(src, "src/scanner.c"))
+        if os.path.exists(os.path.join(src, "src/scanner.cc")): files += [os.path.join(src, "src/scanner.cc"), "-lstdc++"]
         old = "abi_version" not in open(os.path.join(src, "src/tree_sitter/parser.h")).read()
-        subprocess.run([os.environ.get("CC", "clang"), "-O1", "-w", f"-DGRAMMAR={symbol}", *(["-DOLD_HEADER"] if old else []), "-I", tmp, "-I", os.path.join(src, "src"), *files, "-o", exe], check=True)
+        subprocess.run([os.environ.get("CC", "clang"), "-O1", "-w", f"-DGRAMMAR={symbol}", *(["-DOLD_HEADER"] if old else []), *(["-DABI_13"] if "#define LANGUAGE_VERSION 13" in source else []), "-I", tmp, "-I", os.path.join(src, "src"), *files, "-o", exe], check=True)
         subprocess.run([exe, name, os.path.join(out, name + ".bstb")], check=True)
     with open(os.path.join(top, "LICENSE")) as f, open(os.path.join(out, name + ".LICENSE"), "w") as g: g.write(f.read())
 
 def query(name, helix, kind="highlights"):
     """One of Helix's queries, with the ones it inherits put in place."""
-    path = os.path.join(helix, "runtime/queries", name, kind + ".scm")
+    # There, `markdown_inline` is the grammar's name and `markdown.inline` the language's.
+    path = os.path.join(helix, "runtime/queries", name.replace("markdown_", "markdown."), kind + ".scm")
     text = open(path).read() if os.path.exists(path) else ""
     return re.sub(r"^;+\s*inherits\s*:?\s*([a-z_,()-]+)\s*$", lambda m: "\n".join(query(n, helix, kind) for n in m.group(1).split(",")), text, flags=re.M)
 
@@ -72,8 +74,11 @@ for line in open(os.path.join(here, "grammars.txt")):
         if only_objects: continue
         build(name, repo, rev, folder)
         own = os.path.join(cache, name, folder, "queries/highlights.scm")
-        if os.path.exists(os.path.join(helix, "runtime/queries", name)):
+        if query(name, helix):
             text = "; From Helix's runtime/queries. Licensed under the MPL-2.0.\n" + query(name, helix)
         else:
             text = f"; From {repo}. See {name}.LICENSE.\n" + open(own).read()
         with open(os.path.join(out, name + ".scm"), "w") as f: f.write(text)
+        nested = query(name, helix, "injections")
+        if nested:
+            with open(os.path.join(out, name + ".injections.scm"), "w") as f: f.write("; From Helix's runtime/queries. Licensed under the MPL-2.0.\n" + nested)

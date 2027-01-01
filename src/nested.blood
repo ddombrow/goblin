@@ -1,0 +1,216 @@
+/// The colours of a file, with those of the other languages in it: code in Markdown, YAML at its start, what a macro in Rust
+/// is given. After Helix, whose `injections.scm` queries say where those are.
+///
+/// Only what's on screen is looked into. Each such text is parsed on its own, from its start, and its colours are kept for
+/// as long as it's on screen, so typing in one doesn't read the others again. Text in a language goblin has no grammar for
+/// looks as it would without this.
+namespace goblin
+
+/// Longer text in another language keeps the colours it has in the file's own.
+priv const INSIDE_MAX: u64 = 65536
+/// The same for a paragraph in Markdown, as thousands of `*` in one take that grammar very long.
+priv const PARAGRAPH_MAX: u64 = 8192
+/// How many languages there can be in each other. Macros in Rust often have others in them.
+priv const INSIDE_DEPTH: u64 = 4
+
+/// What a pattern finds: the grammar for it, or "" if the text says which. The text is without the nodes in it, or without
+/// only those that have a name, or all of it.
+@derive(Copy, Eq)
+enum Without { Nodes, Named, Nothing }
+struct Inside { grammar: str, without: Without }
+
+/// Text in another language: its grammar, and where its pieces are.
+struct Nested { grammar: str, pieces: Vec<(u64, u64)> }
+
+/// Text that was on screen, and its colours. At another `depth` those may differ, as it's not looked into as far.
+priv struct Drawn { depth: u64, grammar: str, text: Vec<u8>, tones: Vec<Tone> }
+
+/// One more grammar. `syntax` is empty if there's something wrong with its files.
+priv struct Extra { grammar: str, syntax: Vec<Syntax> }
+
+/// The grammar for the open file, if there is one in `dir`, and those for what's in it.
+pub struct Grammar {
+    dir: str
+    language: Option<str> = .None
+    found: Vec<Syntax> = []
+    extras: Vec<Extra> = []
+    drawn: Vec<Drawn> = []
+    shown: Vec<Tone> = []
+}
+
+/// The next text isn't the one it knows, even if it seems so.
+pub fn Grammar.forget_text(mut g: Grammar) { if g.found.len() > 0 { g.found[0].ready = false } }
+
+/// Loads it if the language isn't what it was.
+pub fn Grammar.load(mut g: Grammar, mut e: Editor) needs { std.sys.Fs } {
+    let language = e.language()
+    if g.language == .Some(language.clone()) { return }
+    g.language = .Some(language.clone())
+    g.drawn = []
+    g.shown = []
+    g.found = try { match load_syntax(g.dir, language)? { .Some(x) => [x], .None => [] } } catch {
+        std.sys.IoError { kind, .. } => { e.complain("couldn't load the grammar: ${why(kind)}"); [] }
+        tree_sitter.BadTable { msg } => { e.complain("bad grammar: $msg"); [] }
+        tree_sitter.BadQuery { .. } => { e.complain("bad highlight query for $language"); [] }
+    }
+}
+
+/// What the patterns of `q` are for. Those for a language there's no grammar for are turned off.
+fn insides_in(mut q: tree_sitter.Query, name: str) -> Vec<Inside> {
+    let out: Vec<Inside> = []
+    for i in 0..tree_sitter.query_pattern_count(q) {
+        let pattern = tree_sitter.PatternId.from_u16(i.to_u16())
+        let properties: Vec<tree_sitter.QueryProperty> = []
+        tree_sitter.query_pattern_properties_into(q, pattern, mut properties)
+        let x = Inside { grammar: "", without: .Nodes }
+        let is_off = false
+        for p in properties {
+            match lossy(tree_sitter.query_string_value(q, p.key)) {
+                "injection.language" => if p.value is .Some(v) {
+                    let language = lossy(tree_sitter.query_string_value(q, v))
+                    x.grammar = if language == "markdown.inline" { "markdown_inline" } else { grammar_called(language) }
+                    // In Helix Go's comments are Markdown, but there indented text in one would look like a string here.
+                    is_off = x.grammar == "" || (x.grammar == "markdown" && name != "markdown")
+                }
+                "injection.include-unnamed-children" => x.without = .Named
+                "injection.include-children" => x.without = .Nothing
+                _ => {}
+            }
+        }
+        if is_off { tree_sitter.query_disable_pattern(mut q, pattern) }
+        out.push(move x)
+    }
+    out
+}
+
+/// The text in other languages that shows in `from..to`, with what's in something else after that.
+fn Syntax.nested(mut x: Syntax, from: u64, to: u64) -> Vec<Nested> {
+    let out: Vec<Nested> = []
+    let .Some(q) = x.inside else { return out }
+    // Where it is, what it's without, the grammar, and which piece of the file and node.
+    let found: Vec<(u64, u64, Without, str, u64, tree_sitter.QueryNode)> = []
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
+    for i in 0..x.pieces.len() {
+        let p = x.pieces[i]
+        if p.to <= from || p.shown >= to { continue }
+        let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, (std.num.max(from, p.shown) - p.from).to_u32(), (std.num.min(to, p.to) - p.from).to_u32())
+        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        let src = x.text.view_of()[p.from..x.text.len()]
+        while tree_sitter.query_cursor_next_match(mut x.cursor, q, p.tree, x.lang) is .Some(m) {
+            let captures = tree_sitter.query_cursor_captures(x.cursor, m)
+            if !tree_sitter.query_eval_text_predicates(q, m.pattern, captures, src, mut x.inside_patterns) { continue }
+            let inside = x.insides[m.pattern.index()]
+            let grammar = inside.grammar.clone()
+            for c in captures {
+                if grammar == "" && tree_sitter.query_capture_name(q, c.capture) == b"injection.language" { grammar = grammar_called(lossy(src[c.node.start_byte.to_u64()..c.node.end_byte.to_u64()])) }
+            }
+            if grammar == "" { continue }
+            for c in captures {
+                if tree_sitter.query_capture_name(q, c.capture) != b"injection.content" { continue }
+                let a = p.from + c.node.start_byte.to_u64()
+                // A line's end that was added isn't in the text that this is taken from.
+                let b = std.num.min(p.from + c.node.end_byte.to_u64(), x.text.len() - x.added)
+                if a < p.shown || b > p.to || a >= b || b <= from || a >= to || b - a > (if grammar == "markdown_inline" { PARAGRAPH_MAX } else { INSIDE_MAX }) { continue }
+                // The last pattern wins for the same text.
+                for k in 0..found.len() { if found[k].0 == a && found[k].1 == b { let _ = found.remove(k) catch { NotFound => break }; break } }
+                found.push((a, b, inside.without, grammar.clone(), i, c.node))
+            }
+        }
+    }
+    found.sort_by { l, r => l.0.cmp(r.0).then(r.1.cmp(l.1)) }
+    let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
+    for (a, b, without, grammar, i, node) in found {
+        let pieces: Vec<(u64, u64)> = []
+        let at = a
+        if without != .Nothing {
+            let base = x.pieces[i].from
+            tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .Some(1))
+            tree_sitter.query_cursor_exec_at(mut x.cursor, x.pieces[i].tree, node)
+            let skip: Vec<(u64, u64)> = []
+            while tree_sitter.query_cursor_next_match(mut x.cursor, x.every, x.pieces[i].tree, x.lang) is .Some(m) {
+                for c in tree_sitter.query_cursor_captures(x.cursor, m) {
+                    if c.node.id != node.id && (without == .Nodes || c.node.is_named()) { skip.push((base + c.node.start_byte.to_u64(), base + c.node.end_byte.to_u64())) }
+                }
+            }
+            skip.sort_by { l, r => l.0.cmp(r.0) }
+            for (s, t) in skip {
+                if s >= b { break }
+                if s > at { pieces.push((at, s)) }
+                at = std.num.max(at, t)
+            }
+        }
+        if at < b { pieces.push((at, b)) }
+        if pieces.len() > 0 { out.push(Nested { grammar: grammar.clone(), pieces: move pieces }) }
+    }
+    out
+}
+
+/// Puts the colours of the text in other languages over those of the text around it, which is in `outer`.
+priv fn Grammar.lay(mut g: Grammar, mut tones: Vec<Tone>, from: u64, outer: str, parts: Vec<Nested>, text: [u8], depth: u64, mut drawn: Vec<Drawn>) needs { std.sys.Fs } {
+    let to = from + tones.len()
+    for p in parts {
+        let inner: Vec<u8> = []
+        for (a, b) in p.pieces { inner.push_bytes(text[a..b]) }
+        let i = g.colour(p.grammar, move inner, depth, mut drawn) ?? continue
+        // What a macro is given looks as it did where there's nothing to say about it, and so does text in a heading. But
+        // to Markdown all of its code is one thing.
+        let replaces = if outer.starts_with("markdown") { p.grammar != "markdown_inline" } else { p.grammar != outer }
+        let at = 0u64
+        for (a, b) in p.pieces {
+            for k in std.num.max(a, from)..std.num.max(std.num.min(b, to), std.num.max(a, from)) {
+                let tone = drawn[i].tones[at + k - a]
+                if replaces || tone != .Plain { tones[k - from] = tone }
+            }
+            at += b - a
+        }
+    }
+}
+
+/// Finds out the colours of a text, and says which of `drawn` has them. `None` if there's no such grammar.
+priv fn Grammar.colour(mut g: Grammar, grammar: str, move text: Vec<u8>, depth: u64, mut drawn: Vec<Drawn>) -> Option<u64> needs { std.sys.Fs } {
+    for i in 0..drawn.len() { if drawn[i].depth == depth && drawn[i].grammar == grammar && drawn[i].text == text { return .Some(i) } }
+    for i in 0..g.drawn.len() {
+        if g.drawn[i].depth == depth && g.drawn[i].grammar == grammar && g.drawn[i].text == text {
+            drawn.push(g.drawn.swap_remove(i) catch { NotFound => return .None })
+            return .Some(drawn.len() - 1)
+        }
+    }
+    let n = g.extras.len()
+    for i in 0..g.extras.len() { if g.extras[i].grammar == grammar { n = i } }
+    if n == g.extras.len() {
+        // Opening a file in that language says what's wrong, if anything is.
+        let syntax: Vec<Syntax> = try { match load_grammar(g.dir, grammar)? { .Some(x) => [x], .None => [] } } catch {
+            std.sys.IoError { .. } => []
+            tree_sitter.BadTable { .. } => []
+            tree_sitter.BadQuery { .. } => []
+        }
+        g.extras.push(Extra { grammar: grammar.clone(), syntax: move syntax })
+    }
+    if g.extras[n].syntax.len() == 0 { return .None }
+    let len = text.len()
+    g.extras[n].syntax[0].read(text.clone())
+    let tones = g.extras[n].syntax[0].tones(0, len)
+    if depth < INSIDE_DEPTH {
+        let parts = g.extras[n].syntax[0].nested(0, len)
+        g.lay(mut tones, 0, grammar, parts, text, depth + 1, mut drawn)
+    }
+    drawn.push(Drawn { depth, grammar: grammar.clone(), text: move text, tones: move tones })
+    .Some(drawn.len() - 1)
+}
+
+/// The tone of each byte in `from..to` of the open file, which has a grammar and was read.
+pub fn Grammar.tones(mut g: Grammar, from: u64, to: u64) -> Vec<Tone> needs { std.sys.Fs } {
+    if g.found[0].shown_of == .Some((from, to)) && g.shown.len() == (if to > from { to - from } else { 0 }) { return g.shown.clone() }
+    let tones = g.found[0].tones(from, to)
+    let parts = g.found[0].nested(from, to)
+    let drawn: Vec<Drawn> = []
+    if parts.len() > 0 {
+        let name = g.found[0].name.clone()
+        let text = std.mem.replace(mut g.found[0].text, [])
+        g.lay(mut tones, from, name, parts, text, 1, mut drawn)
+        g.found[0].text = move text
+    }
+    g.drawn = move drawn
+    g.shown = tones.clone()
+    tones
+}
