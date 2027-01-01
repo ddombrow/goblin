@@ -38,7 +38,7 @@ impl tree_sitter.TextMatcher for Patterns {
 
 pub struct Syntax {
     pub name: str
-    priv lang: tree_sitter.Language
+    lang: tree_sitter.Language
     priv query: tree_sitter.Query
     /// Finds where a parse stopped.
     priv errors: tree_sitter.Query
@@ -54,13 +54,13 @@ pub struct Syntax {
     inside_patterns: Patterns
     insides: Vec<Inside>
     priv parser: tree_sitter.Parser
-    priv cursor: tree_sitter.QueryCursor
-    priv pieces: Vec<Piece> = []
+    cursor: tree_sitter.QueryCursor
+    pieces: Vec<Piece> = []
     /// Where the pieces end.
     priv next: Place = Place { from: 0, line_end: 0, tries: 0 }
     /// What trees are made in, before a copy just big enough is kept.
     priv scratch: tree_sitter.Tree
-    priv text: Vec<u8> = []
+    text: Vec<u8> = []
     /// How much of the end of `text` isn't in the file.
     added: u64 = 0
     /// The version of the text that `pieces` is for.
@@ -94,7 +94,7 @@ pub fn tone_of(capture: str) -> Tone {
         else { .Plain }
 }
 
-priv fn key() -> std.crypto.SipKey { let zero: [u8; 16] = [0; 16]; std.crypto.SipKey.from_bytes(zero) }
+fn key() -> std.crypto.SipKey { let zero: [u8; 16] = [0; 16]; std.crypto.SipKey.from_bytes(zero) }
 
 /// Loads the grammar for `language` from `dir`. `None` if there isn't one; fails with why if it's bad.
 pub fn load_syntax(dir: str, language: str) -> Option<Syntax> needs { std.sys.Fs } fails { std.sys.IoError, tree_sitter.BadTable, tree_sitter.BadQuery } {

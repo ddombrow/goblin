@@ -643,6 +643,7 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             for i in 0..c.files.len() { c.open(i) }
             let able: Vec<str> = []
             if c.can_find { able.push("find") }
+            if c.can_list { able.push("symbols") }
             if c.can_act { able.push("actions") }
             if c.can_rename { able.push("rename") }
             if c.can_format { able.push("format") }

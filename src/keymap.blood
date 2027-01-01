@@ -19,7 +19,7 @@ pub enum Cmd {
     Delete, DeleteNoYank, Change, ChangeNoYank,
     CopyBelow, CopyAbove, SplitLines, Merge, MergeAdjacent, Collapse, Flip, FaceForward,
     All, LineBelow, LineBounds, ShrinkToLines, KeepPrimary, DropPrimary, RotateNext, RotatePrev,
-    ContentsNext, ContentsPrev, Trim, Align, Format, Rename, Actions, Problems, AllProblems, Symbols, FindSymbols, Indent, Unindent, Join, JoinSpace,
+    ContentsNext, ContentsPrev, Trim, Align, Format, Rename, Actions, Problems, AllProblems, Symbols, SyntaxSymbols, FindSymbols, Indent, Unindent, Join, JoinSpace,
     Undo, Redo, Earlier, Later, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewMiddle, ViewTop, ViewBottom, ScrollUp, ScrollDown, StickyView, CommandLine,
     ToggleComments, Increment, Decrement, ClipboardYank, ClipboardYankMain, ClipboardPasteAfter, ClipboardPasteBefore, ClipboardReplace,

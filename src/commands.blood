@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 213] = [
+pub const NAMED: [Named; 214] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -74,7 +74,8 @@ pub const NAMED: [Named; 213] = [
     Named { name: "hover", cmd: .Hover, extend: .None, doc: "Show what this is (language server)" },
     Named { name: "diagnostics_picker", cmd: .Problems, extend: .None, doc: "List the problems in the file (language server)" },
     Named { name: "workspace_diagnostics_picker", cmd: .AllProblems, extend: .None, doc: "List the problems in the project (language server)" },
-    Named { name: "symbol_picker", cmd: .Symbols, extend: .None, doc: "List the names defined in the file (language server)" },
+    Named { name: "symbol_picker", cmd: .Symbols, extend: .None, doc: "List the names defined in the file" },
+    Named { name: "syntax_symbol_picker", cmd: .SyntaxSymbols, extend: .None, doc: "List the names defined in the file, by its syntax" },
     Named { name: "workspace_symbol_picker", cmd: .FindSymbols, extend: .None, doc: "Look for a name defined in the project (language server)" },
     Named { name: "code_action", cmd: .Actions, extend: .None, doc: "List what can be done about this code (language server)" },
     Named { name: "rename_symbol", cmd: .Rename, extend: .None, doc: "Rename this wherever it's used (language server)" },

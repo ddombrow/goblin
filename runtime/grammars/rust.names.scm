@@ -1,0 +1,12 @@
+; What `space s` lists without a language server; see c.names.scm. goblin's own.
+(function_item name: (identifier) @function)
+(function_signature_item name: (identifier) @function)
+(struct_item name: (type_identifier) @struct)
+(union_item name: (type_identifier) @union)
+(enum_item name: (type_identifier) @enum)
+(trait_item name: (type_identifier) @trait)
+(type_item name: (type_identifier) @type)
+(mod_item name: (identifier) @module)
+(const_item name: (identifier) @constant)
+(static_item name: (identifier) @constant)
+(macro_definition name: (identifier) @macro)

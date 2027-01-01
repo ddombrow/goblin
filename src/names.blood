@@ -1,0 +1,85 @@
+/// The names in a file by what's known of its syntax, for when there's no language server to ask, after
+/// `syntax_symbol_picker` in Helix. Which those are is in `runtime/grammars/NAME.names.scm`.
+///
+/// Choosing one goes to its name, as with a server's list, where Helix selects the whole definition.
+namespace goblin
+
+/// Where a name is, and a word for what has it.
+@derive(Eq, Show)
+pub struct NameAt { pub from: u64, pub to: u64, pub kind: str }
+
+/// What the query `q` finds in the open file, in order. In one place the later pattern wins, as that's the one that says more.
+pub fn Syntax.names(mut x: Syntax, e: Editor, q: tree_sitter.Query) -> Vec<NameAt> {
+    x.update(e)
+    let kinds: Vec<str> = []
+    for i in 0..tree_sitter.query_capture_count(q) { kinds.push(lossy(tree_sitter.query_capture_name(q, tree_sitter.CaptureId.from_u32(i)))) }
+    // Where it is, the pattern, and what it's in if it may have several parts.
+    let found: Vec<(u64, u64, u64, str, (u64, u64))> = []
+    let skips: Vec<(u64, u64)> = []
+    tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
+    let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
+    for p in x.pieces {
+        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        while tree_sitter.query_cursor_next_match(mut x.cursor, q, p.tree, x.lang) is .Some(m) {
+            let of = (0u64, 0u64)
+            let (from, to, kind) = (0u64, 0u64, "")
+            for c in tree_sitter.query_cursor_captures(x.cursor, m) {
+                let (a, b) = (p.from + c.node.start_byte.to_u64(), std.num.min(p.from + c.node.end_byte.to_u64(), x.text.len() - x.added))
+                if kinds[c.capture.index()] == "item" { of = (a, b) } else if kinds[c.capture.index()] == "skip" { skips.push((a, b)) } else { from = a; to = b; kind = kinds[c.capture.index()].clone() }
+            }
+            // What the parser was given to start with isn't in the file, and what's after the piece is read again.
+            if kind == "" || from < p.shown || to > p.to || from >= to { continue }
+            found.push((from, to, m.pattern.index(), kind, of))
+        }
+    }
+    found.sort_by { a, b => a.0.cmp(b.0).then(a.2.cmp(b.2)) }
+    skips.sort_by { a, b => a.0.cmp(b.0) }
+    let (next, skip_to) = (0u64, 0u64)
+    let out: Vec<NameAt> = []
+    let last = (0u64, 0u64)
+    for (from, to, _, kind, of) in found {
+        while next < skips.len() && skips[next].0 <= from { skip_to = std.num.max(skip_to, skips[next].1); next += 1 }
+        if from < skip_to { continue }
+        let n = out.len()
+        if n > 0 && out[n - 1].from == from { out[n - 1] = NameAt { from, to, kind: kind.clone() } }
+            else if n > 0 && of.1 > 0 && of == last { out[n - 1].to = to }
+            else { out.push(NameAt { from, to, kind: kind.clone() }) }
+        last = of
+    }
+    out
+}
+
+/// A test or a key may be a string. `"a"."b"` is two.
+priv fn without_quotes(text: str) -> str {
+    if text.len() < 3 || (text.byte(0) != '"' && text.byte(0) != '\'') { return text.clone() }
+    let at = 1u64
+    while at < text.len() && text.byte(at) != text.byte(0) { at += if text.byte(at) == '\\' && text.byte(0) == '"' { 2 } else { 1 } }
+    if at + 1 == text.len() { text[1..at].clone() } else { text.clone() }
+}
+
+/// Lists the names in the open file. `why_not` is why a server doesn't do that, if there's one.
+pub fn Grammar.list_names(mut g: Grammar, mut e: Editor, why_not: str) needs { std.sys.Fs } {
+    g.load(mut e)
+    if e.store.len(e.root) > SYNTAX_MAX { e.complain("the file is too big to look for names in it"); return }
+    let path = "${g.dir}/${grammar_of(e.language())}.names.scm"
+    if g.found.len() == 0 || !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { e.complain(if why_not != "" { why_not.clone() } else { "there's no language server or grammar that knows the names in this file" }); return }
+    let all = try { g.found[0].names(e, tree_sitter.query_new_bytes_with_key(g.found[0].lang, std.sys.Fs.read(path)?, key())?) } catch {
+        std.sys.IoError { kind, .. } => { e.complain("couldn't read $path: ${why(kind)}"); return }
+        tree_sitter.BadQuery { .. } => { e.complain("bad query in $path"); return }
+    }
+    if all.len() == 0 { e.say("no names here"); return }
+    let (kinds, said, places) = (Vec.new<str>(), Vec.new<str>(), Vec.new<SourcePlace>())
+    let full = if e.path == "" { "" } else { real_path(e.path) }
+    for x in all {
+        if places.len() == MOST_PLACES { break }
+        let text = lossy(e.store.slice(e.root, x.from, x.to)).trim().clone()
+        text = without_quotes(text)
+        let line = e.store.line_of(e.root, x.from)
+        kinds.push(x.kind.clone())
+        said.push(move text)
+        places.push(SourcePlace { path: e.path.clone(), full: full.clone(), line, column: x.from - e.store.line_start(e.root, line), in_bytes: true, session: 0, file: e.file })
+    }
+    let p = Picker.new()
+    p.say_places(kinds, said, places, true)
+    e.picker = .Some(move p)
+}
