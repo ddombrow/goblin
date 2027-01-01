@@ -41,6 +41,8 @@ pub fn Editor.tidied(mut e: Editor, how: Tidying, own: ProjectStyle) -> (Vec<Vec
 
 /// Makes those edits, as one step to undo. Unlike in Helix this is after formatting, so it also holds for what that made.
 pub fn Editor.take_tidied(mut e: Editor, all: Vec<Vec<Edit>>) {
+    // What you're typing stays one step.
+    if all.len() == 0 && e.mode == .Insert { return }
     e.commit()
     for edits in all { e.apply(edits, .None) }
     e.commit()

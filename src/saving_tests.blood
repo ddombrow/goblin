@@ -50,3 +50,28 @@ test "what's saved by itself" {
         assert std.sys.Fs.read_text("/b")? == "not ours\n" && s.e.is_error && s.e.status.contains("changed on disk") && s.e.is_modified()
     }
 }
+
+test "leaving the window while typing" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = saved_by("trim-trailing-whitespace = true")?
+        let _ = s.keys("ione ")
+        s.e.select([Range.point(4)], 0)
+        let _ = s.keys("<ret>two  ")
+        s.files.save_changed(mut s.e, mut s.d)
+        // It's saved as it is, and the blanks are still there to go on after.
+        assert std.sys.Fs.read_text("/a")? == lossy(s.e.text()) && s.e.mode == .Insert && !s.e.is_modified() && lossy(s.e.text()).contains("two  ")
+        // What's typed before and after is undone at once.
+        assert s.keys("x<esc>u").starts_with("/a a| ")
+    }
+}
+
+test "what went wrong with a file that isn't in front" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = saved_by("")?
+        let _ = s.keys("ix<esc>:o /b<ret>")
+        std.sys.Fs.write("/a", std.bytes.of_str("not ours\n"))?
+        s.files.save_changed(mut s.e, mut s.d)
+        assert s.e.is_error && s.e.status.contains("/a has changed on disk")
+        assert s.files.others[0].e.status == "" && !s.files.others[0].e.is_error
+    }
+}
