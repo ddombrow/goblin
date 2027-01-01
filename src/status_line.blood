@@ -1,0 +1,121 @@
+/// The bottom line, which says what the settings ask for, and in between what there is to tell you.
+namespace goblin
+
+/// One thing the bottom line can say. "" if there's nothing to say now.
+priv fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
+    let s = e.settings.looks.status
+    match name {
+        "mode" => match e.mode { .Normal => s.normal.clone(), .Insert => s.insert.clone(), .Select => s.select.clone() }
+        "file-name" => shown_name(e)
+        "file-base-name" => file_name(shown_name(e))
+        "file-modification-indicator" => if e.is_modified() { "[+]" } else { "" }
+        "open-files" => if e.of > 1 { "${e.nth}/${e.of}" } else { "" }
+        "file-type" => e.language()
+        "file-line-ending" => if e.crlf { "CRLF" } else { "LF" }
+        "file-indent-style" => e.indent_said()
+        // There's no other here.
+        "file-encoding" => "UTF-8"
+        "total-line-numbers" => "${e.store.lines(e.root)}"
+        "diagnostics" => {
+            let (errors, others) = (0u64, 0u64)
+            for p in e.problems { if p.is_error { errors += 1 } else { others += 1 } }
+            "${if errors > 0 { "E$errors" } else { "" }}${if errors > 0 && others > 0 { " " } else { "" }}${if others > 0 { "W$others" } else { "" }}"
+        }
+        "selections" => { let n = e.selection.ranges.len(); if n > 1 { "${e.selection.primary + 1}/$n sel" } else { "" } }
+        "primary-selection-length" => {
+            let r = e.selection.main()
+            // Counting more than this at every key would take too long.
+            if r.to() - r.from() > 1000000 { return "${r.to() - r.from()} bytes" }
+            let n = 0u64
+            for b in e.store.slice(e.root, r.from(), r.to()) { if b & 0xC0 != 0x80 { n += 1 } }
+            "$n char${if n == 1 { "" } else { "s" }}"
+        }
+        "position" => "${e.main_line() + 1}:${col + 1}"
+        "position-percentage" => "${(e.main_line() + 1) * 100 / e.store.lines(e.root)}%"
+        "version-control" => e.changes.branch.clone()
+        "register" => if e.register != "\"" { "reg=${e.register}" } else { "" }
+        "separator" => s.separator.clone()
+        "spacer" => " "
+        _ => ""
+    }
+}
+
+pub fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64, theme: Theme) {
+    let bar = theme.bar
+    for x in 0..cols { terminal.put_str(mut g, x, row, " ", bar) }
+    let s = e.settings.looks.status
+    let look = match e.mode { .Normal => theme.normal, .Insert => theme.insert, .Select => theme.select }
+    // What's being typed and recorded is always said, as that's nowhere else.
+    let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${if e.is_sticky { "Z" } else { e.prefix.clone() }}"
+    let right = "$typed  ${if e.recording.len() > 0 { "[${e.recording[0].register}]  " } else { "" }}"
+    let is_any = false
+    for name in s.right { let part = e.status_part(name, col); if part != "" { right.push("${one_line_of(part)}  "); is_any = true } }
+    if is_any { right = right[0..right.len() - 1].clone() }
+    let wide = width_of(right)
+    let right_at = if cols > wide { cols - wide } else { 0 }
+    let x = 0u64
+    let is_after_mode = false
+    for name in s.left {
+        let part = e.status_part(name, col)
+        if part == "" { continue }
+        if name == "mode" { x = terminal.put_str_clipped(mut g, x, row, cols - std.num.min(x, cols), " $part ", look); is_after_mode = true; continue }
+        // The mode has one of its own.
+        let gap = if x == 0 || is_after_mode || name == "file-modification-indicator" { " " } else { "  " }
+        is_after_mode = false
+        x = terminal.put_str_clipped(mut g, x, row, cols - std.num.min(x, cols), "$gap${one_line_of(part)}", bar)
+    }
+    x = std.num.min(x + 2, cols)
+    let (said, bad) = if e.status == "" && e.problem_here() is .Some(p) { (one_line(p.text), p.is_error) } else { (e.status.clone(), e.is_error) }
+    if said != "" {
+        let style = if bad { theme.error } else { bar }
+        if x < right_at { terminal.put_str_clipped(mut g, x, row, right_at - x, said, style) }
+    } else if s.center.len() > 0 {
+        let middle = ""
+        for name in s.center { let part = e.status_part(name, col); if part != "" { middle.push("${if middle == "" { "" } else { "  " }}${one_line_of(part)}") } }
+        let at = (cols - std.num.min(width_of(middle), cols)) / 2
+        if at >= x && at + width_of(middle) <= right_at { terminal.put_str(mut g, at, row, middle, bar) }
+    }
+    if x <= right_at { let _ = terminal.put_str(mut g, right_at, row, right, bar) }
+}
+
+/// Without what a name or a branch could have in it that isn't for a line, and with the blanks it has at its ends.
+priv fn one_line_of(text: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < text.len() {
+        let next = std.text.next_grapheme(text, i)
+        if text.byte(i) < 0x20 || text.byte(i) == 0x7F { out.push(control(text.byte(i))) } else { out.push(text[i..next]) }
+        i = next
+    }
+    out
+}
+
+/// How many rows at the top are for the names of the open files.
+pub fn Files.rows_above(f: Files, e: Editor, rows: u64) -> u64 {
+    let how = e.settings.looks.bufferline
+    if rows >= 6 && (how == "always" || (how == "multiple" && f.others.len() > 0)) { 1 } else { 0 }
+}
+
+/// Lists the open files at the top. If they don't all fit, the first ones are left out, as far as that's needed to see the one
+/// you're in, which Helix doesn't do.
+pub fn Files.draw_names(f: Files, mut g: terminal.Grid, e: Editor, theme: Theme) {
+    if e.above == 0 { return }
+    for x in 0..g.cols { terminal.put_str(mut g, x, 0, " ", theme.bar) }
+    let names: Vec<(str, bool)> = []
+    for file in f.in_order(e) {
+        let is_here = file == e.file
+        let (name, is_new) = if f.index_of(file) is .Some(i) { (shown_name(f.others[i].e), f.others[i].e.is_modified()) } else { (shown_name(e), e.is_modified()) }
+        names.push((" ${one_line_of(file_name(name))}${if is_new { " [+]" } else { "" }} ", is_here))
+    }
+    let (first, wide) = (0u64, 0u64)
+    for i in 0..names.len() {
+        wide += width_of(names[i].0)
+        while wide > g.cols && first < i { wide -= width_of(names[first].0); first += 1 }
+        if names[i].1 { break }
+    }
+    let x = 0u64
+    for i in first..names.len() {
+        if x >= g.cols { break }
+        x = terminal.put_str_clipped(mut g, x, 0, g.cols - x, names[i].0, if names[i].1 { theme.normal } else { theme.bar })
+    }
+}

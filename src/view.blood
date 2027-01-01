@@ -25,6 +25,9 @@ pub fn Editor.fit_columns(mut e: Editor, cols: u64) {
 /// The column of the main cursor, counting from 0.
 pub fn Editor.main_column(e: Editor) -> u64 { column_of(e.store, e.root, e.selection.main().cursor(e.store, e.root), e.tab) }
 
+/// The row of the screen that the main cursor is in.
+pub fn Editor.main_row(e: Editor) -> u64 { let line = e.main_line(); e.above + line - std.num.min(e.top, line) }
+
 /// How many lines to keep on screen above and below the cursor.
 pub fn Editor.margin(e: Editor) -> u64 { std.num.min(e.settings.scrolloff, if e.height > 0 { (e.height - 1) / 2 } else { 0 }) }
 
@@ -63,19 +66,29 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
     // The places of a snippet that are still to come, or to go back to.
     let marked: Vec<(u64, u64)> = []
     for f in e.filling { for h in f.holes { if h.from < h.to { marked.push((h.from, h.to)) } } }
+    let (blanks, guides) = (e.settings.looks.blanks.clone(), e.settings.looks.guides.clone())
+    let shows_blanks = blanks.space || blanks.tab || blanks.nbsp || blanks.nnbsp
+    // How far in the last line with something in it was, as an empty one has the same guides.
+    let level = if guides.render { e.level_before(e.top) } else { 0 }
     for row in 0..e.height {
         let line = e.top + row
+        // Helix also has one for the lines of the other cursors.
+        let base = theme.text
+        if e.settings.looks.cursorline && line == main_line {
+            base.bg = theme.line
+            for x in 0..cols { terminal.put_str(mut g, x0 + x, y0 + row, " ", base) }
+        }
         for x in ruled { terminal.put_str(mut g, x0 + gutter + x - left, y0 + row, " ", ruler) }
         if line >= lines || (line + 1 == lines && lines > 1 && e.store.line_start(e.root, line) == len && line != main_line) {
             terminal.put_str(mut g, x0 + 1, y0 + row, "~", theme.hush())
             continue
         }
         let number = "${if !is_relative || line == main_line { line + 1 } else if line > main_line { line - main_line } else { main_line - line }}"
-        terminal.put_str_clipped(mut g, x0 + if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, y0 + row, gutter, number, if line == main_line { theme.text } else { theme.hush() })
+        terminal.put_str_clipped(mut g, x0 + if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, y0 + row, gutter, number, if line == main_line { base } else { theme.hush() })
         let start = e.store.line_start(e.root, line)
         let end = e.store.line_end(e.root, line)
         for p in e.problems { if p.from > end { break }; if p.from >= start { terminal.put_str_clipped(mut g, x0, y0 + row, gutter, "●", if p.is_error { theme.error } else { theme.hush() }); if p.is_error { break } } }
-        if gutter > 1 && e.mark_of(line, last_line) is .Some((mark, hunk)) { terminal.put_str_clipped(mut g, x0 + gutter - 1, y0 + row, 1, mark, terminal.style_fg_bg(theme.of_hunk(hunk), theme.text.bg)) }
+        if gutter > 1 && e.mark_of(line, last_line) is .Some((mark, hunk)) { terminal.put_str_clipped(mut g, x0 + gutter - 1, y0 + row, 1, mark, terminal.style_fg_bg(theme.of_hunk(hunk), base.bg)) }
         let text = e.store.slice(e.root, start, end)
         let col = 0u64
         let i = 0u64
@@ -83,7 +96,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             let at = start + i
             let last = i >= text.len()
             while next_range < e.selection.ranges.len() && e.selection.ranges[next_range].to() <= at && !(e.selection.ranges[next_range].is_empty() && e.selection.ranges[next_range].head == at) { next_range += 1 }
-            let style = theme.text
+            let style = base
             while next_problem < e.problems.len() && e.problems[next_problem].from <= at { problem_end = std.num.max(problem_end, e.problems[next_problem].to); next_problem += 1 }
             if at < problem_end { style.attr = terminal.ATTR_UNDERLINE }
             if at - seen_from < tones.len() {
@@ -91,6 +104,9 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
                 style.fg = theme.ink(tone)
                 if tone == .Strong { style.attr = terminal.attr_with(style.attr, terminal.ATTR_BOLD) } else if tone == .Emphasis { style.attr = terminal.attr_with(style.attr, terminal.ATTR_ITALIC) }
             }
+            let blank = if last || !shows_blanks { "" } else { blanks.mark_at(text, i) }
+            if last && blanks.newline && start + i < e.store.line_start(e.root, line + 1) { blank = blanks.marks.newline.clone() }
+            if blank != "" { style = base; style.fg = theme.quiet }
             if marked.len() > 0 && marked.any({ m => m.0 <= at && at < m.1 }) { style.bg = theme.ruler }
             let picked = false
             if next_range < e.selection.ranges.len() {
@@ -107,7 +123,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
                 }
             }
             if last {
-                if picked && col >= left && col - left < width { terminal.put_str(mut g, x0 + gutter + col - left, y0 + row, " ", style) }
+                if (picked || blank != "") && col >= left && col - left < width { terminal.put_str(mut g, x0 + gutter + col - left, y0 + row, if blank != "" { blank } else { " " }, style) }
                 break
             }
             let next = std.text.next_grapheme_bytes(text, i)
@@ -115,9 +131,9 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             let w = cell_width(bytes, col, e.tab)
             if col + w > left {
                 if col >= left + width { break }
-                let shown = if bytes[0] == '\t' { " ".repeat(col + w - std.num.max(col, left)) } else if bytes[0] < 0x20 || bytes[0] == 0x7F { control(bytes[0]) } else if col < left { " " } else { lossy(bytes) }
+                let shown = if blank != "" && bytes[0] == '\t' { if col >= left { "$blank${blanks.marks.tabpad.repeat(w - 1)}" } else { blanks.marks.tabpad.repeat(col + w - left) } } else if blank != "" { blank } else if bytes[0] == '\t' { " ".repeat(col + w - std.num.max(col, left)) } else if bytes[0] < 0x20 || bytes[0] == 0x7F { control(bytes[0]) } else if col < left { " " } else { lossy(bytes) }
                 let x = gutter + (if col > left { col - left } else { 0 })
-                let is_ruled = ruled.len() > 0 && ruled.any({ r => r >= col && r < col + w }) && style.bg == theme.text.bg
+                let is_ruled = ruled.len() > 0 && ruled.any({ r => r >= col && r < col + w }) && style.bg == base.bg
                 if is_ruled && bytes[0] != '\t' { style.bg = theme.ruler }
                 terminal.put_str_clipped(mut g, x0 + x, y0 + row, cols - x, shown, style)
                 // Of a tab only that column.
@@ -126,19 +142,60 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             col += w
             i = next
         }
+        if guides.render {
+            let (wide, is_blank) = lead_of(text, e.tab)
+            if !is_blank { level = wide }
+            let step = std.num.max(e.indent_width(), 1)
+            for k in guides.skip..level / step {
+                let x = k * step
+                if x < left { continue }
+                if x - left >= width { break }
+                let style = terminal.cell_style(g, x0 + gutter + x - left, y0 + row)
+                if style == theme.cursor { continue }
+                style.fg = if style.bg == theme.quiet { theme.text.fg } else { theme.quiet }
+                terminal.put_str(mut g, x0 + gutter + x - left, y0 + row, guides.mark, style)
+            }
+        }
         // Skip what a long line left behind.
         while next_range < e.selection.ranges.len() && e.selection.ranges[next_range].to() <= end { next_range += 1 }
     }
 }
 
-/// Draws what `fit` and `fit_columns` put on screen. `tones` is for the bytes that `visible` gives.
+/// How many columns the blanks at the start of a line take, and whether there's nothing else in it.
+priv fn lead_of(text: Vec<u8>, tab: u64) -> (u64, bool) {
+    let col = 0u64
+    for b in text { if b == ' ' { col += 1 } else if b == '\t' { col = (col / tab + 1) * tab } else { return (col, false) } }
+    (col, true)
+}
+
+/// The same for the last line before `line` that has something in it, if that isn't too far.
+priv fn Editor.level_before(e: Editor, line: u64) -> u64 {
+    for k in 1..std.num.min(line, 100) + 1 {
+        let start = e.store.line_start(e.root, line - k)
+        let (wide, is_blank) = lead_of(e.store.slice(e.root, start, e.store.line_end(e.root, line - k)), e.tab)
+        if !is_blank { return wide }
+    }
+    0
+}
+
+/// What to show for the blank at `i`, or "" if it's none, or isn't to be shown.
+priv fn Blanks.mark_at(b: Blanks, text: Vec<u8>, i: u64) -> str {
+    let c = text[i]
+    if c == ' ' { return if b.space { b.marks.space.clone() } else { "" } }
+    if c == '\t' { return if b.tab { b.marks.tab.clone() } else { "" } }
+    if b.nbsp && c == 0xC2 && i + 1 < text.len() && text[i + 1] == 0xA0 { return b.marks.nbsp.clone() }
+    if b.nnbsp && c == 0xE2 && i + 2 < text.len() && text[i + 1] == 0x80 && text[i + 2] == 0xAF { return b.marks.nnbsp.clone() }
+    ""
+}
+
+/// Draws what `fit` and `fit_columns` put on screen, for which `fit` was given as many rows less as there are above the text. `tones` is for the bytes that `visible` gives.
 pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
     let cols = g.cols
     let rows = g.rows
     terminal.clear(mut g)
     terminal.clear_rect(mut g, terminal.rect(0, 0, cols, rows), theme.text)
     if rows < 2 || cols < 4 { return }
-    draw_text(mut g, e, tones, theme, terminal.rect(0, 0, cols, rows - 1))
+    draw_text(mut g, e, tones, theme, terminal.rect(0, e.above, cols, rows - 1 - e.above))
     let gutter = std.num.min(e.gutter(), cols - 1)
     let bottom = rows - 1
     if e.prompt is .Some(typed) {
@@ -147,37 +204,11 @@ pub fn draw(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme) {
         return
     }
     status_line(mut g, e, bottom, cols, e.main_column(), theme)
-    terminal.set_cursor(mut g, std.num.min(gutter + e.main_column() - e.left, cols - 1), e.main_line() - e.top, true)
+    terminal.set_cursor(mut g, std.num.min(gutter + e.main_column() - e.left, cols - 1), e.main_row(), true)
 }
 
 /// A one-cell picture of a control character.
 pub fn control(b: u8) -> str { let s = ""; s.push_char(std.text.Char(if b == 0x7F { 0x2421 } else { 0x2400 + b.to_u32() })); s }
-
-pub fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u64, theme: Theme) {
-    let bar = theme.bar
-    for x in 0..cols { terminal.put_str(mut g, x, row, " ", bar) }
-    let (mode, look) = match e.mode { .Normal => ("NOR", theme.normal), .Insert => ("INS", theme.insert), .Select => ("SEL", theme.select) }
-    let name = shown_name(e)
-    let count = e.selection.ranges.len()
-    let typed = "${if e.count > 0 { "${e.count}" } else { "" }}${if e.is_sticky { "Z" } else { e.prefix.clone() }}"
-    let right = "$typed  ${if e.recording.len() > 0 { "[${e.recording[0].register}]  " } else { "" }}${if count > 1 { "${e.selection.primary + 1}/$count sel  " } else { "" }}${e.main_line() + 1}:${col + 1} "
-    let wide = 0u64
-    let i = 0u64
-    while i < right.len() {
-        let next = std.text.next_grapheme(right, i)
-        wide += cell_width(std.bytes.of_str(right[i..next]), wide, e.tab)
-        i = next
-    }
-    let right_at = if cols > wide { cols - wide } else { 0 }
-    let named = terminal.put_str_clipped(mut g, 0, row, cols, " $mode ", look)
-    let x = terminal.put_str_clipped(mut g, named, row, cols - named, " $name${if e.is_modified() { " [+]" } else { "" }}${if e.of > 1 { "  ${e.nth}/${e.of}" } else { "" }}  ", bar)
-    let (said, bad) = if e.status == "" && e.problem_here() is .Some(p) { (one_line(p.text), p.is_error) } else { (e.status.clone(), e.is_error) }
-    if said != "" && x < right_at {
-        let style = if bad { theme.error } else { bar }
-        terminal.put_str_clipped(mut g, x, row, right_at - x, said, style)
-    }
-    if x <= right_at { let _ = terminal.put_str(mut g, right_at, row, right, bar) }
-}
 
 /// Helix's name for a key press. `None` for one with no name here.
 pub fn key_of(code: u32, mods: u8) -> Option<Key> {

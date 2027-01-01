@@ -1,0 +1,45 @@
+/// Files that are saved by themselves, if the settings ask for it: when you go to another window, or after a while without changes.
+namespace goblin
+
+pub struct Saving {
+    /// The file that was in front, and its text, when this was looked at last.
+    of: Option<(u64, u32, u64)> = .None
+    /// When to save, or 0.
+    at: u64 = 0
+}
+
+/// Saves once nothing has changed for as long as the settings say. While you're typing it waits until you're done, as Helix
+/// does. Returns when to look again, or 0.
+pub fn Saving.step(mut s: Saving, mut e: Editor, mut d: Disk, mut files: Files) -> u64 needs { std.sys.Fs } {
+    let now = std.perf.now_ns()
+    let of = (e.file, e.root, e.age)
+    // Going to another file is no change.
+    if s.of is .Some(was) && was.0 == of.0 && was != of && e.is_modified() { s.at = now + e.settings.looks.save_after * 1000000 }
+    s.of = .Some(of)
+    if !e.settings.looks.saves_later { s.at = 0 }
+    if s.at == 0 || e.mode == .Insert { return 0 }
+    if now < s.at { return s.at }
+    s.at = 0
+    files.save_changed(mut e, mut d)
+    s.of = .Some((e.file, e.root, e.age))
+    0
+}
+
+/// Saves the files that need it and have a name. They aren't formatted first. It only says something if that doesn't work, and
+/// doesn't save one that something else has changed, or that has unsaved work from before.
+pub fn Files.save_changed(mut f: Files, mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    let how = e.settings.tidying()
+    for x in f.unsaved(e) {
+        if f.index_of(x) is .Some(i) {
+            let path = f.others[i].e.path.clone()
+            if path == "" || f.others[i].d.leftover { continue }
+            let (said, was_error) = (f.others[i].e.status.clone(), f.others[i].e.is_error)
+            if save_file(mut f.others[i].e, mut f.others[i].d, path, false, how) { f.others[i].e.status = said; f.others[i].e.is_error = was_error } else { let trouble = f.others[i].e.status.clone(); e.complain(trouble) }
+        } else {
+            let path = e.path.clone()
+            if path == "" || d.leftover { continue }
+            let (said, was_error) = (e.status.clone(), e.is_error)
+            if save_file(mut e, mut d, path, false, how) { e.status = said; e.is_error = was_error }
+        }
+    }
+}

@@ -120,7 +120,7 @@ pub fn draw_hints(mut g: terminal.Grid, e: Editor, theme: Theme) {
     let w = std.num.min(std.num.max(wide + 1, width_of(h.title) + 4), cols)
     let x = cols - w
     let top = rows - 1 - (each + 2)
-    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let line = e.main_row()
     let col = e.gutter() + e.main_column() - std.num.min(e.left, e.main_column())
     let y = if line >= top && col >= x && line >= each + 2 { 0u64 } else { top }
     draw_box(mut g, x, y, w, each + 2, theme)

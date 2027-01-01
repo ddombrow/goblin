@@ -1,0 +1,208 @@
+/// The settings for how goblin looks, for searching, and for files that are saved by themselves, with Helix's names for them.
+namespace goblin
+
+/// Which blanks are shown, and as what.
+pub struct Blanks { space: bool = false, nbsp: bool = false, nnbsp: bool = false, tab: bool = false, newline: bool = false, marks: BlankMarks = BlankMarks {} }
+pub struct BlankMarks { space: str = "·", nbsp: str = "⍽", nnbsp: str = "␣", tab: str = "→", tabpad: str = " ", newline: str = "⏎" }
+
+/// The lines that show how far text goes in, from the level after `skip` on.
+pub struct Guides { render: bool = false, mark: str = "│", skip: u64 = 0 }
+
+/// What the bottom line says.
+pub struct StatusParts {
+    left: Vec<str> = ["mode", "file-name", "file-modification-indicator", "open-files"]
+    center: Vec<str> = []
+    right: Vec<str> = ["selections", "position"]
+    separator: str = "│"
+    normal: str = "NOR"
+    insert: str = "INS"
+    select: str = "SEL"
+}
+
+priv const KNOWN_PARTS: str = " mode file-name file-base-name file-modification-indicator open-files file-type file-line-ending file-indent-style file-encoding total-line-numbers diagnostics selections primary-selection-length position position-percentage version-control register separator spacer "
+/// The blanks that can be shown, in the order they're written in.
+priv const BLANKS: [str; 5] = ["space", "nbsp", "nnbsp", "tab", "newline"]
+
+pub struct Looks {
+    /// Whether the line you're on stands out.
+    cursorline: bool = false
+    /// When the open files are listed at the top: never, always, or if there are `multiple`.
+    bufferline: str = "never"
+    /// Whether small letters in a pattern stand for capitals too, if it has none, and whether searching goes on at the other end.
+    smart_case: bool = true
+    wrap_around: bool = true
+    /// Whether files are saved when you go to another window, or when nothing has changed for so many milliseconds.
+    saves_on_leaving: bool = false
+    saves_later: bool = false
+    save_after: u64 = 3000
+    blanks: Blanks = Blanks {}
+    guides: Guides = Guides {}
+    status: StatusParts = StatusParts {}
+}
+
+priv fn flag(place: str, value: toml.Value, now: bool, mut problems: Vec<str>) -> bool {
+    if value is .Bool { v } { v } else { problems.push("$place: it has to be true or false"); now }
+}
+
+/// One character that takes up one cell.
+priv fn one_mark(place: str, value: toml.Value, now: str, mut problems: Vec<str>) -> str {
+    if value is .Str { v } { if v != "" && std.text.next_grapheme(v, 0) == v.len() && std.bytes.of_str(v)[0] >= 0x20 && width_of(v) == 1 { return v.clone() } }
+    problems.push("$place: it has to be one character, as wide as a letter")
+    now.clone()
+}
+
+/// What's in a table, or that it isn't one.
+priv fn entries_of(place: str, value: toml.Value, mut problems: Vec<str>) -> Vec<toml.Entry> {
+    if value is .Table { entries } { return entries.clone() }
+    problems.push("$place: it has to be a table")
+    []
+}
+
+priv fn read_parts(place: str, value: toml.Value, now: Vec<str>, mut problems: Vec<str>) -> Vec<str> {
+    let .Array { items } = value else { problems.push("$place: it has to be a list, such as ['mode', 'file-name']"); return now.clone() }
+    let out: Vec<str> = []
+    for x in items {
+        if x is .Str { v } {
+            if v != "" && KNOWN_PARTS.contains(" $v ") { out.push(v.clone()) } else { problems.push("$place: there's no '$v' here, only ${KNOWN_PARTS.trim().replace(" ", ", ")}") }
+        } else { problems.push("$place: they have to be names in quotes") }
+    }
+    out
+}
+
+/// "all" or "none".
+priv fn is_all(place: str, value: toml.Value, now: bool, mut problems: Vec<str>) -> bool {
+    if value is .Str { v } { if v == "all" { return true }; if v == "none" { return false } }
+    problems.push("$place: it has to be 'all' or 'none'")
+    now
+}
+
+fn Blanks.shows(b: Blanks, name: str) -> bool { match name { "space" => b.space, "nbsp" => b.nbsp, "nnbsp" => b.nnbsp, "tab" => b.tab, _ => b.newline } }
+priv fn Blanks.show(mut b: Blanks, name: str, is: bool) { match name { "space" => b.space = is, "nbsp" => b.nbsp = is, "nnbsp" => b.nnbsp = is, "tab" => b.tab = is, _ => b.newline = is } }
+
+priv fn Looks.read_blanks(mut k: Looks, value: toml.Value, mut problems: Vec<str>) {
+    for x in entries_of("whitespace", value, mut problems) {
+        match x.key {
+            "render" => if x.value is .Table { entries } {
+                // `default` is for those that aren't named.
+                for y in entries { if y.key == "default" { let all = is_all("whitespace.render.default", y.value, false, mut problems); for name in BLANKS { k.blanks.show(name, all) } } }
+                for y in entries {
+                    if y.key == "default" { continue }
+                    if !BLANKS.any({ x => x == y.key }) { problems.push("whitespace.render: there's no setting '${y.key}'"); continue }
+                    let now = k.blanks.shows(y.key)
+                    k.blanks.show(y.key, is_all("whitespace.render.${y.key}", y.value, now, mut problems))
+                }
+            } else {
+                let had = problems.len()
+                let all = is_all("whitespace.render", x.value, false, mut problems)
+                if problems.len() == had { for name in BLANKS { k.blanks.show(name, all) } }
+            }
+            "characters" => for y in entries_of("whitespace.characters", x.value, mut problems) {
+                let place = "whitespace.characters.${y.key}"
+                match y.key {
+                    "space" => k.blanks.marks.space = one_mark(place, y.value, k.blanks.marks.space, mut problems)
+                    "nbsp" => k.blanks.marks.nbsp = one_mark(place, y.value, k.blanks.marks.nbsp, mut problems)
+                    "nnbsp" => k.blanks.marks.nnbsp = one_mark(place, y.value, k.blanks.marks.nnbsp, mut problems)
+                    "tab" => k.blanks.marks.tab = one_mark(place, y.value, k.blanks.marks.tab, mut problems)
+                    "tabpad" => k.blanks.marks.tabpad = one_mark(place, y.value, k.blanks.marks.tabpad, mut problems)
+                    "newline" => k.blanks.marks.newline = one_mark(place, y.value, k.blanks.marks.newline, mut problems)
+                    _ => problems.push("whitespace.characters: there's no setting '${y.key}'")
+                }
+            }
+            _ => problems.push("whitespace: there's no setting '${x.key}'")
+        }
+    }
+}
+
+/// Reads one of these settings. False if `key` isn't one.
+fn Looks.read(mut k: Looks, key: str, value: toml.Value, mut problems: Vec<str>) -> bool {
+    match key {
+        "cursorline" => k.cursorline = flag(key, value, k.cursorline, mut problems)
+        "bufferline" => {
+            if value is .Str { v } { if v == "never" || v == "always" || v == "multiple" { k.bufferline = v.clone(); return true } }
+            problems.push("bufferline: it has to be 'never', 'always' or 'multiple'")
+        }
+        "search" => for x in entries_of(key, value, mut problems) {
+            match x.key {
+                "smart-case" => k.smart_case = flag("search.smart-case", x.value, k.smart_case, mut problems)
+                "wrap-around" => k.wrap_around = flag("search.wrap-around", x.value, k.wrap_around, mut problems)
+                _ => problems.push("search: there's no setting '${x.key}'")
+            }
+        }
+        // Just `true` is for leaving the window, as in Helix.
+        "auto-save" => if value is .Bool { v } { k.saves_on_leaving = v } else {
+            for x in entries_of(key, value, mut problems) {
+                match x.key {
+                    "focus-lost" => k.saves_on_leaving = flag("auto-save.focus-lost", x.value, k.saves_on_leaving, mut problems)
+                    "after-delay" => for y in entries_of("auto-save.after-delay", x.value, mut problems) {
+                        match y.key {
+                            "enable" => k.saves_later = flag("auto-save.after-delay.enable", y.value, k.saves_later, mut problems)
+                            "timeout" => if y.value is .Int { v } && v >= 100 && v <= 3600000 { k.save_after = v.to_u64() } else { problems.push("auto-save.after-delay.timeout: it has to be milliseconds, from 100 to 3600000") }
+                            _ => problems.push("auto-save.after-delay: there's no setting '${y.key}'")
+                        }
+                    }
+                    _ => problems.push("auto-save: there's no setting '${x.key}'")
+                }
+            }
+        }
+        "whitespace" => k.read_blanks(value, mut problems)
+        "indent-guides" => for x in entries_of(key, value, mut problems) {
+            match x.key {
+                "render" => k.guides.render = flag("indent-guides.render", x.value, k.guides.render, mut problems)
+                "character" => k.guides.mark = one_mark("indent-guides.character", x.value, k.guides.mark, mut problems)
+                "skip-levels" => if x.value is .Int { v } && v >= 0 && v <= 255 { k.guides.skip = v.to_u64() } else { problems.push("indent-guides.skip-levels: it has to be a number from 0 to 255") }
+                _ => problems.push("indent-guides: there's no setting '${x.key}'")
+            }
+        }
+        "statusline" => for x in entries_of(key, value, mut problems) {
+            match x.key {
+                "left" => k.status.left = read_parts("statusline.left", x.value, k.status.left, mut problems)
+                "center" => k.status.center = read_parts("statusline.center", x.value, k.status.center, mut problems)
+                "right" => k.status.right = read_parts("statusline.right", x.value, k.status.right, mut problems)
+                "separator" => if x.value is .Str { v } { k.status.separator = one_line(v) } else { problems.push("statusline.separator: it has to be a text in quotes") }
+                "mode" => for y in entries_of("statusline.mode", x.value, mut problems) {
+                    let .Str { v } = y.value else { problems.push("statusline.mode.${y.key}: it has to be a text in quotes"); continue }
+                    match y.key {
+                        "normal" => k.status.normal = one_line(v)
+                        "insert" => k.status.insert = one_line(v)
+                        "select" => k.status.select = one_line(v)
+                        _ => problems.push("statusline.mode: there's no setting '${y.key}'")
+                    }
+                }
+                _ => problems.push("statusline: there's no setting '${x.key}'")
+            }
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn shown_list(all: Vec<str>) -> str {
+    let out = ""
+    for x in all { out.push("${if out == "" { "" } else { ", " }}'$x'") }
+    "[$out]"
+}
+
+/// What one of them is now, as it's written in the file.
+fn Looks.option(k: Looks, name: str) -> Option<str> {
+    .Some(match name {
+        "cursorline" => "${k.cursorline}"
+        "bufferline" => k.bufferline.clone()
+        "search.smart-case" => "${k.smart_case}"
+        "search.wrap-around" => "${k.wrap_around}"
+        "auto-save" | "auto-save.focus-lost" => "${k.saves_on_leaving}"
+        "auto-save.after-delay.enable" => "${k.saves_later}"
+        "auto-save.after-delay.timeout" => "${k.save_after}"
+        "whitespace.render" => {
+            let (some, out) = (0u64, "")
+            for x in BLANKS { if k.blanks.shows(x) { some += 1 }; out.push("${if out == "" { "" } else { ", " }}$x = '${if k.blanks.shows(x) { "all" } else { "none" }}'") }
+            if some == 0 { "none" } else if some == BLANKS.len() { "all" } else { "{ $out }" }
+        }
+        "indent-guides.render" => "${k.guides.render}"
+        "indent-guides.character" => k.guides.mark.clone()
+        "indent-guides.skip-levels" => "${k.guides.skip}"
+        "statusline.left" => shown_list(k.status.left)
+        "statusline.center" => shown_list(k.status.center)
+        "statusline.right" => shown_list(k.status.right)
+        _ => return .None
+    })
+}

@@ -1,0 +1,55 @@
+/// What lines end with, and what a level of indent is, for the file you're in.
+namespace goblin
+
+/// Changes what all lines end with, as one change, or says what they do. Helix takes anything that starts like one of them.
+pub fn Editor.change_line_ends(mut e: Editor, to: str) {
+    if to == "" { e.say("lines end with ${if e.crlf { "crlf" } else { "lf" }}"); return }
+    let name = to.lower()
+    if name != "crlf" && name != "lf" { e.complain("lines can end with lf or crlf"); return }
+    e.crlf = name == "crlf"
+    let text = e.text()
+    let edits: Vec<Edit> = []
+    let at = 0u64
+    while at < text.len() {
+        let end = std.bytes.find_byte(text, at, text.len(), '\n')
+        if end >= text.len() { break }
+        let has = end > 0 && text[end - 1] == '\r'
+        if e.crlf && !has { edits.push(Edit { from: end, to: end, text: ['\r'] }) }
+        if !e.crlf && has { edits.push(Edit { from: end - 1, to: end, text: [] }) }
+        at = end + 1
+    }
+    let n = edits.len()
+    if n > 0 { e.make_edits(edits) }
+    e.say("lines end with $name${if n == 0 { "" } else { ", $n changed" }}")
+}
+
+pub fn Editor.indent_said(e: Editor) -> str { if e.indent == "\t" { "tabs" } else { let n = e.indent.len(); "$n space${if n == 1 { "" } else { "s" }}" } }
+
+/// Changes what a level of indent is from here on, which leaves the lines there are, or says what it is.
+pub fn Editor.change_indent(mut e: Editor, to: str) {
+    if to != "" {
+        let n = std.num.parse_u64(to) ?? 99
+        let to_tabs = n == 0 || "tabs".starts_with(to.lower())
+        if !to_tabs && n > 16 { e.complain("it has to be t for tabs, or a number of spaces from 1 to 16"); return }
+        e.indent = if to_tabs { "\t" } else { " ".repeat(n) }
+        e.chosen_indent = .Some(e.indent.clone())
+    }
+    e.say("a level of indent is ${e.indent_said()}")
+}
+
+/// Puts the text of a file in at the head of each selection, as in Helix, which for a cursor is after the character it's on.
+pub fn Editor.read_in(mut e: Editor, path: str) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_regular_bounded(path, MOST_READ_IN) catch { std.sys.IoError { kind, .. } => {
+        e.complain(if is_folder(path) { "$path is a folder" } else if is_bigger(path, MOST_READ_IN) { "$path is too big" } else { "couldn't read $path: ${why(kind)}" })
+        return
+    } }
+    if !is_text(text.view_of()) || std.bytes.of_str(lossy(text.view_of())) != text.view_of().to_vec() { e.complain("$path isn't text"); return }
+    if text.len() == 0 { e.say("$path is empty"); return }
+    let clean = with_endings(text.view_of().to_vec(), e.crlf)
+    let edits: Vec<Edit> = []
+    for r in e.selection.ranges { if edits.len() == 0 || edits[edits.len() - 1].from != r.head { edits.push(Edit { from: r.head, to: r.head, text: clean.clone() }) } }
+    e.make_edits(edits)
+    e.say("read $path")
+}
+
+priv const MOST_READ_IN: u64 = 104857600

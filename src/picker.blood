@@ -5,8 +5,9 @@ namespace goblin
 
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
 /// `Beside` the folder of the open file. `Changed` is what has changed since the last commit. `Text` is what's in the files of `dir`. `Again` goes on with the last list.
+/// `Folder` is only what's in `dir` itself, or in the project's folder if that's "", with the list at the folder `from`.
 @derive(Eq, Show)
-pub enum Picking { Project, Here, Beside, Changed, In { dir: str }, Open, Text { dir: str, register: str }, Again, Jumps }
+pub enum Picking { Project, Here, Beside, Changed, In { dir: str }, Open, Text { dir: str, register: str }, Again, Jumps, Folder { dir: str, from: str } }
 
 /// How long to look for files before the list is shown, and between keys after that.
 priv const FIRST_NS: u64 = 30000000
@@ -55,6 +56,8 @@ pub struct Picker {
     /// If the files are what has changed, with what has become of each in `marks`, and whether git is still to say.
     is_changes: bool = false
     waits_for_git: bool = false
+    /// If it's what's in one folder, to go through them.
+    is_folder: bool = false
     matcher: fuzzy.Matcher
 }
 
@@ -169,6 +172,12 @@ priv fn Editor.choose(mut e: Editor, mut p: Picker) -> bool {
     }
     if p.acts is .Some(a) { e.requests.push(.Act { acts: a.clone(), item: i }); return true }
     if p.places.len() > 0 { e.requests.push(.GoPlace { place: p.places[i].clone() }); return true }
+    if p.is_folder && p.names[i].ends_with("/") {
+        // Back up, the list is at the folder that we were in.
+        let from = if p.names[i] == "../" { file_name(p.root) } else { "" }
+        e.requests.push(.Pick { what: .Folder { dir: p.real(p.names[i]), from } })
+        return true
+    }
     e.requests.push(if p.files.len() > 0 { .GoTo { file: p.files[i] } } else { .Open { path: "${p.before}${p.names[i]}", force: false } })
     true
 }
@@ -245,9 +254,10 @@ pub fn Files.pick(f: Files, mut e: Editor, what: Picking) needs { std.sys.Fs } {
         .Jumps => { let places = f.jump_places(e); if places.len() == 0 { e.complain("there's nowhere you jumped from yet"); return }; f.list_places(e, places) }
         .Project => Picker.of_files(project_dir(), f.ignore)
         .Here => Picker.of_files(".", f.ignore)
+        .Folder { dir, from } => { let .Some(p) = e.look_in(if dir == "" { project_dir() } else { dir.clone() }, from) else { return }; move p }
         .Changed => { let .Some(p) = Picker.of_changes(e) else { e.complain("there's no git repository here"); return }; move p }
         .In { dir } => Picker.of_files(dir, f.ignore)
-        .Text { dir, register } => { let p = Picker.of_files(dir, f.ignore); p.search = .Some(TextSearch { register: register.clone() }); move p }
+        .Text { dir, register } => { let p = Picker.of_files(dir, f.ignore); p.search = .Some(TextSearch { register: register.clone(), is_smart: e.settings.looks.smart_case }); move p }
         .Beside => { let real = if e.path == "" { "./" } else { real_path(e.path) }; let dir = real[0..std.num.max(real.rfind("/") ?? 1, 1)].clone(); Picker.of_files(dir, f.ignore) }
     }
     if what == .Open || p.files.len() > 0 { f.list(e, mut p) }
@@ -319,6 +329,8 @@ pub struct Preview {
     said: str = ""
     /// The open file that it was, which is drawn as it is.
     shown: u64 = 0
+    /// Whether it's what's in a folder.
+    is_folder: bool = false
     /// The lines to show of the file, if it's for some.
     lines: Option<(u64, u64)> = .None
 }
@@ -368,6 +380,12 @@ priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.
     v.file = []
     v.said = ""
     v.grammar.forget_text()
+    v.is_folder = p.is_folder && path.ends_with("/")
+    if v.is_folder {
+        let all = in_one_folder(real) catch { std.sys.IoError { kind, .. } => { v.said = why(kind); return } }
+        if all.len() == 0 { v.said = "nothing in it" } else { let text = ""; for x in all { text.push("$x\n") }; v.take_text("", std.bytes.of_str(text)) }
+        return
+    }
     if p.is_changes && p.marks[i] == "deleted" { v.said = "deleted"; return }
     // One that's open is shown with what isn't saved yet.
     if f.open_text(e, real) is .Some(text) { v.take_text(path, text); return }
@@ -406,7 +424,11 @@ priv fn Preview.draw(mut v: Preview, mut g: terminal.Grid, mut e: Editor, theme:
             tones = v.grammar.tones(from, to)
         }
     }
+    // The blanks in a list of names are nobody's.
+    let blanks = e.settings.looks.blanks.clone()
+    if v.is_folder && v.shown == 0 { e.settings.looks.blanks = Blanks {} }
     draw_text(mut g, e, tones, theme, area)
+    e.settings.looks.blanks = move blanks
     e.top = top
     e.left = left
     e.height = height
@@ -466,6 +488,8 @@ fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<ui.tok
     draw_box(mut g, x, y, wide, h, theme)
     let left = x + 2
     let room = wide - 4
+    // Which folder it is, or as much of the end as fits. Helix doesn't say.
+    if p.is_folder { terminal.put_str_clipped(mut g, left, y, room, " ${fit_end(p.root, room - 2)} ", theme.hush()) }
     let counted = p.counted()
     let for_typed = if room > counted.len() + 8 { room - counted.len() - 1 } else { room }
     if for_typed < room { terminal.put_str(mut g, left + room - counted.len(), y + 1, counted, theme.hush()) }
@@ -499,6 +523,7 @@ fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<ui.tok
             continue
         }
         if p.places.len() > 0 { draw_place(mut g, left, row, room, p.names[n], p.lengths[n], p.letters(n), theme, back); continue }
+        if p.is_folder { draw_letters(mut g, left, row, room, p.names[n], 0, p.letters(n), 0, theme, back); continue }
         if p.is_changes {
             let most = std.num.min(9, room / 4)
             let _ = terminal.put_str_clipped(mut g, left, row, most, p.marks[n], terminal.style_fg_bg(theme.of_change(p.marks[n]), back))

@@ -17,6 +17,8 @@ pub struct Hit { pub file: u64, pub line: u64, pub last: u64, pub shown: str, pu
 pub struct TextSearch {
     /// Where the pattern goes when something is chosen, so that `n` goes on with it.
     pub register: str
+    /// Whether small letters stand for capitals too.
+    is_smart: bool = true
     pub pattern: str = ""
     /// Only files whose names fit this.
     pub within: str = ""
@@ -105,7 +107,7 @@ pub fn TextSearch.look_for(mut s: TextSearch, typed: str) -> bool {
     s.line = 0
     s.half = .None
     s.too_big = 0
-    if s.pattern != "" { try { s.finder = .Some(finder(s.pattern)?) } catch { regex.Refused { why, .. } => s.trouble = why.clone() } }
+    if s.pattern != "" { try { s.finder = .Some(finder(s.pattern, s.is_smart)?) } catch { regex.Refused { why, .. } => s.trouble = why.clone() } }
     true
 }
 

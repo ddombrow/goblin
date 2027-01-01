@@ -31,9 +31,9 @@ priv const CONTEXT: u64 = 4
 /// Steps through the matches that are wholly in `at..to` of a text.
 pub struct Finder { m: regex.Matcher, scratch: regex.Scratch, at: u64 = 0, to: u64 = 0, last: Option<u64> = .None }
 
-/// `^` and `$` are the ends of lines, and case only matters if there is a capital in the pattern.
-pub fn finder(pattern: str) -> Finder fails { regex.Refused } {
-    let fold = true
+/// `^` and `$` are the ends of lines. If it `is_smart`, case only matters if there is a capital in the pattern.
+pub fn finder(pattern: str, is_smart: bool) -> Finder fails { regex.Refused } {
+    let fold = is_smart
     for c in pattern.chars() { if std.text.lower_char(c) != c { fold = false } }
     let m = regex.Matcher.compile("${if fold { "(?mi)" } else { "(?m)" }}$pattern", regex.CompileOptions { budget: .Runtime })?
     let scratch = m.scratch()
@@ -93,6 +93,7 @@ priv fn Editor.seek(mut e: Editor, mut f: Finder, mut text: Vec<u8>, back: bool,
     // never goes to an empty one at the very start of the text.
     let hit = if back { f.last_before(mut text, main.from()) } else { f.over(main.to(), text.len()); f.next(mut text) }
     if hit is .None {
+        if !e.settings.looks.wrap_around { if tell { e.complain(if back { "no matches before this" } else { "no more matches" }) }; return false }
         hit = if back { f.last_in(mut text, main.from(), text.len()) } else { f.over(0, text.len()); f.next(mut text) }
         if hit is .None { if tell { e.complain("no matches") }; return false }
         if tell { e.say("wrapped around the end of the text") }
@@ -144,6 +145,8 @@ priv fn Editor.sift(mut e: Editor, mut f: Finder, mut text: Vec<u8>, keep: bool)
 pub fn Editor.ask_for(mut e: Editor, what: Ask) {
     e.asking = what
     e.prompt = .Some("")
+    // For a command it's the one it gets, as in `"a:yank-join`.
+    if what == .Command { e.asked_register = e.register.clone() }
     if !what.is_pattern() { return }
     e.asked_register = e.search_register()
     e.asked_from = .Some((e.selection.clone(), e.top, e.left))
@@ -181,7 +184,7 @@ pub fn Editor.answer(mut e: Editor, line: str) {
 pub fn Editor.stop_asking(mut e: Editor) { e.asked_from = .None; e.asked_text = [] }
 
 priv fn Editor.act(mut e: Editor, pattern: str, tell: bool) fails { regex.Refused } {
-    let f = finder(pattern)?
+    let f = finder(pattern, e.settings.looks.smart_case)?
     let from = e.selection.clone()
     let text = std.mem.take(mut e.asked_text)
     let is_found = match e.asking {
@@ -215,7 +218,7 @@ pub fn Editor.search_again(mut e: Editor, back: bool) {
     let pattern = e.pattern_in(register) ?? { e.complain("nothing to search for yet"); return }
     let text = e.text()
     try {
-        let f = finder(pattern)?
+        let f = finder(pattern, e.settings.looks.smart_case)?
         for _ in 0..std.num.max(e.count, 1) { if !e.seek(mut f, mut text, back, true) { return } }
     } catch { regex.Refused { why, .. } => e.complain("bad pattern: $why") }
 }

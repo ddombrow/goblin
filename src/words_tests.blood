@@ -1,0 +1,188 @@
+/// Words as Helix has them, from the tests of its `movement.rs`.
+namespace goblin
+
+/// Byte offset of the character `n`.
+priv fn byte_at(text: str, n: u64) -> u64 { let (at, i) = (0u64, 0u64); while i < n && at < text.len() { at += 1; while at < text.len() && text.byte(at) & 0xC0 == 0x80 { at += 1 }; i += 1 }; at }
+
+/// Those that go elsewhere. Each is a text, a count, and the anchor and head before and after, in characters.
+priv fn wrong_moves(all: Vec<(str, u64, u64, u64, u64, u64)>, t: Target, words: Words) -> str {
+    let out = ""
+    for (text, n, a, b, c, d) in all {
+        let e = Editor.new(std.bytes.of_str(text))
+        let got = word_move(e.store, e.root, Range.new(byte_at(text, a), byte_at(text, b)), n, t, words)
+        if got.anchor != byte_at(text, c) || got.head != byte_at(text, d) { out.push("'$text' $n from $a,$b: ${got.anchor},${got.head} not $c,$d in characters; ") }
+    }
+    out
+}
+
+test "Helix's cases: the start of the next part of a word" {
+    let all: Vec<(str, u64, u64, u64, u64, u64)> = [
+        ("NextSubwordStart", 1, 0, 0, 0, 4),
+        ("NextSubwordStart", 1, 4, 4, 4, 11),
+        ("next_subword_start", 1, 0, 0, 0, 5),
+        ("next_subword_start", 1, 4, 4, 5, 13),
+        ("Next_Subword_Start", 1, 0, 0, 0, 5),
+        ("Next_Subword_Start", 1, 4, 4, 5, 13),
+        ("NEXT_SUBWORD_START", 1, 0, 0, 0, 5),
+        ("NEXT_SUBWORD_START", 1, 4, 4, 5, 13),
+        ("next subword start", 1, 0, 0, 0, 5),
+        ("next subword start", 1, 4, 4, 5, 13),
+        ("Next Subword Start", 1, 0, 0, 0, 5),
+        ("Next Subword Start", 1, 4, 4, 5, 13),
+        ("NEXT SUBWORD START", 1, 0, 0, 0, 5),
+        ("NEXT SUBWORD START", 1, 4, 4, 5, 13),
+        ("next__subword__start", 1, 0, 0, 0, 6),
+        ("next__subword__start", 1, 4, 4, 4, 6),
+        ("next__subword__start", 1, 5, 5, 6, 15),
+        ("Next__Subword__Start", 1, 0, 0, 0, 6),
+        ("Next__Subword__Start", 1, 4, 4, 4, 6),
+        ("Next__Subword__Start", 1, 5, 5, 6, 15),
+        ("NEXT__SUBWORD__START", 1, 0, 0, 0, 6),
+        ("NEXT__SUBWORD__START", 1, 4, 4, 4, 6),
+        ("NEXT__SUBWORD__START", 1, 5, 5, 6, 15),
+    ]
+    assert wrong_moves(all, .NextStart, .Sub) == ""
+}
+
+test "Helix's cases: the end of the next part of a word" {
+    let all: Vec<(str, u64, u64, u64, u64, u64)> = [
+        ("NextSubwordEnd", 1, 0, 0, 0, 4),
+        ("NextSubwordEnd", 1, 4, 4, 4, 11),
+        ("next subword end", 1, 0, 0, 0, 4),
+        ("next subword end", 1, 4, 4, 4, 12),
+        ("Next Subword End", 1, 0, 0, 0, 4),
+        ("Next Subword End", 1, 4, 4, 4, 12),
+        ("NEXT SUBWORD END", 1, 0, 0, 0, 4),
+        ("NEXT SUBWORD END", 1, 4, 4, 4, 12),
+        ("next_subword_end", 1, 0, 0, 0, 4),
+        ("next_subword_end", 1, 4, 4, 4, 12),
+        ("Next_Subword_End", 1, 0, 0, 0, 4),
+        ("Next_Subword_End", 1, 4, 4, 4, 12),
+        ("NEXT_SUBWORD_END", 1, 0, 0, 0, 4),
+        ("NEXT_SUBWORD_END", 1, 4, 4, 4, 12),
+        ("next__subword__end", 1, 0, 0, 0, 4),
+        ("next__subword__end", 1, 4, 4, 4, 13),
+        ("next__subword__end", 1, 5, 5, 5, 13),
+        ("Next__Subword__End", 1, 0, 0, 0, 4),
+        ("Next__Subword__End", 1, 4, 4, 4, 13),
+        ("Next__Subword__End", 1, 5, 5, 5, 13),
+        ("NEXT__SUBWORD__END", 1, 0, 0, 0, 4),
+        ("NEXT__SUBWORD__END", 1, 4, 4, 4, 13),
+        ("NEXT__SUBWORD__END", 1, 5, 5, 5, 13),
+    ]
+    assert wrong_moves(all, .NextEnd, .Sub) == ""
+}
+
+test "Helix's cases: the start of the previous part of a word" {
+    let all: Vec<(str, u64, u64, u64, u64, u64)> = [
+        ("PrevSubwordEnd", 1, 13, 13, 14, 11),
+        ("PrevSubwordEnd", 1, 11, 11, 11, 4),
+        ("prev subword end", 1, 15, 15, 16, 13),
+        ("prev subword end", 1, 12, 12, 13, 5),
+        ("Prev Subword End", 1, 15, 15, 16, 13),
+        ("Prev Subword End", 1, 12, 12, 13, 5),
+        ("PREV SUBWORD END", 1, 15, 15, 16, 13),
+        ("PREV SUBWORD END", 1, 12, 12, 13, 5),
+        ("prev_subword_end", 1, 15, 15, 16, 13),
+        ("prev_subword_end", 1, 12, 12, 13, 5),
+        ("Prev_Subword_End", 1, 15, 15, 16, 13),
+        ("Prev_Subword_End", 1, 12, 12, 13, 5),
+        ("PREV_SUBWORD_END", 1, 15, 15, 16, 13),
+        ("PREV_SUBWORD_END", 1, 12, 12, 13, 5),
+        ("prev__subword__end", 1, 17, 17, 18, 15),
+        ("prev__subword__end", 1, 13, 13, 14, 6),
+        ("prev__subword__end", 1, 14, 14, 15, 6),
+        ("Prev__Subword__End", 1, 17, 17, 18, 15),
+        ("Prev__Subword__End", 1, 13, 13, 14, 6),
+        ("Prev__Subword__End", 1, 14, 14, 15, 6),
+        ("PREV__SUBWORD__END", 1, 17, 17, 18, 15),
+        ("PREV__SUBWORD__END", 1, 13, 13, 14, 6),
+        ("PREV__SUBWORD__END", 1, 14, 14, 15, 6),
+    ]
+    assert wrong_moves(all, .PrevStart, .Sub) == ""
+}
+
+test "Helix's cases: the end of the previous part of a word" {
+    let all: Vec<(str, u64, u64, u64, u64, u64)> = [
+        ("PrevSubwordEnd", 1, 13, 13, 14, 11),
+        ("PrevSubwordEnd", 1, 11, 11, 11, 4),
+        ("prev subword end", 1, 15, 15, 16, 12),
+        ("prev subword end", 1, 12, 12, 12, 4),
+        ("Prev Subword End", 1, 15, 15, 16, 12),
+        ("Prev Subword End", 1, 12, 12, 12, 4),
+        ("PREV SUBWORD END", 1, 15, 15, 16, 12),
+        ("PREV SUBWORD END", 1, 12, 12, 12, 4),
+        ("prev_subword_end", 1, 15, 15, 16, 12),
+        ("prev_subword_end", 1, 12, 12, 12, 4),
+        ("Prev_Subword_End", 1, 15, 15, 16, 12),
+        ("Prev_Subword_End", 1, 12, 12, 12, 4),
+        ("PREV_SUBWORD_END", 1, 15, 15, 16, 12),
+        ("PREV_SUBWORD_END", 1, 12, 12, 12, 4),
+        ("prev__subword__end", 1, 17, 17, 18, 13),
+        ("prev__subword__end", 1, 13, 13, 13, 4),
+        ("prev__subword__end", 1, 14, 14, 15, 13),
+        ("Prev__Subword__End", 1, 17, 17, 18, 13),
+        ("Prev__Subword__End", 1, 13, 13, 13, 4),
+        ("Prev__Subword__End", 1, 14, 14, 15, 13),
+        ("PREV__SUBWORD__END", 1, 17, 17, 18, 13),
+        ("PREV__SUBWORD__END", 1, 13, 13, 13, 4),
+        ("PREV__SUBWORD__END", 1, 14, 14, 15, 13),
+    ]
+    assert wrong_moves(all, .PrevEnd, .Sub) == ""
+}
+
+test "Helix's cases: the end of the previous word" {
+    let all: Vec<(str, u64, u64, u64, u64, u64)> = [
+        ("Basic backward motion from the middle of a word", 1, 9, 9, 10, 5),
+        ("Starting from after boundary retreats the anchor", 1, 0, 14, 13, 8),
+        ("Jump     to end of a word succeeded by whitespace", 1, 11, 11, 11, 4),
+        ("    Jump to start of line from end of word preceded by whitespace", 1, 8, 8, 8, 0),
+        ("Previous anchor is irrelevant for backward motions", 1, 26, 12, 13, 8),
+        ("    Starting from whitespace moves to first space in sequence", 1, 0, 4, 4, 0),
+        ("Test identifiers_with_underscores are considered a single word", 1, 0, 25, 25, 4),
+        ("Jumping\n    \nback through a newline selects whitespace", 1, 0, 13, 12, 8),
+        ("Jumping to start of word from the end selects the whole word", 1, 16, 16, 16, 10),
+        ("alphanumeric.!,and.?=punctuation are considered 'words' for the purposes of word motion", 1, 30, 30, 31, 21),
+        ("alphanumeric.!,and.?=punctuation are considered 'words' for the purposes of word motion", 1, 31, 21, 21, 18),
+        ("alphanumeric.!,and.?=punctuation are considered 'words' for the purposes of word motion", 1, 21, 18, 18, 15),
+        ("...   ... punctuation and spaces behave as expected", 1, 0, 10, 9, 3),
+        ("...   ... punctuation and spaces behave as expected", 1, 9, 3, 3, 0),
+        (".._.._ punctuation is not joined by underscores into a single block", 1, 0, 5, 5, 3),
+        ("Newlines\n\nare bridged seamlessly.", 1, 0, 10, 8, 0),
+        ("Jumping    \n\n\n\n\nback from within a newline group selects previous block", 1, 0, 13, 11, 7),
+        ("Failed motions do not modify the range", 0, 3, 0, 3, 0),
+        ("Multiple motions at once resolve correctly", 3, 24, 24, 16, 8),
+        ("Excessive motions are performed partially", 999, 40, 40, 9, 0),
+        ("   \n   \nJumping back through alternated space blocks and newlines selects the space blocks", 1, 0, 8, 7, 4),
+        ("   \n   \nJumping back through alternated space blocks and newlines selects the space blocks", 1, 7, 4, 3, 0),
+        ("Test ヒーリクス multibyte characters behave as normal characters", 1, 0, 10, 10, 4),
+    ]
+    assert wrong_moves(all, .PrevEnd, .Plain) == ""
+}
+
+test "Helix's cases: the end of the previous long word" {
+    let all: Vec<(str, u64, u64, u64, u64, u64)> = [
+        ("Basic backward motion from the middle of a word", 1, 3, 3, 4, 0),
+        ("Starting from after boundary retreats the anchor", 1, 0, 9, 8, 0),
+        ("Jump    to end of a word succeeded by whitespace", 1, 10, 10, 10, 4),
+        ("    Jump to start of line from end of word preceded by whitespace", 1, 3, 4, 4, 0),
+        ("Previous anchor is irrelevant for backward motions", 1, 12, 5, 6, 0),
+        ("    Starting from whitespace moves to first space in sequence", 1, 0, 4, 4, 0),
+        ("Identifiers_with_underscores are considered a single word", 1, 0, 20, 20, 0),
+        ("Jumping\n    \nback through a newline selects whitespace", 1, 0, 13, 12, 8),
+        ("Jumping to start of word from the end selects the word", 1, 6, 7, 7, 0),
+        ("alphanumeric.!,and.?=punctuation are treated exactly the same", 1, 29, 30, 30, 0),
+        ("...   ... punctuation and spaces behave as expected", 1, 0, 10, 9, 3),
+        ("...   ... punctuation and spaces behave as expected", 1, 10, 6, 7, 3),
+        (".._.._ punctuation is joined by underscores into a single block", 1, 0, 6, 6, 0),
+        ("Newlines\n\nare bridged seamlessly.", 1, 0, 10, 8, 0),
+        ("Jumping    \n\n\n\n\nback from within a newline group selects previous block", 1, 0, 13, 11, 7),
+        ("Failed motions do not modify the range", 0, 3, 0, 3, 0),
+        ("Multiple motions at once resolve correctly", 3, 19, 19, 8, 0),
+        ("Excessive motions are performed partially", 999, 40, 40, 9, 0),
+        ("   \n   \nJumping back through alternated space blocks and newlines selects the space blocks", 1, 0, 8, 7, 4),
+        ("   \n   \nJumping back through alternated space blocks and newlines selects the space blocks", 1, 7, 4, 3, 0),
+        ("ヒーリ..クス multibyte characters behave as normal characters, including when interacting with punctuation", 1, 0, 8, 7, 0),
+    ]
+    assert wrong_moves(all, .PrevEnd, .Long) == ""
+}

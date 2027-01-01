@@ -139,7 +139,7 @@ pub fn draw_help(mut g: terminal.Grid, e: Editor, theme: Theme) {
     let spans = spans_of(label, most)
     let said: Vec<str> = []
     if e.settings.display_signature_help_docs && x.text.trim() != "" { said = wrapped(x.text.trim(), most) }
-    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let line = e.main_row()
     let below = rows - 1 - std.num.min(line + 1, rows - 1)
     let wanted = std.num.min(spans.len() + 2 + if said.len() > 0 { said.len() + 1 } else { 0 }, MOST_HELP_ROWS)
     let is_above = wanted <= line || line >= below
