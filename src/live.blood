@@ -52,7 +52,7 @@
 ///     say ID TEXT | complain ID TEXT
 ///
 /// To each `ask`, `rename`, `actions`, `act` and `format` it answers once, with `places`, `listed`, `choices`, `show`, `changes`,
-/// `edits`, `say` or `complain` and its ID, unless there was another since. What it complains about by itself has 0.
+/// `edits`, `say` or `complain` and its ID, unless there was another since. What it says or complains about by itself has 0.
 namespace goblin
 
 pub const LIVE: str = "live"
@@ -842,7 +842,7 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
             }
             e.learn_detail(question, item, lossy(m[3]), more)
         }
-        "say" if m.len() == 3 => if l.keep_why(id, m[1], m[2]) {} else if l.is_answer(id, m[1], e) { e.say(one_line(lossy(m[2]))) }
+        "say" if m.len() == 3 => if number_in(m[1]) == 0 { e.say(one_line(lossy(m[2]))) } else if l.keep_why(id, m[1], m[2]) {} else if l.is_answer(id, m[1], e) { e.say(one_line(lossy(m[2]))) }
         // This may also come by itself.
         "complain" if m.len() == 3 => {
             if l.keep_why(id, m[1], m[2]) { return true }

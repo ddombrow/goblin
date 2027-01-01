@@ -152,9 +152,9 @@ pub fn Link.start(l: Link) needs { std.sys.Stdio } { l.tell([b("start")]) }
 pub fn Link.send(l: Link, data: Vec<u8>) needs { std.sys.Stdio } { l.tell([b("send"), data.clone()]) }
 /// Shows some lines beside the cursor.
 pub fn Link.show(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("show"), b("$id"), b(text)]) }
-/// Says something short at the bottom of the screen.
+/// Says something short at the bottom of the screen. `id` is 0 if it's no answer.
 pub fn Link.say(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("say"), b("$id"), b(text)]) }
-/// `id` is 0 if it's no answer.
+/// The same about something that went wrong. With 0 there may be no answer to come to what was asked.
 pub fn Link.complain(l: Link, id: u64, text: str) needs { std.sys.Stdio } { l.tell([b("complain"), b("$id"), b(text)]) }
 
 /// All there are in the file you're in, with its text as it was at `n`.
