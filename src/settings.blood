@@ -32,6 +32,10 @@ pub struct Settings {
     pub continue_comments: bool = true
     /// Whether completions are offered without being asked for.
     pub auto_completion: bool = true
+    /// Whether names of files are, and words from the open files, and how many letters those take when they aren't asked for.
+    pub path_completion: bool = true
+    pub word_completion: bool = true
+    pub word_completion_length: u64 = 7
     /// Whether what a function takes is shown while its arguments are typed, and also what's said about it.
     pub auto_signature_help: bool = true
     pub display_signature_help_docs: bool = true
@@ -54,6 +58,16 @@ pub fn read_settings(text: str) -> Settings {
                 } else { s.problems.push("theme: it has to be a name in quotes") }
                 "continue-comments" => if x.value is .Bool { v } { s.continue_comments = v } else { s.problems.push("continue-comments: it has to be true or false") }
                 "auto-completion" => if x.value is .Bool { v } { s.auto_completion = v } else { s.problems.push("auto-completion: it has to be true or false") }
+                "path-completion" => if x.value is .Bool { v } { s.path_completion = v } else { s.problems.push("path-completion: it has to be true or false") }
+                "word-completion" => if x.value is .Table { entries } {
+                    for w in entries {
+                        match w.key {
+                            "enable" => if w.value is .Bool { v } { s.word_completion = v } else { s.problems.push("word-completion.enable: it has to be true or false") }
+                            "trigger-length" => if w.value is .Int { v } && v > 0 && v <= 50 { s.word_completion_length = v.to_u64() } else { s.problems.push("word-completion.trigger-length: it has to be a number from 1 to 50") }
+                            _ => s.problems.push("word-completion: there's no setting '${w.key}'")
+                        }
+                    }
+                } else { s.problems.push("word-completion: it has to be a table, such as { enable = true, trigger-length = 4 }") }
                 "auto-signature-help" => if x.value is .Bool { v } { s.auto_signature_help = v } else { s.problems.push("auto-signature-help: it has to be true or false") }
                 "display-signature-help-docs" => if x.value is .Bool { v } { s.display_signature_help_docs = v } else { s.problems.push("display-signature-help-docs: it has to be true or false") }
                 "auto-format" => if x.value is .Bool { v } { s.auto_format = v } else { s.problems.push("auto-format: it has to be true or false") }

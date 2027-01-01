@@ -437,6 +437,42 @@ test "completing with a server" {
     }
 }
 
+test "words and paths with a server" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-nearby", "", ["func fine\nfunc first\n// finished folders\n\n"])?
+        s.write("folder/inner", "")
+        assert s.until { s => s.e.completing.triggers is .Some(_) }
+        // Something divided is no path, and nobody wants to know all there is then.
+        s.keys("geiwidth/")
+        std.time.sleep(std.time.millis(300))
+        let _ = s.until { s => s.e.completing.wanted is .None }
+        std.time.sleep(std.time.millis(200))
+        let _ = s.until { s => true }
+        let divided = s.e.listed()
+        // But the server is asked about a word after it.
+        s.keys("fi")
+        let is_word = s.until { s => s.e.listed() == "fine() first()" }
+        // By hand there are words too.
+        s.keys("<C-c><C-x>")
+        let by_hand = s.until { s => s.e.listed() == "fine() first() finished" }
+        // A path is one at once, and what the server has isn't among it.
+        s.keys("<C-c> folder/")
+        let is_path = s.until { s => s.e.listed() == "inner" }
+        // All that is still there when the server has stopped, also if it was being asked just then.
+        s.keys("<C-c><esc>oCRASH<esc>ofi<C-x>")
+        let is_asked = s.until { s => s.e.listed() != "" }
+        let crashed = s.e.listed()
+        s.keys("<C-c><esc>ofin<C-x>")
+        let is_there = s.until { s => s.e.listed() != "" }
+        let after = s.e.listed()
+        s.keys("<C-c> folder/")
+        let has_path = s.until { s => s.e.listed() == "inner" }
+        s.end()
+        assert divided == "" && is_word && by_hand && is_path
+        assert is_asked && crashed == "finished first fine" && is_there && after == "finished fine" && has_path
+    }
+}
+
 test "answers about what was typed before" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         let s = Serving.new("lsp-slow-list", "--slow 0.2", ["func fine\nfunc first\n\n"])?
