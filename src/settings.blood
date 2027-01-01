@@ -20,7 +20,7 @@ pub enum Bound { Menu, Steps { steps: Vec<Step> } }
 pub struct Keys { priv bound: Map<str, Bound> = Map.new<str, Bound>() }
 
 /// What the settings say about a language.
-pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Vec<str> = [], pub keys: Keys = Keys {} }
+pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub keys: Keys = Keys {} }
 
 pub struct Settings {
     /// Where they were read from.
@@ -81,8 +81,11 @@ priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> C
                 if !good { problems.push("$place.files: it has to be a list of endings or file names, such as [\"py\", \"SConstruct\"]") }
             }
             "server" => {
-                if x.value is .Array { items } { for f in items { if f is .Str { v } { out.server.push(v.clone()) } else { out.server = []; break } } }
-                if out.server.len() == 0 || out.server[0] == "" { out.server = []; problems.push("$place.server: it has to be a language server and its arguments, such as [\"gopls\"]") }
+                let command: Vec<str> = []
+                let good = false
+                if x.value is .Array { items } { good = true; for f in items { if f is .Str { v } { command.push(v.clone()) } else { good = false } } }
+                // An empty list is for none.
+                if good && (command.len() == 0 || command[0] != "") { out.server = .Some(move command) } else { problems.push("$place.server: it has to be a language server and its arguments, such as [\"gopls\"]") }
             }
             // Helix has both names.
             "comment-token" | "comment-tokens" => {

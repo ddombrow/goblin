@@ -333,12 +333,15 @@ priv fn Live.enter(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<st
     l.tell([b("open"), b(full), b(l.language), b(root), b("${l.n}"), move text])
 }
 
-/// What starts the server for the file, if the settings have one.
-priv fn Editor.server(e: Editor) -> Vec<str> {
-    if e.settings.languages.len() == 0 { return [] }
+/// The only server goblin knows by itself: plugins are in Goblish, so help with that shouldn't take any settings. Nothing is
+/// said if it isn't installed.
+priv const GOBLISH_SERVER: [str; 2] = ["goblish", "lsp"]
+
+/// What starts the server for the file, if there is one: as in the settings, where an empty list is for none.
+fn Editor.server(e: Editor) -> Vec<str> {
     let language = e.language()
-    let out: Vec<str> = []
-    for x in e.settings.languages { if x.name == language { out = x.server.clone() } }
+    let out: Vec<str> = if language == "goblish" { GOBLISH_SERVER.to_vec() } else { [] }
+    for x in e.settings.languages { if x.name == language && x.server is .Some(s) { out = s.clone() } }
     out
 }
 
@@ -464,7 +467,7 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
             let cmd = std.sys.command(command[0])
             for k in 1..command.len() { cmd.args.push(command[k].clone()) }
             cmd.cwd = l.sessions[i].root.clone()
-            let s = start_line(cmd) catch { std.sys.IoError { kind, .. } => { e.complain("couldn't start ${command[0]}: ${why(kind)}"); l.sessions[i].tell([b("stopped")]); return true } }
+            let s = start_line(cmd) catch { std.sys.IoError { kind, .. } => { if kind != .NotFound || command != GOBLISH_SERVER.to_vec() { e.complain("couldn't start ${command[0]}: ${why(kind)}") }; l.sessions[i].tell([b("stopped")]); return true } }
             end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s)))
             l.sessions[i].tell([b("started")])
         }
@@ -604,8 +607,9 @@ test "problems move with the text" {
 
 test "a server in the settings" {
     let s = read_settings("[language.go]\nserver = [\"gopls\", \"-v\"]\n")
-    assert s.problems.len() == 0 && s.languages[0].server == ["gopls", "-v"].to_vec()
-    for bad in ["[]", "[\"\"]", "\"gopls\"", "[1]"] { assert read_settings("[language.go]\nserver = $bad\n").problems.len() == 1 }
+    assert s.problems.len() == 0 && s.languages[0].server == .Some(["gopls", "-v"].to_vec())
+    assert read_settings("[language.go]\nserver = []\n").languages[0].server == .Some([])
+    for bad in ["[\"\"]", "\"gopls\"", "[1]"] { assert read_settings("[language.go]\nserver = $bad\n").problems.len() == 1 }
 }
 
 test "where a project starts" {

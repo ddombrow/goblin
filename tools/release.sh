@@ -33,7 +33,7 @@ done
 mkdir -p "$to/extensions/build"
 cp extensions/build/lsp.extension "$to/extensions/build/"
 cp -R runtime "$to/"
-cp LICENSE "$to/"
+cp LICENSE goblish.api "$to/"
 cp vendor/tree_sitter/LICENSE "$to/licences/tree_sitter.txt"
 cp vendor/goblish/LICENSE "$to/licences/goblish.txt"
 cp .tools/blood/LICENSE "$to/licences/blood.txt"

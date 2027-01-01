@@ -1,0 +1,32 @@
+/// `goblish.api`: what plugins can use, for Goblish's own tools. `goblish check` and `goblish lsp` look for it next to a
+/// script and in the folders above, and without it they know none of goblin's modules. The one at the top of goblin's
+/// source is for the plugins that come with it, and goblin writes one into the folder with yours.
+namespace goblin
+
+/// How the file starts, so that nobody else's is written over.
+priv const OUTLINE_START: str = "// What scripts can use here. The program that runs them writes this file.\n"
+
+/// What's in `goblish.api`, from the modules in the folder `dir`.
+pub fn outline_from(dir: str) -> str needs { std.sys.Fs } fails { PluginFault } { host_with(read_modules(dir)?)?.outline() }
+
+/// Writes it next to one of your own plugins when you open or save that, if it isn't there or from another goblin.
+pub fn Plugins.keep_outline(mut all: Plugins, e: Editor) needs { std.sys.Fs } {
+    let now = (e.file, e.path.clone(), e.saves)
+    if all.outlined == .Some(now.clone()) { return }
+    all.outlined = .Some(now)
+    if e.path == "" || e.language() != "goblish" || all.dirs.len() == 0 { return }
+    // A folder that isn't there yet, or can't be written to, only means less help.
+    try {
+        let dir = std.sys.Fs.resolve(all.dirs[0])?
+        let own = if e.path.contains("/") { e.path[0..std.num.max(e.path.rfind("/") ?? 0, 1)].clone() } else { "." }
+        if std.sys.Fs.resolve(own)? != dir { return }
+        let path = "$dir/${goblish.API}"
+        let was = if std.sys.Fs.exists(path)? { lossy(std.sys.Fs.read(path)?) } else { "" }
+        if was != "" && !was.starts_with(OUTLINE_START) { return }
+        let text = outline_from(all.api)?
+        if text != was { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+    } catch {
+        std.sys.IoError { .. } => {}
+        PluginFault { .. } => {}
+    }
+}
