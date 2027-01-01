@@ -1,0 +1,99 @@
+namespace goblin
+
+test "what git says has changed" {
+    let parts: Vec<str> = [" M a b.txt", "M  c", "MM d", "R  new", "old", "RM new2", "R  x", " D gone", "D  gone2", "AD never", "A  n", " A later", "UU both", "AA both2", "DU both3", "?? u/n", "RD r", "r0", " T link", ""]
+    let out = ""
+    for (name, what) in changed_files(parts) { out.push("$what:$name ") }
+    // What's after a renamed one is what it was, whatever it looks like.
+    assert out == "changed:a b.txt changed:c changed:d renamed:new renamed:new2 deleted:gone deleted:gone2 added:n added:later conflict:both conflict:both2 conflict:both3 untracked:u/n deleted:r changed:link "
+}
+
+test "selecting a change" {
+    let e = since("a\nb\nc\nd\ne\n", "a\nX\nY\nc\ne\n")
+    e.keys("jmig")
+    assert e.here() == (2, 6)
+    e.keys("kmag")
+    assert e.here() == (2, 6)
+    // Nothing there, and where there's only something gone.
+    e.keys("gg")
+    let before = e.here()
+    e.keys("mig")
+    assert e.here() == before && e.status == "no change here"
+    e.keys("gej")
+    let before = e.here()
+    e.keys("mig")
+    assert e.here() == before
+}
+
+priv fn names_of(e: Editor) -> str {
+    let .Some(p) = e.picker else { return "closed: ${e.status}" }
+    let out = ""
+    for i in 0..p.count() { out.push("${p.marks[p.nth(i)]}:${p.names[p.nth(i)]} ") }
+    if p.is_asking() { out.push("waiting") }
+    out
+}
+
+test "the list of files that have changed" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let dir = "${std.sys.Fs.resolve(".")?}/extensions/build/changed-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$dir/sub")?
+        for x in ["a", "b", "gone", "same"] { std.sys.Fs.write("$dir/$x", std.bytes.of_str("$x\nmore\nand more\n"))? }
+        git_says(dir, ["init", "-q"])
+        git_says(dir, ["add", "."])
+        git_says(dir, ["commit", "-q", "-m", "x"])
+        let e = Editor.new([])
+        let files = Files {}
+        e.file = files.add_front()
+        let g = Git { env: git_env() }
+        let seen: Vec<str> = []
+        // goblin itself runs in another repository here, so this starts at the list.
+        let p = Picker.new()
+        p.set_root(dir)
+        p.is_changes = true
+        p.waits_for_git = true
+        e.picker = .Some(p.clone())
+        g.finish_listing(mut e)
+        seen.push(names_of(e))
+        let _ = std.sys.Fs.write("$dir/a", std.bytes.of_str("other\n")) catch { std.sys.IoError { .. } => {} }
+        let _ = std.sys.Fs.write("$dir/sub/ü n", std.bytes.of_str("n\n")) catch { std.sys.IoError { .. } => {} }
+        git_says(dir, ["mv", "b", "b2"])
+        git_says(dir, ["rm", "-q", "gone"])
+        // What the repository wants to have run isn't, neither over files nor to see what has changed.
+        let _ = std.sys.Fs.write("$dir/.git/info/attributes", std.bytes.of_str("* filter=x\n")) catch { std.sys.IoError { .. } => {} }
+        git_says(dir, ["config", "filter.x.clean", "touch '$dir/.git/ran'; cat"])
+        git_says(dir, ["config", "filter.x.required", "true"])
+        git_says(dir, ["config", "core.fsmonitor", "touch '$dir/.git/ran'; false"])
+        e.picker = .Some(p.clone())
+        let _ = g.list_on(mut e, 0)
+        // Enter before there's anything is for the first once there is.
+        e.picker_key(Key { name: "ret", text: "" })
+        seen.push(names_of(e))
+        g.finish_listing(mut e)
+        seen.push(names_of(e))
+        let has_run = std.sys.Fs.exists("$dir/.git/ran") catch { std.sys.IoError { .. } => true }
+        let g2 = terminal.new_grid(60, 16)
+        e.fit(16)
+        e.fit_columns(60)
+        if std.mem.replace(mut e.picker, .None) is .Some(now) { let _ = draw_list(mut g2, mut now, sixteen()); e.picker = .Some(move now) }
+        let drawn = false
+        for y in 0..16u64 { if row_of(g2, y).contains("untracked  sub/ü n") { drawn = true } }
+        files.finish_picking(mut e)
+        let opened = e.requests.len() == 1 && e.requests[0] is .Open { path, .. } && path == "extensions/build/changed-${std.sys.Process.pid()}/a"
+        // git by itself would have.
+        git_says(dir, ["status"])
+        let would_run = std.sys.Fs.exists("$dir/.git/ran") catch { std.sys.IoError { .. } => false }
+        // Closing it is the end of git's work, and a folder that's no repository is said to be wrong.
+        e.picker = .Some(p.clone())
+        let _ = g.list_on(mut e, 0)
+        e.picker_key(Key { name: "esc", text: "" })
+        let over = g.list_on(mut e, 0)
+        p.set_root("/")
+        e.picker = .Some(move p)
+        g.finish_listing(mut e)
+        seen.push(names_of(e))
+        g.stop()
+        std.sys.Fs.remove_tree(dir)?
+        assert seen == ["closed: nothing has changed since the last commit", "waiting", "changed:a renamed:b2 deleted:gone untracked:sub/ü n ", "closed: git couldn't say what has changed"]
+        assert !has_run && would_run && drawn && opened && over == 0
+    }
+}

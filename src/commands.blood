@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 212] = [
+pub const NAMED: [Named; 213] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -98,6 +98,7 @@ pub const NAMED: [Named; 212] = [
     Named { name: "file_picker", cmd: .PickFile, extend: .None, doc: "List the files in the project" },
     Named { name: "file_picker_in_current_directory", cmd: .PickFileHere, extend: .None, doc: "List the files in the folder goblin runs in" },
     Named { name: "file_picker_in_current_buffer_directory", cmd: .PickFileBeside, extend: .None, doc: "List the files in this file's folder" },
+    Named { name: "changed_file_picker", cmd: .PickChanged, extend: .None, doc: "List the files that have changed since the last commit" },
     Named { name: "buffer_picker", cmd: .PickOpen, extend: .None, doc: "List the open files" },
     Named { name: "global_search", cmd: .PickText, extend: .None, doc: "Search the text of all files" },
     Named { name: "command_palette", cmd: .PickCommand, extend: .None, doc: "List all commands" },

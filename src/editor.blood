@@ -542,6 +542,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PickFile => e.requests.push(.Pick { what: .Project })
         .PickFileHere => e.requests.push(.Pick { what: .Here })
         .PickFileBeside => e.requests.push(.Pick { what: .Beside })
+        .PickChanged => e.requests.push(.Pick { what: .Changed })
         .PickOpen => e.requests.push(.Pick { what: .Open })
         .PickText => { let register = e.search_register(); e.requests.push(.Pick { what: .Text { dir: ".", register } }) }
         .Definition => e.requests.push(.AskServer { what: "definition" })

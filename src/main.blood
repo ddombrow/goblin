@@ -127,6 +127,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
         }
         let git_look = git.step(mut e, mut files)
+        let list_look = git.list_on(mut e, 0)
         let compare_at = e.compare()
         grammar.load(mut e)
         e.fit(screen.grid.rows)
@@ -160,7 +161,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
-        for look in [live.next_look(e), git_look, compare_at] { if look != 0 && (due == 0 || due > look) { due = look } }
+        for look in [live.next_look(e), git_look, list_look, compare_at] { if look != 0 && (due == 0 || due > look) { due = look } }
         let got = host.read(due, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
@@ -185,6 +186,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             } else { break }
             ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
+            if e.is_in_macro() { git.finish_listing(mut e) }
             e.go_on_hosting(mut plugins)
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }

@@ -26,7 +26,7 @@ priv const QUICK_NS: u64 = 4000000
 priv const REST_NS: u64 = 200000000
 /// How often to look whether there was a commit, and whether git has answered, and how long it may take.
 priv const COMMITS_NS: u64 = 1000000000
-priv const GIT_LOOK_NS: u64 = 3000000
+const GIT_LOOK_NS: u64 = 3000000
 priv const GIT_PATIENCE_NS: u64 = 5000000000
 
 /// How much the two have in common at the end, up to `most`.
@@ -205,6 +205,21 @@ pub fn Editor.go_to_end_change(mut e: Editor, last: bool) {
     e.select([to], 0)
 }
 
+/// Selects the change that each cursor is in, for `mig` and `mag`. Where lines were taken out there's nothing to select.
+pub fn Editor.select_changes(mut e: Editor) {
+    if !e.has_changes() { return }
+    let out: Vec<Range> = []
+    let is_any = false
+    for r in e.selection.ranges {
+        let line = e.store.line_of(e.root, r.cursor(e.store, e.root))
+        let to = r
+        for h in e.changes.hunks { if h.from <= line && line < h.to { to = e.range_of(h, false).facing(r); is_any = true } }
+        out.push(to)
+    }
+    if !is_any { e.say("no change here"); return }
+    e.select(out, e.selection.primary)
+}
+
 /// Puts the changes that are selected, if only in part, back to what was there at the last commit.
 pub fn Editor.reset_changes(mut e: Editor) {
     if !e.has_changes() { return }
@@ -232,7 +247,7 @@ pub fn Editor.reset_changes(mut e: Editor) {
 priv struct Asking { child: std.sys.IoChild, got: std.bytes.Bytes, file: u64, key: str, until: u64 }
 
 /// Asks git what files were. `env` is what it's started with.
-pub struct Git { pub env: Vec<str>, asking: Option<Asking> = .None, looked_at: u64 = 0, looked_for: u64 = 0, is_missing: bool = false }
+pub struct Git { pub env: Vec<str>, asking: Option<Asking> = .None, listing: Option<StatusRun> = .None, looked_at: u64 = 0, looked_for: u64 = 0, is_missing: bool = false }
 
 /// What git needs to know of where it runs, and nothing that could have it work on another repository. In a clone without all
 /// of its files it's not to get them, as who made a repository can say how that's done.
@@ -244,7 +259,7 @@ pub fn git_env() -> Vec<str> needs { std.sys.Env } {
 
 /// The folder with the repository that the file at `path` is in, and what there is to say of it, which is something else after a
 /// commit. Both are empty if there's none.
-priv fn state_of(path: str) -> (str, str) needs { std.sys.Fs } {
+fn state_of(path: str) -> (str, str) needs { std.sys.Fs } {
     let dir = path.clone()
     while true {
         dir = dir[0..dir.rfind("/") catch { std.NotFound { .. } => return ("", "") }].clone()
@@ -276,25 +291,35 @@ priv fn state_of(path: str) -> (str, str) needs { std.sys.Fs } {
 
 priv fn text_in(path: str) -> str needs { std.sys.Fs } { lossy(std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return "" }).trim().clone() }
 
+@derive(Copy, Eq)
+enum Reading { More, Over, Bad }
+
+/// Reads what git has said by now, or within `wait`. It's `Bad` if that's more than `most`, or not all by `until`.
+fn read_on(mut child: std.sys.IoChild, mut got: std.bytes.Bytes, until: u64, most: u64, wait: u64) -> Reading {
+    if std.perf.now_ns() >= until { return .Bad }
+    while got.len() <= most {
+        let n = child.read_stdout_within(mut got, wait) catch { std.sys.IoError { kind, .. } => return if kind == .TimedOut { .More } else { .Bad } }
+        if n == 0 { return .Over }
+    }
+    .Bad
+}
+
+/// What it ended with. `None` if it didn't by itself.
+fn code_of(move child: std.sys.IoChild, how: Reading) -> Option<u8> needs { std.sys.Process } {
+    if how != .Over { std.sys.IoChild.abort(move child); return .None }
+    let end = std.sys.IoChild.close_exit(move child) catch { std.sys.IoError { .. } => .Unknown }
+    if end is .Code { code } { .Some(code) } else { .None }
+}
+
 /// Asks for what the file in front was, if that isn't known or there was a commit, and takes the answer. Returns when to look
 /// again, or 0.
 pub fn Git.step(mut g: Git, mut e: Editor, mut files: Files) -> u64 needs { std.sys.Fs, std.sys.Process } {
     let now = std.perf.now_ns()
     if std.mem.replace(mut g.asking, .None) is .Some(a) {
-        let is_over = false
-        let is_bad = now >= a.until
-        while !is_over && !is_bad {
-            let n = a.child.read_stdout_within(mut a.got, 0) catch { std.sys.IoError { kind, .. } => { if kind != .TimedOut { is_bad = true }; break } }
-            if n == 0 { is_over = true }
-            if a.got.len() > MOST_COMPARED { is_bad = true }
-        }
-        if !is_over && !is_bad { end_asking(std.mem.replace(mut g.asking, .Some(move a))); return now + GIT_LOOK_NS }
+        let how = read_on(mut a.child, mut a.got, a.until, MOST_COMPARED, 0)
+        if how == .More { end_asking(std.mem.replace(mut g.asking, .Some(move a))); return now + GIT_LOOK_NS }
         let Asking { child, got, file, key, .. } = move a
-        let base: Option<Vec<u8>> = .None
-        if is_bad { std.sys.IoChild.abort(move child) } else {
-            let how = std.sys.IoChild.close_exit(move child) catch { std.sys.IoError { .. } => .Unknown }
-            if how is .Code { code } && code == 0 { base = .Some(got.view_of().to_vec()) }
-        }
+        let base: Option<Vec<u8>> = if code_of(move child, how) == .Some(0) { .Some(got.view_of().to_vec()) } else { .None }
         // Unless it has got another name since.
         if file == e.file { if e.changes.asked == key { e.set_base(base) } } else if files.index_of(file) is .Some(k) { if files.others[k].e.changes.asked == key { files.others[k].e.set_base(base) } }
     }
@@ -320,7 +345,8 @@ pub fn Git.step(mut g: Git, mut e: Editor, mut files: Files) -> u64 needs { std.
 }
 
 pub fn Git.stop(move g: Git) needs { std.sys.Process } {
-    let Git { asking, .. } = move g
+    let Git { asking, listing, .. } = move g
+    end_listing(move listing)
     end_asking(move asking)
 }
 
