@@ -582,3 +582,201 @@ test "a language that's formatted when it's saved" {
     for (path, is_on) in [("a.go", false), ("a.rs", true)] { e.path = path.clone(); assert e.auto_format(e.settings) == is_on }
     for bad in ["auto-format = 1\n", "[language.go]\nauto-format = \"yes\"\n"] { assert read_settings(bad).problems.len() == 1 }
 }
+
+test "where something is used" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--utf16 --split"] {
+            let s = Serving.new("lsp-used", options, ["x\n𝄞 two\nfunc two\n", "two\n\n\té two two\n", "one\n"])?
+            let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+            // What's in the file you're in comes first, with each line.
+            s.keys("jwwgr")
+            let is_listed = s.until { s => s.e.picker is .Some(_) }
+            let names: Vec<str> = if s.e.picker is .Some(p) { p.names.clone() } else { [] }
+            let g = terminal.new_grid(120, 20)
+            s.e.fit(20)
+            s.e.fit_columns(120)
+            let v = Preview { grammar: Grammar { dir: "" } }
+            s.files.draw_picker(mut g, mut s.e, mut v, sixteen())
+            let (first, beside) = (row_of(g, 4), v.shown == 0 && v.lines == .Some((1, 1)))
+            // Some letters of the line, then to another file, and to the right column.
+            s.keys("é<down><ret>")
+            let (name, line, at) = (s.name(), s.e.main_line(), s.e.selection.main().cursor(s.e.store, s.e.root))
+            let is_same_session = s.live.sessions.len() == 1
+            // The list is there again, and a place in the same file can be gone back from.
+            s.keys("<space>'")
+            let is_back = s.e.picker is .Some(_)
+            s.keys("<esc><C-o>")
+            let back = s.name()
+            // With only one there's no list, and a macro waits for either.
+            s.keys("ggQgrQ")
+            let is_only = s.until { s => s.live.asked is .None } && s.e.picker is .None && s.e.main_line() == 0
+            s.keys("jwwQgr")
+            let _ = s.until { s => s.e.picker is .Some(_) }
+            s.keys("<down><ret>Qggjwwq")
+            let played = s.e.main_line()
+            s.end()
+            assert played == 2
+            assert is_ready && is_listed && names.len() == 5 && names[0].ends_with("a.go:2  𝄞 two") && names[1].ends_with("a.go:3  func two") && names[2].ends_with("b.go:1  two") && names[4].ends_with("b.go:3  é two two")
+            assert first.contains("a.go:2  𝄞 two") && beside
+            assert name == "b.go" && line == 2 && at == 13 && is_same_session && is_back && back == "a.go" && is_only
+        }
+    }
+}
+
+test "what implements something, and what a server doesn't find" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-goes", "", ["two\none\nimpl two\n"])?
+        let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("gi")
+        let is_there = s.until { s => s.e.main_line() == 2 }
+        s.keys("ggjgi")
+        let is_none = s.until { s => s.e.status == "no implementation found" }
+        s.keys("gD")
+        let is_told = s.until { s => s.e.status == "this server doesn't find declarations" } && s.e.is_error
+        s.keys("gy")
+        let is_told_again = s.until { s => s.e.status == "this server doesn't find type definitions" }
+        s.end()
+        assert is_ready && is_there && is_none && is_told && is_told_again
+    }
+}
+
+test "renaming in several files" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // In either shape, with columns counted in either way.
+        for options in ["", "--utf16 --by-file --split"] {
+            let s = Serving.new("lsp-rename", options, ["func two\n𝄞 two two x\n", "two\r\n\té two\r\n", "one\n"])?
+            let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+            // It starts with the name that's there, and the cursor stays on it.
+            s.keys("jwwhh<space>r")
+            let asked = s.e.prompt.clone()
+            s.keys("<C-u>three<ret>")
+            let is_done = s.until { s => s.live.asked is .None }
+            let (text, said, at) = (lossy(s.e.text()), s.e.status.clone(), s.e.selection.main().cursor(s.e.store, s.e.root))
+            // Nothing is saved, but the server knows.
+            let on_disk = s.on_disk("b.go")
+            let is_known = s.until { s => s.dump(".open") == "a.go b.go" && s.dump("") == "three\r\n\té three\r\n" }
+            let has_kept = s.on_disk(".b.go.goblin-recovery")
+            s.keys(":wa<ret>")
+            let (a, b) = (s.on_disk("a.go"), s.on_disk("b.go"))
+            // One step to undo in each.
+            s.keys("u")
+            let undone = lossy(s.e.text())
+            s.keys("gn")
+            let name = s.name()
+            s.keys("u")
+            let undone_b = lossy(s.e.text())
+            let is_same = s.until { s => s.dump("") == undone_b }
+            s.end()
+            assert is_ready && asked == .Some("two") && is_done && text == "func three\n𝄞 three three x\n" && said == "renamed in 5 places in 2 files; :wa saves them"
+            assert at == 17
+            assert on_disk == "two\r\n\té two\r\n" && is_known && has_kept == "three\r\n\té three\r\n" && a == text && b == "three\r\n\té three\r\n"
+            assert undone == "func two\n𝄞 two two x\n" && name == "b.go" && undone_b == "two\r\n\té two\r\n" && is_same
+        }
+    }
+}
+
+test "renaming that can't be done changes nothing" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-rename-not", "--slow 0.1", ["two\n\n", "two\n", "two\n"])?
+        let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+        let said: Vec<str> = []
+        let (texts, open) = ("", 0u64)
+        // What the server won't do, or goblin can't.
+        for (setup, keys) in [("", "a-b"), ("", "files"), ("work", "three"), ("bytes", "three")] {
+            if setup == "bytes" { s.write_bytes("c.go", ['t', 'w', 'o', ' ', 0xFF, '\n']); s.keys(":o ${s.dir}/c.go<ret>"); s.keys("ga") }
+            if setup == "work" { s.write(".b.go.goblin-recovery", "x\n") }
+            s.keys("gg<space>r<C-u>$keys<ret>")
+            let _ = s.until { s => s.live.asked is .None }
+            said.push(s.e.status.clone())
+            texts.push(lossy(s.e.text()))
+            open = s.files.others.len()
+        }
+        // It asks without a name there too, so that what's typed isn't taken for commands.
+        s.keys("j<space>rdd<ret>")
+        let _ = s.until { s => s.live.asked is .None }
+        said.push(s.e.status.clone())
+        texts.push(lossy(s.e.text()))
+        // Typing meanwhile, and leaving.
+        s.keys("gg<space>r<C-u>three<ret>ix<esc>")
+        let _ = s.until { s => s.live.asked is .None }
+        said.push(s.e.status.clone())
+        s.keys("u<space>r<C-u>three<ret>")
+        s.keys(":n<ret>")
+        said.push(s.e.status.clone())
+        s.end()
+        assert is_ready && said[0] == "the language server: a-b isn't a name" && said[1] == "nothing was renamed: that's for files too, which goblin can't do yet"
+        assert said[2].ends_with("b.go has unsaved work from an earlier session") && said[3].contains("there are bytes in ") && said[4] == "nothing to rename"
+        assert said[5].contains("has changed since") && said[6].contains("you went to another file")
+        assert texts == "two\n\n".repeat(5) && open == 1
+        let s = Serving.new("lsp-rename-not", "--no-rename", ["two\n"])?
+        let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("<space>r")
+        let (why, is_asking) = (s.e.status.clone(), s.e.prompt is .Some(_))
+        s.end()
+        assert is_ready && why == "this server doesn't rename" && !is_asking
+    }
+}
+
+/// Opens another file without going there, as `goblin A B` does.
+priv fn Serving.open_beside(mut s: Serving, name: str) needs { std.sys.Fs } {
+    let (e, d) = open_file("${s.dir}/$name") catch { std.sys.IoError { .. } => return }
+    let _ = s.files.add(move e, move d)
+    s.files.count(mut s.e)
+}
+
+test "renaming in files that are open, but where you haven't been" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-rename-beside", "", ["two\n", "  two\n", "one\n"])?
+        s.open_beside("b.go")
+        let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+        // The name it has is no change, and no reason to open anything.
+        s.files.others.retain { _ => false }
+        s.keys("<space>r<ret>")
+        let _ = s.until { s => s.live.asked is .None }
+        let (said, others, known) = (s.e.status.clone(), s.files.others.len(), s.live.sessions[0].files.len())
+        s.open_beside("b.go")
+        s.keys("<space>r<C-u>three<ret>")
+        let _ = s.until { s => s.live.asked is .None }
+        let is_told = s.until { s => s.dump(".open") == "a.go b.go" }
+        // So it's found there under its new name, and it wasn't saved.
+        s.keys("gr")
+        let _ = s.until { s => s.e.picker is .Some(_) }
+        let found = if s.e.picker is .Some(p) { p.names.len() } else { 0 }
+        s.keys("<esc>")
+        let saved = s.dump(".saved")
+        // What was changed by a macro that came and went isn't known to the server, until it's asked.
+        s.keys(":wa<ret>")
+        s.write("d.go", "three\n")
+        s.keys(":o ${s.dir}/d.go<ret>Oxx<esc>:o ${s.dir}/a.go<ret>gg<space>r<C-u>four<ret>")
+        let _ = s.until { s => s.live.asked is .None }
+        s.keys(":o ${s.dir}/d.go<ret>")
+        let text = lossy(s.e.text())
+        s.end()
+        assert is_ready && said == "nothing to rename" && others == 0 && known == 1
+        assert is_told && found == 2 && saved == "" && text == "xx\nfour\n"
+    }
+}
+
+test "places by other names for a file, and one by itself" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-links", "", ["x\n", "two\n", "one\n"])?
+        // `z.go` is another name for `0.go`, and the server goes by both.
+        s.write("0.go", "two\n")
+        sh("ln -s 0.go '${s.dir}/z.go'")
+        s.keys(":o ${s.dir}/z.go<ret>")
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) && s.dump(".open").contains("z.go") }
+        s.keys("A x<esc>gggr")
+        let _ = s.until { s => s.e.picker is .Some(_) }
+        let names: Vec<str> = if s.e.picker is .Some(p) { p.names.clone() } else { [] }
+        s.end()
+        // The one you're in first, as it is now.
+        assert names.len() == 2 && names[0].ends_with(".go:1  two x") && !names[0].contains("b.go") && names[1].ends_with("b.go:1  two")
+        let s = Serving.new("lsp-links", "--one-link", ["one\nimpl one\n"])?
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("gi")
+        let _ = s.until { s => s.live.asked is .None }
+        let line = s.e.main_line()
+        s.end()
+        assert line == 1
+    }
+}

@@ -1,5 +1,6 @@
 /// The picker: a list to choose from by typing some of the letters. It's for files in a folder, for the open files and for text
-/// in files (`src/text_search.blood`) and for commands (`src/commands.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
+/// in files (`src/text_search.blood`), for commands (`src/commands.blood`) and for places that a language server found
+/// (`src/places.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
 namespace goblin
 
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
@@ -13,7 +14,7 @@ priv const MORE_NS: u64 = 10000000
 /// Helix leaves these out too, besides what's hidden or in an ignore file.
 priv const PACKED: str = "*.{zip,gz,bz2,zst,lzo,sz,tgz,tbz2,lz,lz4,lzma,z,Z,xz,7z,rar,cab}"
 /// How much of a file is shown beside the list at most, and coloured.
-priv const PREVIEW_MAX: u64 = 10485760
+const PREVIEW_MAX: u64 = 10485760
 priv const PREVIEW_COLOUR_MAX: u64 = 262144
 /// What has to fit for there to be something beside the list.
 priv const PREVIEW_COLS: u64 = 72
@@ -42,6 +43,9 @@ pub struct Picker {
     pub search: Option<TextSearch> = .None
     /// What the names are of, if the list is of commands.
     pub offers: Option<Offers> = .None
+    /// If the list is of places, where each is, and how much of its name says that. The rest is the line.
+    places: Vec<SourcePlace> = []
+    lengths: Vec<u64> = []
     matcher: fuzzy.Matcher
 }
 
@@ -141,6 +145,7 @@ priv fn Editor.choose(mut e: Editor, mut p: Picker) -> bool {
         e.requests.push(.OpenAt { path: "${p.before}${p.names[i]}", line: hit.line, last: hit.last })
         return true
     }
+    if p.places.len() > 0 { e.requests.push(.GoPlace { place: p.places[i].clone() }); return true }
     e.requests.push(if p.files.len() > 0 { .GoTo { file: p.files[i] } } else { .Open { path: "${p.before}${p.names[i]}", force: false } })
     true
 }
@@ -306,7 +311,7 @@ priv fn Preview.clear(mut v: Preview) {
 priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.sys.Fs } {
     if p.count() == 0 { v.clear(); return }
     let i = p.nth(p.at)
-    v.lines = if p.search is .Some(s) { (Option<(u64, u64)>.Some((s.hits[p.at].line, s.hits[p.at].last))) } else { .None }
+    v.lines = if p.places.len() > 0 { (Option<(u64, u64)>.Some((p.places[i].line, p.places[i].line))) } else if p.search is .Some(s) { (Option<(u64, u64)>.Some((s.hits[p.at].line, s.hits[p.at].last))) } else { .None }
     if p.files.len() > 0 {
         if v.shown != p.files[i] { v.grammar.forget_text() }
         v.shown = p.files[i]
@@ -316,14 +321,14 @@ priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.
         return
     }
     v.shown = 0
-    let path = "${p.before}${p.names[i]}"
+    let (path, real) = if p.places.len() > 0 { (p.places[i].path.clone(), p.places[i].full.clone()) } else { ("${p.before}${p.names[i]}", p.real(p.names[i])) }
     if v.of == path { return }
     v.of = path.clone()
     v.file = []
     v.said = ""
     v.grammar.forget_text()
     // One that's open is shown with what isn't saved yet.
-    if f.open_text(e, p.real(p.names[i])) is .Some(text) { v.take_text(path, text); return }
+    if f.open_text(e, real) is .Some(text) { v.take_text(path, text); return }
     // Anything but a plain file might never end.
     let text = std.sys.Fs.read_regular_bounded(path, PREVIEW_MAX) catch { std.sys.IoError { kind, .. } => { v.said = if is_bigger(path, PREVIEW_MAX) { "too big to show here" } else { why(kind) }; return } }
     if is_text(text.view_of()) { v.take_text(path, text.view_of()) } else { v.said = "not text" }
@@ -444,6 +449,7 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
             if used < room { let _ = terminal.put_str_clipped(mut g, left + used, row, room - used, o.all[n].doc, terminal.style_fg_bg(if i == p.at { theme.text.fg } else { theme.quiet }, back)) }
             continue
         }
+        if p.places.len() > 0 { draw_place(mut g, left, row, room, p.names[n], p.lengths[n], p.letters(n), theme, back); continue }
         if p.marks.len() > 0 { terminal.put_str(mut g, left, row, p.marks[n], terminal.style_fg_bg(theme.keyword, back)); start += 3 }
         draw_name(mut g, start, row, left + room - start, p.names[n], p.letters(n), theme, back)
     }
@@ -529,7 +535,7 @@ priv fn start_of_end(s: str, cols: u64) -> u64 {
 priv fn fit_end(s: str, cols: u64) -> str { s[start_of_end(s, cols)..s.len()].clone() }
 
 /// Draws a name with its folders dimmed and the letters that were found bold. If it's too long, the start is left out.
-priv fn draw_name(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, letters: Vec<bool>, theme: Theme, back: terminal.Color) {
+fn draw_name(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, letters: Vec<bool>, theme: Theme, back: terminal.Color) {
     let at = start_of_end(name, cols)
     let col = 0u64
     let dim = if back == theme.selected { theme.text.fg } else { theme.quiet }
@@ -543,7 +549,7 @@ priv fn draw_name(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, 
 }
 
 /// Draws `name` from `at` on, as far as it fits. What's before `folders` is dimmed.
-priv fn draw_letters(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, at: u64, letters: Vec<bool>, folders: u64, theme: Theme, back: terminal.Color) {
+fn draw_letters(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, at: u64, letters: Vec<bool>, folders: u64, theme: Theme, back: terminal.Color) {
     let raw = std.bytes.of_str(name)
     let dim = if back == theme.selected { theme.text.fg } else { theme.quiet }
     let col = 0u64

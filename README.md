@@ -78,10 +78,17 @@ and the one before, `gd` to where something is defined, and `space k` says what 
 `go.mod`, its `Cargo.lock` or `Cargo.toml`, or else its `.git`, and it knows what isn't saved in all your open files.
 It's stopped when you close the last of them.
 
+`gr` lists where something is used, in the whole project: type part of a file name or of the line to narrow it, and
+`Enter` goes there. `space '` brings the list back. `gi` goes to what implements something, `gy` to the definition of its
+type and `gD` to its declaration, for servers that know. Where there are several, they're listed too, also for `gd`.
+
 While you type, a list of what can come next opens after a short pause, or at once after a `.` and the like, and
 `Ctrl-x` asks for it. `Tab` and `Shift-Tab` go through it and put each entry into the text to look at. Typing on or
 `Enter` keeps it, and `Ctrl-c` takes it out again. If it needs an import, that's added too. `auto-completion = false` in
 the settings leaves only `Ctrl-x`.
+
+`space r` renames what the cursor is on, wherever it's used. Files that weren't open are opened for it, and nothing is saved
+until you say so, with `:wa`. Undoing is for each file by itself. If some of it can't be done, nothing is.
 
 `:format` formats the file and `=` what's selected, which fewer servers can do: `gopls`, `rust-analyzer` and
 `goblish lsp` only format whole files. It's one step to undo, and the cursor stays where it was. With `auto-format = true`

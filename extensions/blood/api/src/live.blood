@@ -8,8 +8,8 @@ pub enum Event {
     Open { path: str, language: str, root: str, n: u64, text: Vec<u8> }
     /// What's from one byte up to another in the file you're in is now `text`.
     Change { n: u64, from: u64, to: u64, text: Vec<u8> }
-    /// The whole text of a file you're not in, which has changed.
-    Text { path: str, text: Vec<u8> }
+    /// The whole text of a file you're not in, which has changed or is open now.
+    Text { path: str, language: str, text: Vec<u8> }
     Saved { path: str }
     Close { path: str }
     /// The server, whose command is in the user's settings, runs or doesn't any more.
@@ -17,13 +17,15 @@ pub enum Event {
     Stopped
     /// What the server wrote. It may be any part of a message.
     Bytes { data: Vec<u8> }
-    /// A command, with the cursor at a byte. It's answered once, with `go`, `show`, `say` or `complain` and
+    /// A command, with the cursor at a byte. It's answered once, with `places`, `show`, `say` or `complain` and
     /// its `id`, unless there was another since.
     Ask { id: u64, name: str, at: u64 }
     /// What can come at a byte, maybe because of a character that was typed. It's answered with `offer`.
     Complete { id: u64, at: u64, character: str }
     /// More about one of what was offered for `id`, by its place. It's answered with `detail`.
     Detail { id: u64, item: u64 }
+    /// Wants what's at a byte to have another name. It's answered once, with `changes`, `say` or `complain`.
+    Rename { id: u64, at: u64, name: str }
     /// Wants an open file formatted, or what's from one byte up to another in it. A level of indentation is `width` columns.
     /// It's answered once, with `edits`, `say` or `complain`.
     Format { id: u64, path: str, part: Option<(u64, u64)>, width: u64, is_tabs: bool }
@@ -113,7 +115,8 @@ priv fn event_of(m: Vec<Vec<u8>>) -> Option<Event> {
         "ask" if m.len() == 4 => .Some(.Ask { id: number(text_in(m[1])), name: text_in(m[2]), at: number(text_in(m[3])) })
         "complete" if m.len() == 4 => .Some(.Complete { id: number(text_in(m[1])), at: number(text_in(m[2])), character: text_in(m[3]) })
         "detail" if m.len() == 3 => .Some(.Detail { id: number(text_in(m[1])), item: number(text_in(m[2])) })
-        "text" if m.len() == 3 => .Some(.Text { path: text_in(m[1]), text: m[2].clone() })
+        "text" if m.len() == 4 => .Some(.Text { path: text_in(m[1]), language: text_in(m[2]), text: m[3].clone() })
+        "rename" if m.len() == 4 => .Some(.Rename { id: number(text_in(m[1])), at: number(text_in(m[2])), name: text_in(m[3]) })
         "format" if m.len() == 7 => .Some(.Format { id: number(text_in(m[1])), path: text_in(m[2]), part: if m[3].len() > 0 { .Some((number(text_in(m[3])), number(text_in(m[4])))) } else { .None }, width: number(text_in(m[5])), is_tabs: text_in(m[6]) == "tabs" })
         _ => .None
     }
@@ -148,9 +151,15 @@ pub fn Link.problems(l: Link, n: u64, list: Vec<Problem>) needs { std.sys.Stdio 
     l.tell(out)
 }
 
-/// Goes to a place, also in another file. `in_bytes` is whether `column` is in bytes, or in units of UTF-16.
-pub fn Link.go(l: Link, id: u64, path: str, line: u64, column: u64, in_bytes: bool) needs { std.sys.Stdio } {
-    l.tell([b("go"), b("$id"), b(path), b("$line"), b("$column"), b(if in_bytes { "utf-8" } else { "utf-16" })])
+/// A line and a column, also in another file.
+pub struct Place { pub path: str, pub line: u64, pub column: u64 }
+
+/// Goes to a place, or lists them if there are several. There has to be one. `in_bytes` is whether columns are in bytes, or in
+/// units of UTF-16.
+pub fn Link.places(l: Link, id: u64, in_bytes: bool, list: Vec<Place>) needs { std.sys.Stdio } {
+    let out = [b("places"), b("$id"), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
+    for x in list { out.push(b(x.path)); out.push(b("${x.line}")); out.push(b("${x.column}")) }
+    l.tell(out)
 }
 
 /// Says that the server can complete, and by itself after these characters.
@@ -160,14 +169,21 @@ pub fn Link.completes(l: Link, characters: Vec<str>) needs { std.sys.Stdio } {
     l.tell(out)
 }
 
-/// Says what else the server can do: `format`, and `format-part` for a part of a file.
+/// Says what else the server can do: `rename`, `format`, and `format-part` for a part of a file.
 pub fn Link.can(l: Link, what: Vec<str>) needs { std.sys.Stdio } {
     let out = [b("can")].to_vec()
     for x in what { out.push(b(x)) }
     l.tell(out)
 }
 
-/// What formatting changes, all in the text as it was. `in_bytes` is as in `go`.
+/// What a new name changes, in any files, each as it was. `in_bytes` is as in `places`.
+pub fn Link.changes(l: Link, id: u64, in_bytes: bool, all: Vec<(str, Change)>) needs { std.sys.Stdio } {
+    let out = [b("changes"), b("$id"), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
+    for (path, x) in all { out.push(b(path)); for n in [x.from.0, x.from.1, x.to.0, x.to.1] { out.push(b("$n")) }; out.push(b(x.text)) }
+    l.tell(out)
+}
+
+/// What formatting changes, all in the text as it was. `in_bytes` is as in `places`.
 pub fn Link.edits(l: Link, id: u64, in_bytes: bool, changes: Vec<Change>) needs { std.sys.Stdio } {
     let out = [b("edits"), b("$id"), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
     l.tell_changes(out, changes)
@@ -178,7 +194,7 @@ priv fn Link.tell_changes(l: Link, move out: Vec<Vec<u8>>, changes: Vec<Change>)
     l.tell(out)
 }
 
-/// What there is to complete with, likeliest first. If that's not all, goblin asks again with more letters. `in_bytes` is as in `go`.
+/// What there is to complete with, likeliest first. If that's not all, goblin asks again with more letters. `in_bytes` is as in `places`.
 pub fn Link.offer(l: Link, id: u64, is_all: bool, in_bytes: bool, items: Vec<Item>) needs { std.sys.Stdio } {
     let out = [b("offer"), b("$id"), b(if is_all { "1" } else { "0" }), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
     for x in items {

@@ -17,8 +17,8 @@ pub fn Editor.auto_format(e: Editor, s: Settings) -> bool {
 pub fn Editor.format_with(mut e: Editor, changes: Vec<Change>) -> Result<bool, str> {
     let old = e.text()
     let sorted = changes.clone()
-    // Those at the same place stay in the order they came in.
-    sorted.sort_by { x, y => x.from.cmp(y.from) }
+    // What goes in at one place stays in the order it came in, and is before what's replaced there.
+    sorted.sort_by { x, y => x.from.cmp(y.from).then(x.to.cmp(y.to)) }
     let new: Vec<u8> = Vec.with_capacity<u8>(old.len())
     let last = 0u64
     for x in sorted {
@@ -30,15 +30,23 @@ pub fn Editor.format_with(mut e: Editor, changes: Vec<Change>) -> Result<bool, s
     new.push_bytes(old.view_of()[last..old.len()])
     let edits = differences(old, new, e.crlf)
     if edits.len() == 0 { return .Ok(false) }
+    e.make_edits(edits)
+    .Ok(true)
+}
+
+/// Makes some edits that a server wanted, as one step to undo.
+pub fn Editor.make_edits(mut e: Editor, edits: Vec<Edit>) {
     e.end_completion()
     if e.mode != .Insert { e.commit() }
     e.apply(edits, .None)
     if e.mode != .Insert { e.commit() }
-    .Ok(true)
 }
 
+/// Whether it's all text. A server has something else in place of bytes that aren't, and would send that back.
+pub fn is_all_text(e: Editor) -> bool { let _ = e.text().to_str() catch { std.Malformed { .. } => return false }; true }
+
 /// Where each line starts, and the end.
-priv fn starts_of(b: [u8]) -> Vec<u64> {
+fn starts_of(b: [u8]) -> Vec<u64> {
     let out: Vec<u64> = [0]
     for i in 0..b.len() { if b[i] == '\n' && i + 1 < b.len() { out.push(i + 1) } }
     if b.len() > 0 { out.push(b.len()) }
@@ -135,7 +143,7 @@ priv fn differences(old: [u8], new: [u8], crlf: bool) -> Vec<Edit> {
 }
 
 /// `b` with `\r\n` at the end of each line, if that's how they end.
-priv fn with_ends(b: [u8], crlf: bool) -> Vec<u8> {
+fn with_ends(b: [u8], crlf: bool) -> Vec<u8> {
     if !crlf { return b.to_vec() }
     let out: Vec<u8> = []
     for i in 0..b.len() {
@@ -146,7 +154,7 @@ priv fn with_ends(b: [u8], crlf: bool) -> Vec<u8> {
 }
 
 /// Adds the change from `old`, which is at `at`, to `new`, if there is one. One that starts where the last ends is part of it.
-priv fn add_edit(mut out: Vec<Edit>, at: u64, old: [u8], new: Vec<u8>) {
+fn add_edit(mut out: Vec<Edit>, at: u64, old: [u8], new: Vec<u8>) {
     let .Some(edit) = smallest_edit(at, lossy(old), lossy(new)) else { return }
     if out.len() > 0 && out[out.len() - 1].to == edit.from {
         out[out.len() - 1].to = edit.to
@@ -209,4 +217,6 @@ test "changes that can't be made" {
     // Two at one place go in as they came.
     assert e.format_with([Change { from: 3, to: 3, text: "x" }, Change { from: 0, to: 1, text: "" }, Change { from: 3, to: 3, text: "y" }].to_vec()) == .Ok(true)
     assert lossy(e.text()) == "bcxydef\n"
+    // One that goes in where another starts is before it, whichever came first.
+    assert e.format_with([Change { from: 2, to: 4, text: "-" }, Change { from: 2, to: 2, text: "+" }].to_vec()) == .Ok(true) && lossy(e.text()) == "bc+-def\n"
 }

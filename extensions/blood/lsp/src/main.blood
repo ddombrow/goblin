@@ -2,7 +2,17 @@
 namespace lsp
 
 /// What a question to the server was about.
-@derive(Copy, Eq) priv enum About { Initialize, Definition, Hover, Format, Complete, Detail { item: u64 } }
+@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Rename, Format, Complete, Detail { item: u64 } }
+
+/// What there is to go to: what goblin calls it, and the method and what a server that has it says.
+priv struct Goes { name: str, method: str, provider: str }
+priv const GOES: [Goes; 5] = [
+    Goes { name: "definition", method: "textDocument/definition", provider: "definitionProvider" },
+    Goes { name: "declaration", method: "textDocument/declaration", provider: "declarationProvider" },
+    Goes { name: "type definition", method: "textDocument/typeDefinition", provider: "typeDefinitionProvider" },
+    Goes { name: "implementation", method: "textDocument/implementation", provider: "implementationProvider" },
+    Goes { name: "references", method: "textDocument/references", provider: "referencesProvider" },
+]
 
 /// `until` is how long it's asked again if the server is busy.
 priv struct Waiting { id: u64, about: About, ask: u64, method: str, params: str, until: u64, version: u64 }
@@ -38,6 +48,9 @@ priv struct Client {
     /// What the server can do: count columns in bytes, and take a change without the whole text.
     in_bytes: bool = false
     takes_changes: bool = false
+    /// Find each of `GOES`.
+    can_go: Vec<bool> = []
+    can_rename: bool = false
     /// Format a file, and a part of one.
     can_format: bool = false
     can_format_part: bool = false
@@ -55,7 +68,7 @@ priv struct Client {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemEnv } {
-        match goblin_api.live(["definition", "hover", "format", "format-part"]) {
+        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "hover", "rename", "format", "format-part"]) {
             .Ok(link) => { let c = Client { link }; c.run(); 0 }
             .Err(code) => code
         }
@@ -71,7 +84,10 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
                 if !c.is_started { c.is_started = true; c.link.start() }
             }
             .Change { n, from, to, text } => c.changed(n, from, to, text)
-            .Text { path, text } => if c.index(path) is .Some(i) { c.replace(i, text) }
+            .Text { path, language, text } => if c.index(path) is .Some(i) { c.replace(i, text) } else {
+                c.files.push(File { path, language, doc: Doc.new(text), n: 0 })
+                if c.is_ready { c.open(c.files.len() - 1) }
+            }
             .Saved { path } => if c.is_ready && c.index(path) is .Some(_) { c.notify("textDocument/didSave", "{\"textDocument\":{\"uri\":${quoted(uri_of(path))}}}") }
             .Close { path } => {
                 if c.is_ready && c.index(path) is .Some(_) { c.close(path) }
@@ -90,6 +106,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             .Ask { id, name, at } => c.asked(id, name, at)
             .Complete { id, at, character } => c.complete(id, at, character)
             .Detail { id, item } => c.detail(id, item)
+            .Rename { id, at, name } => c.rename(id, at, name)
             .Format { id, path, part, width, is_tabs } => c.format(id, path, part, width, is_tabs)
         }
     }
@@ -165,7 +182,7 @@ priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
@@ -200,11 +217,26 @@ priv fn Client.asked(mut c: Client, id: u64, name: str, at: u64) needs { std.sys
     let .Some(i) = c.index(c.front) else { return }
     c.forget(false)
     if !c.is_ready { c.say_why_not(id); return }
-    let params = "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)}}"
-    if name == "definition" { c.request(.Definition, id, "textDocument/definition", params) } else { c.request(.Hover, id, "textDocument/hover", params) }
+    let place = "\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)}"
+    for to in 0..GOES.len() {
+        if GOES[to].name != name { continue }
+        if to >= c.can_go.len() || !c.can_go[to] { c.link.complain(id, "this server doesn't find ${if name == "references" { name } else { "${name}s" }}"); return }
+        // With where it's defined, as in Helix.
+        c.request(.Go { to }, id, GOES[to].method, "{$place${if name == "references" { ",\"context\":{\"includeDeclaration\":true}" } else { "" }}}")
+        return
+    }
+    c.request(.Hover, id, "textDocument/hover", "{$place}")
 }
 
 priv fn Client.say_why_not(c: Client, id: u64) needs { std.sys.Stdio } { c.link.say(id, if c.has_run { "the language server isn't ready yet, or has stopped" } else { "there's no language server running" }) }
+
+priv fn Client.rename(mut c: Client, id: u64, at: u64, name: str) needs { std.sys.Stdio } {
+    let .Some(i) = c.index(c.front) else { return }
+    c.forget(false)
+    if !c.is_ready { c.say_why_not(id); return }
+    if !c.can_rename { c.link.complain(id, "this server doesn't rename"); return }
+    c.request(.Rename, id, "textDocument/rename", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)},\"newName\":${quoted(name)}}")
+}
 
 priv fn Client.format(mut c: Client, id: u64, path: str, part: Option<(u64, u64)>, width: u64, is_tabs: bool) needs { std.sys.Stdio } {
     c.forget(false)
@@ -322,6 +354,9 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if r.get_view("capabilities") is .Some(can) {
                 c.in_bytes = text_at(can, "positionEncoding") == "utf-8"
                 if can.get_view("textDocumentSync") is .Some(sync) { c.takes_changes = (sync.as_u64() ?? number_at(sync, "change")) == 2 }
+                c.can_go = []
+                for x in GOES { c.can_go.push(is_offered(can, x.provider)) }
+                c.can_rename = is_offered(can, "renameProvider")
                 c.can_format = is_offered(can, "documentFormattingProvider")
                 c.can_format_part = is_offered(can, "documentRangeFormattingProvider")
                 if can.get_view("completionProvider") is .Some(how) {
@@ -335,26 +370,36 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             c.is_ready = true
             for i in 0..c.files.len() { c.open(i) }
             let able: Vec<str> = []
+            if c.can_rename { able.push("rename") }
             if c.can_format { able.push("format") }
             if c.can_format_part { able.push("format-part") }
             c.link.can(able)
         }
+        .Rename => match changes_everywhere(r) { .Ok(all) => c.link.changes(ask, c.in_bytes, all), .Err(why) => c.link.complain(ask, why) }
         .Format => c.link.edits(ask, c.in_bytes, changes_in(r))
         .Complete => c.offer(ask, r)
         .Detail { item } => c.tell_detail(ask, item, r)
-        .Definition => {
+        .Go { to } => {
             // One place, a list of them, or a list of links to them.
-            let one = r.at(0) ?? r.clone()
-            let (uri, range) = if one.get_view("targetUri") is .Some(_) { (text_at(one, "targetUri"), "targetSelectionRange") } else { (text_at(one, "uri"), "range") }
-            if path_of(uri) is .Some(path) && one.get_view(range) is .Some(at) && at.get_view("start") is .Some(start) {
-                c.link.go(ask, path, number_at(start, "line"), number_at(start, "character"), c.in_bytes)
-            } else { c.link.say(ask, "no definition found") }
+            let (places, i) = (Vec.new<goblin_api.Place>(), 0u64)
+            if r.get_view("uri") is .Some(_) || r.get_view("targetUri") is .Some(_) { if place_in(r) is .Some(x) { places.push(x) } }
+            while r.at_view(i) is .Some(one) { if place_in(one) is .Some(x) { places.push(x) }; i += 1 }
+            if places.len() == 0 { c.link.say(ask, "no ${GOES[to].name} found") } else { c.link.places(ask, c.in_bytes, places) }
         }
         .Hover => {
             let said = if r.get_view("contents") is .Some(x) { without_fences(said_in(x)) } else { "" }
             if said.trim() == "" { c.link.say(ask, "nothing to say about this") } else { c.link.show(ask, said) }
         }
     }
+}
+
+/// A place or a link to one. `None` if it's not in a file here.
+priv fn place_in(v: std.json.Value) -> Option<goblin_api.Place> {
+    let (uri, key) = if v.get_view("targetUri") is .Some(_) { (text_at(v, "targetUri"), "targetSelectionRange") } else { (text_at(v, "uri"), "range") }
+    let .Some(path) = path_of(uri) else { return .None }
+    let .Some(range) = v.get_view(key) else { return .None }
+    let ((line, column), _) = ends_of(range)
+    .Some(goblin_api.Place { path, line, column })
 }
 
 /// Whether the server says it can do something, which is `true` or more about how.
@@ -366,6 +411,35 @@ priv fn changes_in(list: std.json.Value) -> Vec<goblin_api.Change> {
         let (from, to) = if x.get_view("range") is .Some(range) { ends_of(range) } else { ((0u64, 0u64), (0u64, 0u64)) }
         out.push(goblin_api.Change { from, to, text: text_at(x, "newText") })
     }
+    out
+}
+
+/// What changes in which files, from either of the shapes that has. All of it, or why it can't be done.
+priv fn changes_everywhere(r: std.json.Value) -> Result<Vec<(str, goblin_api.Change)>, str> {
+    let (all, i) = (Vec.new<(str, std.json.Value)>(), 0u64)
+    if r.get_view("documentChanges") is .Some(list) && list.at_view(0) is .Some(_) {
+        while list.at_view(i) is .Some(x) {
+            i += 1
+            if x.get_view("kind") is .Some(_) { return .Err("nothing was renamed: that's for files too, which goblin can't do yet") }
+            let uri = if x.get_view("textDocument") is .Some(d) { text_at(d, "uri") } else { "" }
+            if x.get_view("edits") is .Some(edits) { all.push((uri, edits.to_owned())) }
+        }
+    } else if r.get_view("changes") is .Some(by_file) {
+        for uri in keys_of(by_file) { if by_file.get_view(uri) is .Some(edits) { all.push((uri.clone(), edits.to_owned())) } }
+    }
+    let out: Vec<(str, goblin_api.Change)> = []
+    for (uri, edits) in all {
+        let .Some(path) = path_of(uri) else { return .Err("nothing was renamed: $uri isn't a file here") }
+        for x in changes_in(edits) { out.push((path.clone(), x.clone())) }
+    }
+    .Ok(out)
+}
+
+priv fn keys_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let text = std.bytes.of_str(v.encode())
+    let c = std.json.Cursor.new(text)
+    try { while c.next_field()? is .Some(x) { out.push(x.key_str()?) } } catch { std.json.Bad { .. } => {} }
     out
 }
 

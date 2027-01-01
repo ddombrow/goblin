@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 195] = [
+pub const NAMED: [Named; 200] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -67,7 +67,12 @@ pub const NAMED: [Named; 195] = [
     Named { name: "goto_next_entry", cmd: .GoThing { kind: 'e', back: false }, extend: .None, doc: "Go to the next entry of a list or the like" },
     Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
     Named { name: "goto_definition", cmd: .Definition, extend: .None, doc: "Go to where this is defined (language server)" },
+    Named { name: "goto_declaration", cmd: .Declaration, extend: .None, doc: "Go to where this is declared (language server)" },
+    Named { name: "goto_type_definition", cmd: .TypeDefinition, extend: .None, doc: "Go to where the type of this is defined (language server)" },
+    Named { name: "goto_implementation", cmd: .Implementation, extend: .None, doc: "Go to what implements this (language server)" },
+    Named { name: "goto_reference", cmd: .References, extend: .None, doc: "List where this is used (language server)" },
     Named { name: "hover", cmd: .Hover, extend: .None, doc: "Show what this is (language server)" },
+    Named { name: "rename_symbol", cmd: .Rename, extend: .None, doc: "Rename this wherever it's used (language server)" },
     Named { name: "format_selections", cmd: .Format, extend: .None, doc: "Format the selection (language server)" },
     Named { name: "completion", cmd: .Complete, extend: .None, doc: "Complete the word being typed (language server)" },
     Named { name: "goto_next_diag", cmd: .NextProblem, extend: .None, doc: "Go to the next problem (language server)" },

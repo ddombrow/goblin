@@ -1,0 +1,87 @@
+/// A list of places in files, such as all that use a function: what a language server found, to go to one of them.
+namespace goblin
+
+/// More than this aren't of use to anybody.
+priv const MOST_PLACES: u64 = 10000
+/// How much of a line is shown.
+priv const MOST_OF_LINE: u64 = 400
+
+/// A line and a column in the file that's really at `full`, and which goblin or the server calls `path`. The column is in bytes, or else in
+/// units of UTF-16. `session` is the one that found it.
+@derive(Eq, Show) pub struct SourcePlace { pub path: str, pub full: str, pub line: u64, pub column: u64, pub in_bytes: bool, pub session: u64 }
+
+/// As short as it can be, as that's what the screen shows.
+pub fn short_path(path: str) -> str needs { std.sys.Fs } {
+    let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
+    if here != "" && here != "/" && path.starts_with("$here/") { path[here.len() + 1..path.len()].clone() } else { path.clone() }
+}
+
+/// In order, without those that are there twice. What's in the file at `first` comes first.
+pub fn in_order(places: Vec<SourcePlace>, first: str) -> Vec<SourcePlace> {
+    let sorted = places.clone()
+    sorted.sort_by { a, b => (a.full != first).cmp(b.full != first).then(a.full.cmp(b.full)).then(a.line.cmp(b.line)).then(a.column.cmp(b.column)) }
+    let out: Vec<SourcePlace> = []
+    for x in sorted { 
+        // By another name it's still the same place.
+        let is_new = if out.len() == 0 { true } else { let last = out[out.len() - 1]; last.full != x.full || last.line != x.line || last.column != x.column }
+        if out.len() < MOST_PLACES && is_new { out.push(x.clone()) }
+    }
+    out
+}
+
+/// A list of `places`, each with its line as it is now.
+pub fn Files.list_places(f: Files, e: Editor, places: Vec<SourcePlace>) -> Picker needs { std.sys.Fs } {
+    let p = Picker.new()
+    let (of, text, starts) = ("", Vec.new<u8>(), Vec.new<u64>())
+    for x in places {
+        if x.full != of {
+            of = x.full.clone()
+            text = f.open_text(e, of) ?? text_on_disk(of)
+            starts = starts_of(text)
+        }
+        let line = ""
+        if x.line + 1 < starts.len() {
+            let (from, to) = (starts[x.line], starts[x.line + 1])
+            line = lossy(text.view_of()[from..std.num.min(to, from + MOST_OF_LINE)]).trim().clone()
+        }
+        let place = "${x.path}:${x.line + 1}"
+        p.names.push("$place  $line")
+        p.lengths.push(place.len())
+    }
+    p.places = places.clone()
+    p
+}
+
+priv fn text_on_disk(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded(path, PREVIEW_MAX) catch { std.sys.IoError { .. } => return [] }
+    raw.into_vec()
+}
+
+/// Draws a place and then its line.
+pub fn draw_place(mut g: terminal.Grid, x: u64, row: u64, cols: u64, name: str, length: u64, letters: Vec<bool>, theme: Theme, back: terminal.Color) {
+    let place = name[0..length].clone()
+    let wide = std.num.min(width_of(place), cols * 3 / 5)
+    draw_name(mut g, x, row, wide, place, letters, theme, back)
+    if wide + 2 < cols { draw_letters(mut g, x + wide + 2, row, cols - wide - 2, name, length + 2, letters, 0, theme, back) }
+}
+
+/// Goes to a place, and has the file go on with the session that found it, as with a library it uses.
+pub fn Live.go_to(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, x: SourcePlace) needs { std.sys.Fs } {
+    if real_path(x.full) != real_path(e.path) {
+        files.open(mut e, mut d, x.path, false)
+        // If it couldn't be opened, it says so.
+        if real_path(e.path) != real_path(x.full) { return }
+        l.brought = x.session
+    } else { let _ = e.save_jump() }
+    let on = std.num.min(x.line, e.store.lines(e.root) - 1)
+    let row = e.store.slice(e.root, e.store.line_start(e.root, on), e.store.line_end(e.root, on))
+    e.go_to(x.line, if x.in_bytes { std.num.min(x.column, row.len()) } else { bytes_of_units(row, x.column) })
+}
+
+test "places in order" {
+    let list = [place_at("/b", 2, 0), place_at("/a", 9, 1), place_at("/c", 0, 0), place_at("/b", 1, 5), place_at("/b", 2, 0), place_at("/a", 9, 0)].to_vec()
+    let out = ""
+    for x in in_order(list, "/b") { out.push("${x.full}:${x.line}:${x.column} ") }
+    assert out == "/b:1:5 /b:2:0 /a:9:0 /a:9:1 /c:0:0 "
+}
+priv fn place_at(full: str, line: u64, column: u64) -> SourcePlace { SourcePlace { path: full.clone(), full: full.clone(), line, column, in_bytes: true, session: 1 } }
