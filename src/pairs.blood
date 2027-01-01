@@ -320,6 +320,7 @@ pub fn Editor.select_object(mut e: Editor, what: str, whole: bool) {
     let c = decode(std.bytes.of_str(what)).code
     let out: Vec<Range> = []
     if is_kind(what) { e.select_thing(what.byte(0), whole); return }
+    if what == "g" { e.select_changes(); return }
     match what {
         "w" | "W" => for r in e.selection.ranges { out.push(word_object(e.store, e.root, r, whole, what == "W")) }
         "p" => for r in e.selection.ranges { out.push(paragraph_object(e.store, e.root, r, whole, n)) }

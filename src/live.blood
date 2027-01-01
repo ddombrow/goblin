@@ -281,7 +281,7 @@ priv fn Live.ask_for_names(mut l: Live, mut e: Editor) needs { std.sys.Process }
 /// Waits until the server has said which names there are, for a macro.
 pub fn Live.finish_asking(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let until = std.perf.now_ns() + ANSWER_NS
-    while e.picker is .Some(p) && p.is_asking() && std.perf.now_ns() < until {
+    while e.picker is .Some(p) && p.finds is .Some(_) && p.is_asking() && std.perf.now_ns() < until {
         if p.finds is .Some(s) && l.index(s.session) is .Some(i) { l.sessions[i].wait() }
         l.step(mut e, mut d, mut files, mut all)
     }

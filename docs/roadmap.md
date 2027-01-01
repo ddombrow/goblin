@@ -129,7 +129,7 @@ only running the server and drawing what comes back.
 - [x] Completion, with what it changes elsewhere, such as imports
 - [ ] Completion of words in open files and of paths, and entries with places to fill in (snippets)
 - [x] Core: marks beside the text for what has changed since the last commit, `]g` and `[g`, and `:reset-diff-change`
-- [ ] Selecting a change (`mig`), and a list of the files that have changed (`space g`)
+- [x] Selecting a change (`mig`), and a list of the files that have changed (`space g`)
 - [x] `gr`, `gi`, `gy` and `gD`, with a list to choose from if there are several places
 - [x] Rename (`space r`), in all files that use a name
 - [ ] Rename where files have to be renamed too, as for a module in Rust

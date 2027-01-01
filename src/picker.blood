@@ -1,12 +1,12 @@
 /// The picker: a list to choose from by typing some of the letters. It's for files in a folder, for the open files and for text
 /// in files (`src/text_search.blood`), for commands (`src/commands.blood`), for places that a language server found
-/// (`src/places.blood`) and what it offers to do (`src/actions.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
+/// (`src/places.blood`), for files that have changed (`src/changed_files.blood`) and what it offers to do (`src/actions.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
 namespace goblin
 
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
-/// `Beside` the folder of the open file. `Text` is what's in the files of `dir`. `Again` goes on with the last list.
+/// `Beside` the folder of the open file. `Changed` is what has changed since the last commit. `Text` is what's in the files of `dir`. `Again` goes on with the last list.
 @derive(Eq, Show)
-pub enum Picking { Project, Here, Beside, In { dir: str }, Open, Text { dir: str, register: str }, Again }
+pub enum Picking { Project, Here, Beside, Changed, In { dir: str }, Open, Text { dir: str, register: str }, Again }
 
 /// How long to look for files before the list is shown, and between keys after that.
 priv const FIRST_NS: u64 = 30000000
@@ -52,6 +52,9 @@ pub struct Picker {
     pub finds: Option<NameSearch> = .None
     /// If the names are what a server offers to do.
     pub acts: Option<Acts> = .None
+    /// If the files are what has changed, with what has become of each in `marks`, and whether git is still to say.
+    is_changes: bool = false
+    waits_for_git: bool = false
     matcher: fuzzy.Matcher
 }
 
@@ -60,16 +63,27 @@ pub fn Picker.new() -> Picker { Picker { matcher: fuzzy.Matcher.new(.Smart) } }
 /// Lists what's in `dir`.
 pub fn Picker.of_files(dir: str, ignore: Option<str>) -> Picker needs { std.sys.Fs } {
     let p = Picker.new()
-    p.root = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => dir.clone() }
-    // Names stay as short as they can be from where goblin runs.
-    let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
-    let slash = if p.root == "/" { "/" } else { "${p.root}/" }
-    p.before = if p.root == here { "" } else if here != "" && p.root.starts_with("$here/") { slash[here.len() + 1..slash.len()].clone() } else { slash }
+    p.set_root(std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => dir.clone() })
     let options = walk.Options.new([std.path.OsPath.from_str(p.root)])
     options.excludes = [walk.Glob.parse(PACKED)]
     options.global_ignore = ignore.clone()
     p.walk = .Some(walk.Walk.new(options))
     p
+}
+
+/// Says which real folder the names are in.
+fn Picker.set_root(mut p: Picker, root: str) needs { std.sys.Fs } {
+    p.root = root.clone()
+    // Names stay as short as they can be from where goblin runs.
+    let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
+    let slash = if p.root == "/" { "/" } else { "${p.root}/" }
+    p.before = if p.root == here { "" } else if here != "" && p.root.starts_with("$here/") { slash[here.len() + 1..slash.len()].clone() } else { slash }
+}
+
+/// Puts the files that have changed in the list, each with what has become of it.
+fn Picker.take_changes(mut p: Picker, all: Vec<(str, str)>) {
+    for (name, what) in all { p.names.push(name.clone()); p.marks.push(what.clone()) }
+    p.waits_for_git = false
 }
 
 /// Looks for more files for a while, or until all are found if `ns` is 0.
@@ -230,6 +244,7 @@ pub fn Files.pick(f: Files, mut e: Editor, what: Picking) needs { std.sys.Fs } {
         .Again => { let .Some(last) = std.mem.replace(mut e.last_picker, .None) else { e.complain("nothing was picked from yet"); return }; move last }
         .Project => Picker.of_files(project_dir(), f.ignore)
         .Here => Picker.of_files(".", f.ignore)
+        .Changed => { let .Some(p) = Picker.of_changes(e) else { e.complain("there's no git repository here"); return }; move p }
         .In { dir } => Picker.of_files(dir, f.ignore)
         .Text { dir, register } => { let p = Picker.of_files(dir, f.ignore); p.search = .Some(TextSearch { register: register.clone() }); move p }
         .Beside => { let real = if e.path == "" { "./" } else { real_path(e.path) }; let dir = real[0..std.num.max(real.rfind("/") ?? 1, 1)].clone(); Picker.of_files(dir, f.ignore) }
@@ -337,6 +352,7 @@ priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.
     v.file = []
     v.said = ""
     v.grammar.forget_text()
+    if p.is_changes && p.marks[i] == "deleted" { v.said = "deleted"; return }
     // One that's open is shown with what isn't saved yet.
     if f.open_text(e, real) is .Some(text) { v.take_text(path, text); return }
     // Anything but a plain file might never end.
@@ -415,7 +431,7 @@ pub fn draw_box(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, theme: The
 }
 
 /// Draws the list, and gives the area for what's beside it if there's room.
-priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<ui.tokens.Area> {
+fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<ui.tokens.Area> {
     let (cols, rows) = (g.cols, g.rows)
     if cols < 4 || rows < 2 { return .None }
     // As much as Helix takes, or everything if that's little.
@@ -467,7 +483,11 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
             continue
         }
         if p.places.len() > 0 { draw_place(mut g, left, row, room, p.names[n], p.lengths[n], p.letters(n), theme, back); continue }
-        if p.marks.len() > 0 { terminal.put_str(mut g, left, row, p.marks[n], terminal.style_fg_bg(theme.keyword, back)); start += 3 }
+        if p.is_changes {
+            let most = std.num.min(9, room / 4)
+            let _ = terminal.put_str_clipped(mut g, left, row, most, p.marks[n], terminal.style_fg_bg(theme.of_change(p.marks[n]), back))
+            start += most + 2
+        } else if p.marks.len() > 0 { terminal.put_str(mut g, left, row, p.marks[n], terminal.style_fg_bg(theme.keyword, back)); start += 3 }
         draw_name(mut g, start, row, left + room - start, p.names[n], p.letters(n), theme, back)
     }
     terminal.set_cursor(mut g, std.num.min(end, left + room - 1), y + 1, true)

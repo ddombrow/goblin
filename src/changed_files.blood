@@ -1,0 +1,126 @@
+/// The list of files that have changed since the last commit (`space g`). git makes it in the background, as that can take a
+/// while in a large repository. What's only staged is in it too, which Helix leaves out: the marks beside the text are also for
+/// what has changed since the commit.
+namespace goblin
+
+/// How long git may take, and how much it may say.
+priv const LIST_PATIENCE_NS: u64 = 60000000000
+priv const MOST_LISTED: u64 = 33554432
+
+/// git at work on the list: first on which programs the repository wants to have run over files, and then on the files.
+struct StatusRun { child: std.sys.IoChild, got: std.bytes.Bytes, until: u64, is_listing: bool }
+
+/// A list for the repository that goblin runs in, or else the one of the open file. It's filled once git has answered.
+pub fn Picker.of_changes(e: Editor) -> Option<Picker> needs { std.sys.Fs } {
+    let (root, _) = state_of(real_path("./x"))
+    if root == "" && e.path != "" { let (other, _) = state_of(real_path(e.path)); root = move other }
+    if root == "" { return .None }
+    let p = Picker.new()
+    p.set_root(root)
+    p.is_changes = true
+    p.waits_for_git = true
+    .Some(move p)
+}
+
+/// Starts git in `root`. What `env` adds is settings, each a name and a value.
+priv fn start_listing(env: Vec<str>, root: str, args: Vec<str>, more: Vec<(str, str)>, is_listing: bool) -> StatusRun needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = args.clone()
+    cmd.cwd = root.clone()
+    let all = env.clone()
+    all.push("GIT_CONFIG_COUNT=${more.len()}")
+    for i in 0..more.len() { all.push("GIT_CONFIG_KEY_$i=${more[i].0}"); all.push("GIT_CONFIG_VALUE_$i=${more[i].1}") }
+    cmd.env = .Some(move all)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    StatusRun { child: move child, got: std.bytes.Bytes.new(), until: std.perf.now_ns() + LIST_PATIENCE_NS, is_listing }
+}
+
+pub fn end_listing(move l: Option<StatusRun>) needs { std.sys.Process } { if move l is .Some(x) { let StatusRun { child, .. } = move x; std.sys.IoChild.abort(move child) } }
+
+/// The settings that keep git from running what the repository says: looking at a list must not do that, as who made the
+/// repository may not be you. `said` is the names of all settings of filters, each after where it's from.
+priv fn without_programs(said: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("core.fsmonitor", "false")]
+    for i in 0..said.len() / 2 { if said[i * 2] != "system" && said[i * 2] != "global" { out.push((said[i * 2 + 1].clone(), "")) } }
+    out
+}
+
+/// What git said, which has a zero after each part.
+priv fn parts_of(b: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), 0)
+        out.push(lossy(b[at..end]))
+        at = end + 1
+    }
+    out
+}
+
+/// The files that git lists, and what has become of each.
+pub fn changed_files(parts: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let i = 0u64
+    while i < parts.len() {
+        let x = parts[i].clone()
+        i += 1
+        if x.len() < 4 { continue }
+        // In the index, and in the folder after that.
+        let (a, b) = (x.byte(0), x.byte(1))
+        // What it was called comes after it.
+        if a == 'R' || a == 'C' || b == 'R' || b == 'C' { i += 1 }
+        let what = if a == '?' { "untracked" } else if a == 'U' || b == 'U' || (a == b && (a == 'A' || a == 'D')) { "conflict" } else if b == 'D' { if a == 'A' { "" } else { "deleted" } } else if a == 'D' { "deleted" } else if a == 'R' || b == 'R' { "renamed" } else if a == 'A' || a == 'C' || b == 'A' || b == 'C' { "added" } else { "changed" }
+        // A name that isn't text can't be opened, as in the other lists.
+        if what != "" && !x.contains("\u{FFFD}") { out.push((x[3..x.len()].clone(), what)) }
+    }
+    out
+}
+
+/// Goes on with the list, if one waits for git, which is given `wait` to say more. Returns when to look again, or 0.
+pub fn Git.list_on(mut g: Git, mut e: Editor, wait: u64) -> u64 needs { std.sys.Process } {
+    let (is_waited_for, root) = if e.picker is .Some(p) { (p.waits_for_git, p.root.clone()) } else { (false, "") }
+    let had = std.mem.replace(mut g.listing, .None)
+    if !is_waited_for { end_listing(move had); return 0 }
+    let args: Vec<str> = ["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^filter\\."]
+    let more: Vec<(str, str)> = []
+    let is_listing = false
+    if move had is .Some(l) {
+        let how = read_on(mut l.child, mut l.got, l.until, MOST_LISTED, wait)
+        if how == .More { end_listing(std.mem.replace(mut g.listing, .Some(move l))); return std.perf.now_ns() + GIT_LOOK_NS }
+        let StatusRun { child, got, is_listing: was_listing, .. } = move l
+        let code = code_of(move child, how)
+        let parts = parts_of(got.view_of())
+        // It fails with 1 when there are no such settings.
+        if code == .None || (code != .Some(0) && (was_listing || code != .Some(1))) { e.end_changes("git couldn't say what has changed", true); return 0 }
+        if was_listing {
+            e.show_changes(changed_files(parts))
+            // At once, as Enter may have been pressed already.
+            return std.perf.now_ns()
+        }
+        args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--find-renames"]
+        more = without_programs(parts)
+        is_listing = true
+    }
+    let l = start_listing(g.env, root, args, more, is_listing) catch { std.sys.IoError { kind, .. } => { e.end_changes(if kind == .NotFound { "this needs git, which isn't installed" } else { "couldn't run git: ${why(kind)}" }, true); return 0 } }
+    end_listing(std.mem.replace(mut g.listing, .Some(move l)))
+    std.perf.now_ns() + GIT_LOOK_NS
+}
+
+/// Waits for the list. A macro finds the same, however fast it plays.
+pub fn Git.finish_listing(mut g: Git, mut e: Editor) needs { std.sys.Process } { while g.list_on(mut e, GIT_LOOK_NS) != 0 {} }
+
+/// Closes the list, as there's nothing to choose from.
+priv fn Editor.end_changes(mut e: Editor, why: str, is_wrong: bool) {
+    e.picker = .None
+    e.steps = []
+    if is_wrong { e.complain(why.clone()) } else { e.say(why.clone()) }
+}
+
+priv fn Editor.show_changes(mut e: Editor, all: Vec<(str, str)>) {
+    if all.len() == 0 { e.end_changes("nothing has changed since the last commit", false); return }
+    let .Some(p) = std.mem.replace(mut e.picker, .None) else { return }
+    p.take_changes(all)
+    e.picker = .Some(move p)
+}
+
+pub fn Theme.of_change(t: Theme, what: str) -> terminal.Color { match what { "untracked" | "added" => t.added, "deleted" | "conflict" => t.removed, _ => t.changed } }

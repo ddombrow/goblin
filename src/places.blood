@@ -116,8 +116,8 @@ pub fn Picker.say_places(mut p: Picker, kinds: Vec<str>, said: Vec<str>, places:
     p.ranked = 0
 }
 
-/// Whether the server is still to say what there is for what's typed.
-pub fn Picker.is_asking(p: Picker) -> bool { if p.finds is .Some(s) { !s.is_answered || s.asked != .Some(p.typed.clone()) } else { false } }
+/// Whether the server is still to say what there is for what's typed, or git what has changed.
+pub fn Picker.is_asking(p: Picker) -> bool { if p.waits_for_git { true } else if p.finds is .Some(s) { !s.is_answered || s.asked != .Some(p.typed.clone()) } else { false } }
 
 /// Goes on without the server, as it's gone: what it found last can still be chosen from.
 pub fn Picker.stop_asking(mut p: Picker) { p.finds = .None; p.found = []; p.ranked = 0; p.at = 0 }

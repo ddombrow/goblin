@@ -221,7 +221,12 @@ say how.
 
 In a git repository there are marks beside the lines that are new, others than before, or where some were taken out. `]g` and
 `[g` go to the next change and the one before, and `]G` and `[G` to the last and the first. `:reset-diff-change`, or `:diffg`,
-puts the changes that are selected back to what was last committed. This needs `git` to be installed.
+puts the changes that are selected back to what was last committed. `mig` selects the change the cursor is in.
+
+`space g` lists the files that have changed, staged or not, and those that git doesn't know yet, with what has become of each.
+
+All this needs `git` to be installed. No program that a repository's own settings name for its files is run for it, so with
+some of those, files that haven't changed may be listed too.
 
 ## Settings
 

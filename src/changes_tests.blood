@@ -46,14 +46,14 @@ test "changes make one text of the other" {
     }
 }
 
-priv fn since(was: str, now: str) -> Editor {
+fn since(was: str, now: str) -> Editor {
     let e = Editor.new(std.bytes.of_str(now))
     e.set_base(.Some(std.bytes.of_str(was)))
     let _ = e.compare()
     e
 }
 
-priv fn Editor.here(e: Editor) -> (u64, u64) { let r = e.selection.main(); (r.anchor, r.head) }
+fn Editor.here(e: Editor) -> (u64, u64) { let r = e.selection.main(); (r.anchor, r.head) }
 
 test "going to changes, and putting them back" {
     // Line 1 is another, 3 is new, and one was taken out before the last.
@@ -122,7 +122,7 @@ test "marks beside the text" {
     assert row_of(g, 0) == "   1▔a"
 }
 
-priv fn git_says(dir: str, args: Vec<str>) needs { std.sys.Process } {
+fn git_says(dir: str, args: Vec<str>) needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     cmd.args = ["-c", "user.name=x", "-c", "user.email=x@localhost", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
     for a in args { cmd.args.push(a.clone()) }
