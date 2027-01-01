@@ -1,0 +1,324 @@
+/// How far a new line goes in.
+///
+/// Helix asks the syntax tree. Code is mostly broken at the moment Enter is pressed, and where Helix's parser mends that,
+/// Blood's stops, so here it goes by the lines above: which brackets are still open, and what a line ends or starts with.
+/// That also works for languages there's no grammar for. Unlike in Helix nothing is lined up with what follows a bracket: it's
+/// always whole levels.
+namespace goblin
+
+/// How many lines up to look for the bracket that's closed.
+priv const LINES_UP: u64 = 1000
+
+/// Languages where it's only prose or the like, which stay at the indent of the line before.
+priv const PROSE: str = "markdown latex typst git-commit diff ini"
+/// Where the lines themselves say what's in what, so an empty line can be at any level.
+priv const BY_LINES: str = "python yaml nim haskell elm ocaml goblish roc make"
+/// Where `'` starts a string, and not a character or the name of a lifetime.
+priv const QUOTED: str = "python javascript jsx typescript tsx ruby crystal php lua bash fish toml yaml html xml svelte vue css scss nix sql r perl julia elixir dart just vim make dockerfile cmake"
+/// Where `case x:` has lines of its own.
+priv const CASES: str = "c cpp go javascript jsx typescript tsx java c-sharp dart php swift d"
+/// Where `if (x)` may be followed by a single statement, without brackets.
+priv const SINGLE: str = "c cpp javascript jsx typescript tsx java c-sharp dart php d"
+/// Where a line that ends with `=` or `=>` goes on.
+priv const ASSIGNS: str = "c cpp rust go javascript jsx typescript tsx java c-sharp dart swift kotlin scala zig d goblish roc ocaml haskell elm blood"
+/// Where tags have things in them.
+priv const TAGS: str = "html xml svelte vue jsx tsx javascript php"
+priv const VOID_TAGS: str = "area base br col embed hr img input link meta source track wbr"
+
+priv fn among(words: str, word: str) -> bool { for w in words.split(" ") { if w == word { return true } }; false }
+
+/// What's known of a language, worked out once for all cursors.
+pub struct Indenting { language: str, marks: Marks, quoted: bool, by_lines: bool, is_code: bool }
+
+pub fn Editor.indenting(e: Editor) -> Indenting {
+    let language = e.language()
+    Indenting { quoted: among(QUOTED, language), by_lines: among(BY_LINES, language), is_code: language != "" && !among(PROSE, language), marks: e.marks(), language: move language }
+}
+
+priv fn has_here(line: [u8], at: u64, mark: str) -> bool { mark != "" && at + mark.len() <= line.len() && line[at..at + mark.len()] == std.bytes.of_str(mark) }
+
+/// Whether a backslash is just that in text between two of these.
+priv fn Indenting.is_raw(x: Indenting, c: u8) -> bool { (c == '`' && x.language == "go") || (c == '\'' && among("toml yaml bash fish sql", x.language)) }
+
+/// Where the raw string in Rust that starts at `at` ends, which is at a quote with as many `#` as it started with.
+priv fn end_of_raw(line: [u8], at: u64) -> Option<u64> {
+    if line[at] != 'r' || (at > 0 && is_name_byte(line[at - 1]) && !(line[at - 1] == 'b' && (at == 1 || !is_name_byte(line[at - 2])))) { return .None }
+    let i = at + 1
+    while i < line.len() && line[i] == '#' { i += 1 }
+    if i == line.len() || line[i] != '"' { return .None }
+    let mark = "\"${"#".repeat(i - at - 1)}"
+    i += 1
+    while i < line.len() { if has_here(line, i, mark) { return .Some(i + mark.len()) }; i += 1 }
+    .Some(line.len())
+}
+
+/// A line without its comments and the blanks at its end, and with `"` for all that's in strings.
+priv fn Indenting.code(x: Indenting, line: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < line.len() {
+        let c = line[i]
+        let after_blank = i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t'
+        // `#` and the like also mean other things, such as in `${#a}`.
+        if x.marks.line.any({ m => has_here(line, i, m) && (after_blank || m.starts_with("//")) }) { break }
+        if x.marks.open != "" && has_here(line, i, x.marks.open) {
+            i += x.marks.open.len()
+            while i < line.len() && !has_here(line, i, x.marks.close) { i += 1 }
+            i += x.marks.close.len()
+            out.push(' ')
+            continue
+        }
+        if x.language == "rust" && end_of_raw(line, i) is .Some(end) {
+            for _ in i..end { out.push('"') }
+            i = end
+            continue
+        }
+        if c == '"' || c == '`' || c == '\'' {
+            let is_long = c != '`' && i + 2 < line.len() && line[i + 1] == c && line[i + 2] == c
+            let wide: u64 = if is_long { 3 } else { 1 }
+            let end = i + wide
+            let is_raw = x.is_raw(c)
+            while end < line.len() && !(line[end] == c && (!is_long || (end + 2 < line.len() && line[end + 1] == c && line[end + 2] == c))) { end += if line[end] == '\\' && !is_raw { 2 } else { 1 } }
+            let is_closed = end < line.len()
+            // `'a` is a lifetime, and `it's` may be in plain text.
+            let is_text = c != '\'' || (is_long && x.quoted) || (is_closed && (x.quoted || is_character(line[i + 1..end])))
+            if !is_text { out.push(c); i += 1; continue }
+            end = std.num.min(if is_closed { end + wide } else { line.len() }, line.len())
+            for _ in i..end { out.push('"') }
+            i = end
+            continue
+        }
+        // These mean nothing in YAML.
+        out.push(if x.language == "yaml" && (c == '(' || c == ')') { '.' } else { c })
+        i += 1
+    }
+    while out.len() > 0 && (out[out.len() - 1] == ' ' || out[out.len() - 1] == '\t' || out[out.len() - 1] == '\r') { out.truncate(out.len() - 1) }
+    out
+}
+
+/// One character, or a backslash and what belongs to it.
+priv fn is_character(text: [u8]) -> bool {
+    if text.len() == 0 { return false }
+    if text[0] == '\\' { return true }
+    let n = 0u64
+    for b in text { if b & 0xC0 != 0x80 { n += 1 } }
+    n == 1
+}
+
+priv fn is_opener(c: u8) -> bool { c == '(' || c == '[' || c == '{' }
+priv fn is_closer(c: u8) -> bool { c == ')' || c == ']' || c == '}' }
+
+/// The brackets of a line that have no other half in it: closing ones at its start, closing ones after that, and open ones.
+@derive(Copy, Eq) priv struct Brackets { first: u64 = 0, closed: u64 = 0, open: u64 = 0 }
+
+priv fn brackets_of(code: [u8]) -> Brackets {
+    let b = Brackets {}
+    let is_start = true
+    for c in code {
+        if is_closer(c) { if b.open > 0 { b.open -= 1 } else if is_start { b.first += 1 } else { b.closed += 1 } }
+            else { if is_opener(c) { b.open += 1 }; if c != ' ' && c != '\t' { is_start = false } }
+    }
+    b
+}
+
+/// The line with the bracket that the last of `n` closing ones belongs to, where those are right after line `line - 1`.
+priv fn Editor.line_of_opener(e: Editor, x: Indenting, line: u64, n: u64) -> Option<u64> {
+    let left = n
+    let at = line
+    while at > 0 && line - at < LINES_UP {
+        at -= 1
+        let code = x.code(e.store.slice(e.root, e.store.line_start(e.root, at), e.store.line_end(e.root, at)).view_of())
+        let i = code.len()
+        while i > 0 {
+            i -= 1
+            if is_closer(code[i]) { left += 1 } else if is_opener(code[i]) { left -= 1; if left == 0 { return .Some(at) } }
+        }
+    }
+    .None
+}
+
+priv fn Editor.code_on(e: Editor, x: Indenting, line: u64) -> str { lossy(x.code(e.store.slice(e.root, e.store.line_start(e.root, line), e.store.line_end(e.root, line)).view_of())) }
+
+/// The first word, after any closing brackets.
+priv fn first_word(code: str) -> str {
+    let from = 0u64
+    while from < code.len() && (is_closer(code.byte(from)) || code.byte(from) == ' ' || code.byte(from) == '\t') { from += 1 }
+    let to = from
+    while to < code.len() && is_name_byte(code.byte(to)) { to += 1 }
+    code[from..to].clone()
+}
+priv fn is_name_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= '0' && c <= '9') }
+
+priv fn last_word(code: str) -> str {
+    let from = code.len()
+    while from > 0 && is_name_byte(code.byte(from - 1)) { from -= 1 }
+    code[from..code.len()].clone()
+}
+
+/// Whether the bracket that closes the first one on line `start` is what `code` ends with: in `if (x) y(z)` it isn't.
+priv fn ends_condition(start: str, code: str) -> bool {
+    if !code.ends_with(")") { return false }
+    let depth = 0u64
+    for i in 0..start.len() {
+        let c = start.byte(i)
+        if c == '(' { depth += 1 } else if c == ')' && depth > 0 { depth -= 1; if depth == 0 { return start == code && i + 1 == start.len() } }
+    }
+    if start == code || depth == 0 { return false }
+    // It goes on over more lines, and this is the last. In it that bracket is the one without another half.
+    let open = 0u64
+    for i in 0..code.len() {
+        if code.byte(i) == '(' { open += 1 } else if code.byte(i) == ')' { if open > 0 { open -= 1 } else { depth -= 1; if depth == 0 { return i + 1 == code.len() } } }
+    }
+    false
+}
+
+/// Whether what's in the block that starts here is at the level of its start, as the cases of a `switch` are in Go.
+pub fn Indenting.is_flat(x: Indenting, code: str) -> bool { x.language == "go" && code.ends_with("{") && among("switch select", first_word(code)) }
+
+/// Whether just one thing is to follow, as after `if (x)` or `let x =`. `start` is the line it started on.
+priv fn Indenting.takes_one(x: Indenting, start: str, code: str) -> bool {
+    if among(ASSIGNS, x.language) {
+        if code.ends_with("=>") { return true }
+        if code.ends_with("=") && !["==", "!=", "<=", ">="].any({ s => code.ends_with(s) }) { return true }
+    }
+    if !among(SINGLE, x.language) { return false }
+    let last = last_word(code)
+    if last == "else" || last == "do" { return true }
+    let first = first_word(start)
+    // The `while` in `} while (x)` ends something.
+    ends_condition(start, code) && (first == "if" || first == "for" || (first == "while" && !start.trim().starts_with("}")) || (first == "else" && start.contains("else if")))
+}
+
+/// How many levels further in what follows a line is, when that's not because of a bracket.
+priv fn Indenting.levels(x: Indenting, start: str, code: str) -> u64 {
+    if x.takes_one(start, code) { return 1 }
+    let (first, last) = (first_word(start), last_word(code))
+    if code.ends_with(":") {
+        if x.language == "yaml" {
+            // What's in `- a:` is also further in than the `a`.
+            return if code.trim().starts_with("- ") { 2 } else { 1 }
+        }
+        if x.language == "python" || x.language == "nim" { return 1 }
+        if among(CASES, x.language) && (first == "case" || first == "default") { return 1 }
+    }
+    let yes = match x.language {
+        "rust" => last == "where"
+        "yaml" => code.ends_with(": |") || code.ends_with(": >") || code.ends_with(": |-") || code.ends_with(": >-")
+        "goblish" | "ocaml" | "haskell" | "elm" => code.ends_with("->") || last == "then" || last == "else" || last == "do" || last == "of" || (last == "with" && first != "match")
+        "lua" => last == "then" || last == "do" || last == "else" || last == "repeat" || (code.contains("function") && code.ends_with(")"))
+        "bash" | "fish" | "elixir" => last == "then" || last == "do" || last == "else" || (last == "in" && first == "case") || (x.language == "fish" && among("if for while function switch case begin", first))
+        "ruby" | "crystal" | "julia" => last != "end" && (last == "do" || (code.ends_with("|") && code.contains(" do |"))
+            || among("def class module if unless while until for begin case when else elsif elseif rescue ensure struct function let try catch finally", first) && !(x.language != "julia" && first == "let"))
+        _ => false
+    }
+    if yes || (among(TAGS, x.language) && opens_tag(x.language, code)) { 1 } else { 0 }
+}
+
+/// Whether a line ends with the start of an element, or in the middle of it.
+priv fn opens_tag(language: str, code: str) -> bool {
+    let at = code.rfind("<") catch { std.NotFound { .. } => return false }
+    let rest = code[at + 1..code.len()].clone()
+    // In `Array<string>` it isn't one.
+    if at > 0 && is_name_byte(code.byte(at - 1)) { return false }
+    if rest == ">" { return true }
+    if rest == "" || !is_name_byte(rest.byte(0)) || rest.ends_with("/>") || rest.ends_with("=>") { return false }
+    if language == "html" && among(VOID_TAGS, std.text.ascii_lower_str(first_word(rest))) { return false }
+    rest.ends_with(">") || (!rest.contains(">") && code[0..at].trim() == "")
+}
+
+priv fn Editor.less(e: Editor, indent: str) -> str { if indent.ends_with(e.indent) { indent[0..indent.len() - e.indent.len()].clone() } else { indent.clone() } }
+
+/// The blanks for a new line after `line`, of which what's from `at` on goes to the new one.
+pub fn Editor.indent_after(e: Editor, x: Indenting, line: u64, at: u64) -> str {
+    let own = e.line_indent(line)
+    if !x.is_code { return own }
+    let code = lossy(x.code(e.store.slice(e.root, e.store.line_start(e.root, line), at).view_of()))
+    // In a comment of several lines each often starts with a `*`.
+    if code.trim() == "" || (x.marks.open == "/*" && code.trim().starts_with("*")) { return own }
+    let b = brackets_of(std.bytes.of_str(code))
+    // What's closed here may have been opened on a line that's less far in.
+    let start = if b.closed > 0 { e.line_of_opener(x, line, b.first + b.closed) ?? line } else { line }
+    let base = if start == line { own } else { e.line_indent(start) }
+    let rest = lossy(e.store.slice(e.root, at, e.store.line_end(e.root, line)))
+    rest = rest.trim().clone()
+    if rest != "" && is_closer(rest.byte(0)) {
+        if b.open > 0 { return base }
+        return if e.line_of_opener(x, line, b.first + b.closed + 1) is .Some(l) { e.line_indent(l) } else { base }
+    }
+    if b.open > 0 { return if x.is_flat(code) { base } else { "$base${e.indent}" } }
+    let head = if start == line { code.clone() } else { e.code_on(x, start) }
+    let more = x.levels(head, code)
+    if more > 0 { return if rest.starts_with("</") { base } else { "$base${e.indent.repeat(more)}" } }
+    // Nothing in the same block comes after these.
+    if x.language == "python" && among("return break continue raise pass", first_word(head)) { return e.less(base) }
+    // After the one statement that belongs to an `if` it's back to where that is. The arms of a `match` end with a comma.
+    let (is_done, is_arm) = (code.ends_with(";") || code.ends_with("}"), code.ends_with(","))
+    if x.by_lines || !(is_done || is_arm || among(SINGLE, x.language)) { return base }
+    // Where the statement started, if this only closes what it opened.
+    let top = if b.first > 0 && b.closed == 0 { e.line_of_opener(x, line, b.first) ?? line } else { start }
+    while e.code_above(x, top) is .Some(above) {
+        let text = e.code_on(x, above)
+        // What the statement is for may be on several lines too.
+        let closed = brackets_of(std.bytes.of_str(text))
+        let from = if closed.closed > 0 { e.line_of_opener(x, above, closed.first + closed.closed) ?? above } else { above }
+        let inner = e.line_indent(from)
+        if e.width_of_indent(inner) >= e.width_of_indent(base) || !x.takes_one(if from == above { text.clone() } else { e.code_on(x, from) }, text) { break }
+        // Without a `;` what follows `=` may go on.
+        if (is_arm && !text.ends_with("=>")) || (!is_done && !is_arm && text.ends_with("=")) { break }
+        base = inner
+        top = from
+        if is_arm { break }
+    }
+    base
+}
+
+/// How wide blanks look.
+priv fn Editor.width_of_indent(e: Editor, blanks: str) -> u64 {
+    let width = 0u64
+    for i in 0..blanks.len() { width += if blanks.byte(i) == '\t' { e.tab - width % e.tab } else { 1 } }
+    width
+}
+
+/// The nearest line above that has code on it.
+priv fn Editor.code_above(e: Editor, x: Indenting, line: u64) -> Option<u64> {
+    let at = line
+    while at > 0 && line - at < LINES_UP { at -= 1; if e.code_on(x, at).trim() != "" { return .Some(at) } }
+    .None
+}
+
+/// The blanks for a new line above or below `line`.
+pub fn Editor.indent_beside(e: Editor, x: Indenting, line: u64, above: bool) -> str {
+    if !x.is_code { return e.line_indent(line) }
+    let .Some(first) = first_nonblank(e.store, e.root, line) else { return e.indent_of_empty(x, line) }
+    if !above { return e.indent_after(x, line, e.store.line_end(e.root, line)) }
+    // Above the end of a block is in it.
+    let own = e.line_indent(line)
+    if is_closer(e.store.byte(e.root, first)) { "$own${e.indent}" } else { own }
+}
+
+/// The blanks for what's typed on an empty line.
+pub fn Editor.indent_of_empty(e: Editor, x: Indenting, line: u64) -> str {
+    let own = e.line_indent(line)
+    if own != "" || !x.is_code || x.by_lines { return own }
+    let .Some(above) = e.code_above(x, line) else { return own }
+    e.indent_after(x, above, e.store.line_end(e.root, above))
+}
+
+/// Before a closing bracket is typed as the first thing on a line: has the line start where the one with the opening bracket
+/// does. Helix doesn't do this, as it mostly has put the closing bracket there itself.
+pub fn Editor.move_back(mut e: Editor) {
+    let x = e.indenting()
+    if !x.is_code { return }
+    let edits: Vec<Edit> = []
+    for r in e.selection.ranges {
+        let at = r.cursor(e.store, e.root)
+        let line = e.store.line_of(e.root, at)
+        let start = e.store.line_start(e.root, line)
+        // Several cursors on one line are for something else.
+        if at == start || (first_nonblank(e.store, e.root, line) ?? at) < at || (edits.len() > 0 && edits[edits.len() - 1].to >= start) { continue }
+        let .Some(opener) = e.line_of_opener(x, line, 1) else { continue }
+        let indent = e.line_indent(opener)
+        if e.width_of_indent(indent) < e.width_of_indent(e.line_indent(line)) { edits.push(Edit { from: start, to: at, text: std.bytes.of_str(indent) }) }
+    }
+    if edits.len() > 0 { e.apply(edits, .None) }
+}

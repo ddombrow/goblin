@@ -22,7 +22,6 @@ SKIP = [
 # And those where the keys don't tell, by where they are.
 SKIP_AT = {
     "commands/insert.rs:323": "needs to ask the grammar if it's in a string",
-    "commands.rs:590": "needs to know what ends a block",
 }
 
 def unescape(s):

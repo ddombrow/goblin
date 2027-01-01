@@ -24,6 +24,26 @@ is what the plugin API lacks, not how to add it to the core.
 | Tree-sitter, and drawing colours | Colours for other languages (Roc done), themes |
 | Reading settings and keys | Commands to bind keys to, and what each language needs |
 
+## Now: what's missed in a day's work
+
+Agreed on 2027-01-01: first parity with Helix in what's used every day, in this order, and then look again at where to go.
+
+- [x] **Indentation:** a new line goes in after a bracket, `:` in Python and the like, and comes back out
+- [ ] **Small things:**
+      - [ ] Automatic pairs, which Helix has on and goblin lacks, by language
+      - [ ] `gf`, which opens the file whose name the cursor is on
+      - [ ] What can follow a key such as `space` or `g`, shown while it's waited for
+      - [ ] The usual language server for each language, without naming it in the settings
+      - [ ] Keys: `gw`, `space j`, `space h`, `[D` and `]D`, `Ctrl-z`
+      - [ ] Commands: `:reload-all`, `:cd`, `:update`, `:move`, `:earlier`, `:later`, `:lsp-restart`, `:set`
+      - [ ] Settings: relative line numbers, the margin when scrolling, rulers, blanks at the ends of lines and the last line's
+            end when saving, `.editorconfig`
+- [ ] **Shell commands:** `|` `!` `$` and `:sh`, with what step 4 says about asking for things
+- [ ] **Snippets** in completion
+- [ ] **Shell, HTML and CSS** syntax
+
+The steps below are how goblin got here, with what's left of each.
+
 ## 1. Make plugins safe to grow
 
 Small, and best done before there are more plugins.
@@ -113,7 +133,7 @@ This is the point where goblin is usable for a whole project.
 - [ ] The same for selecting by syntax, and for going to functions and the like
 - [ ] Shell, HTML and CSS. Each needs either its scanner written in Blood, or a plugin.
 - [ ] Highlighter plugins that can follow strings and comments over several lines
-- [ ] Indentation and automatic pairs, by language
+- [x] Indentation, by language
 - [ ] Themes
 
 ## 7. Language servers

@@ -143,7 +143,6 @@ test "helix commands.rs:469 i<A-d><esc>" { helix_case("fo#[o|]#b#(|ar)#", "i<A-d
 test "helix commands.rs:475 a<del><esc>" { helix_case("#[abc|]#def\n#(abc|)#ef\n#(abc|)#f\n#(abc|)#\n", "a<del><esc>", "#[abc|]#ef\n#(abc|)#f\n#(abc|)#\n#(abc|)#\n") }
 test "helix commands.rs:556 :lang python<ret>ox<esc>" { helix_case("def f():\n    #[y|]# = 1\nz = 2\n", ":lang python<ret>ox<esc>", "def f():\n    y = 1\n    x#[\n|]#z = 2\n") }
 test "helix commands.rs:574 :lang python<ret>ox<esc>" { helix_case("def f():\n    #[y|]# = 1", ":lang python<ret>ox<esc>", "def f():\n    y = 1\n    x#[\n|]#") }
-@skip("needs to know what ends a block")
 test "helix commands.rs:590 :lang python<ret>ox<esc>" { helix_case("def f():\n    #[r|]#eturn 1", ":lang python<ret>ox<esc>", "def f():\n    return 1\nx#[\n|]#") }
 test "helix commands.rs:605 :lang yaml<ret>ox<esc>" { helix_case("a:\n  #[b|]#: 1", ":lang yaml<ret>ox<esc>", "a:\n  b: 1\n  x#[\n|]#") }
 test "helix commands.rs:621 :lang crystal<ret>ox<esc>" { helix_case("if x\n  #[p|]#uts \"a\"\nend", ":lang crystal<ret>ox<esc>", "if x\n  puts \"a\"\n  x#[\n|]#end") }
