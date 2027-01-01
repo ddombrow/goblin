@@ -1,6 +1,6 @@
 /// The picker: a list to choose from by typing some of the letters. It's for files in a folder, for the open files and for text
-/// in files (`src/text_search.blood`), for commands (`src/commands.blood`) and for places that a language server found
-/// (`src/places.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
+/// in files (`src/text_search.blood`), for commands (`src/commands.blood`), for places that a language server found
+/// (`src/places.blood`) and what it offers to do (`src/actions.blood`), and shows what's in the one it's at. It's part of goblin as plugins can't read files, on purpose.
 namespace goblin
 
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
@@ -50,6 +50,8 @@ pub struct Picker {
     is_said: bool = false
     /// If the server finds them by what's typed.
     pub finds: Option<NameSearch> = .None
+    /// If the names are what a server offers to do.
+    pub acts: Option<Acts> = .None
     matcher: fuzzy.Matcher
 }
 
@@ -151,6 +153,7 @@ priv fn Editor.choose(mut e: Editor, mut p: Picker) -> bool {
         e.requests.push(.OpenAt { path: "${p.before}${p.names[i]}", line: hit.line, last: hit.last })
         return true
     }
+    if p.acts is .Some(a) { e.requests.push(.Act { acts: a.clone(), item: i }); return true }
     if p.places.len() > 0 { e.requests.push(.GoPlace { place: p.places[i].clone() }); return true }
     e.requests.push(if p.files.len() > 0 { .GoTo { file: p.files[i] } } else { .Open { path: "${p.before}${p.names[i]}", force: false } })
     true
@@ -172,8 +175,8 @@ pub fn Editor.picker_key(mut e: Editor, k: Key) {
         if is_clipboard(register) { e.requests.push(.Paste { register, cmd: .AnswerAgain, count: 0 }) } else { e.search_for_last() }
         return
     }
-    // This isn't kept as the last list: it's only true for now, and you'd lose the one of files that you chose it for.
-    if p.offers is .Some(_) {
+    // These aren't kept as the last list: they're only true for now, and you'd lose the one of files that you chose it for.
+    if p.offers is .Some(_) || p.acts is .Some(_) {
         match k.name {
             "esc" | "C-c" => { e.steps = []; return }
             "ret" | "A-ret" => { if !e.choose(mut p) { e.picker = .Some(move p) }; return }
@@ -458,6 +461,7 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
             if used < room { let _ = terminal.put_str_clipped(mut g, left + used, row, room - used, o.all[n].doc, terminal.style_fg_bg(if i == p.at { theme.text.fg } else { theme.quiet }, back)) }
             continue
         }
+        if p.acts is .Some(_) { draw_letters(mut g, left, row, room, p.names[n], 0, p.letters(n), 0, theme, back); continue }
         if p.is_said {
             draw_said(mut g, left, row, room, p.marks[n], std.num.min(kinds, room / 4), p.names[n], p.lengths[n], p.letters(n), theme, back)
             continue

@@ -28,6 +28,11 @@ pub enum Event {
     Rename { id: u64, at: u64, name: str }
     /// Wants the names in the project that fit `text`. It's answered with `listed`.
     Find { id: u64, text: str }
+    /// Wants to know what can be done about what's from one byte up to another. It's answered once, with `choices`, `say` or
+    /// `complain`.
+    Actions { id: u64, from: u64, to: u64 }
+    /// Wants one of what was offered for `asked` done, by its place. It's answered once, with `changes`, `say` or `complain`.
+    Act { id: u64, asked: u64, item: u64 }
     /// Wants an open file formatted, or what's from one byte up to another in it. A level of indentation is `width` columns.
     /// It's answered once, with `edits`, `say` or `complain`.
     Format { id: u64, path: str, part: Option<(u64, u64)>, width: u64, is_tabs: bool }
@@ -119,6 +124,8 @@ priv fn event_of(m: Vec<Vec<u8>>) -> Option<Event> {
         "detail" if m.len() == 3 => .Some(.Detail { id: number(text_in(m[1])), item: number(text_in(m[2])) })
         "text" if m.len() == 4 => .Some(.Text { path: text_in(m[1]), language: text_in(m[2]), text: m[3].clone() })
         "find" if m.len() == 3 => .Some(.Find { id: number(text_in(m[1])), text: text_in(m[2]) })
+        "actions" if m.len() == 4 => .Some(.Actions { id: number(text_in(m[1])), from: number(text_in(m[2])), to: number(text_in(m[3])) })
+        "act" if m.len() == 4 => .Some(.Act { id: number(text_in(m[1])), asked: number(text_in(m[2])), item: number(text_in(m[3])) })
         "rename" if m.len() == 4 => .Some(.Rename { id: number(text_in(m[1])), at: number(text_in(m[2])), name: text_in(m[3]) })
         "format" if m.len() == 7 => .Some(.Format { id: number(text_in(m[1])), path: text_in(m[2]), part: if m[3].len() > 0 { .Some((number(text_in(m[3])), number(text_in(m[4])))) } else { .None }, width: number(text_in(m[5])), is_tabs: text_in(m[6]) == "tabs" })
         _ => .None
@@ -182,14 +189,21 @@ pub fn Link.completes(l: Link, characters: Vec<str>) needs { std.sys.Stdio } {
     l.tell(out)
 }
 
-/// Says what else the server can do: `rename`, `find`, `format`, and `format-part` for a part of a file.
+/// Says what else the server can do: `rename`, `actions`, `find`, `format`, and `format-part` for a part of a file.
 pub fn Link.can(l: Link, what: Vec<str>) needs { std.sys.Stdio } {
     let out = [b("can")].to_vec()
     for x in what { out.push(b(x)) }
     l.tell(out)
 }
 
-/// What a new name changes, in any files, each as it was. `in_bytes` is as in `places`.
+/// Lists what can be done, best first.
+pub fn Link.choices(l: Link, id: u64, list: Vec<str>) needs { std.sys.Stdio } {
+    let out = [b("choices"), b("$id")].to_vec()
+    for x in list { out.push(b(x)) }
+    l.tell(out)
+}
+
+/// What a new name or a code action changes, in any files, each as it was. `in_bytes` is as in `places`.
 pub fn Link.changes(l: Link, id: u64, in_bytes: bool, all: Vec<(str, Change)>) needs { std.sys.Stdio } {
     let out = [b("changes"), b("$id"), b(if in_bytes { "utf-8" } else { "utf-16" })].to_vec()
     for (path, x) in all { out.push(b(path)); for n in [x.from.0, x.from.1, x.to.0, x.to.1] { out.push(b("$n")) }; out.push(b(x.text)) }

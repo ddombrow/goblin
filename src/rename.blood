@@ -37,9 +37,9 @@ pub fn Files.ages(f: Files, e: Editor, known: Vec<u64>) -> Vec<(u64, u32, u64)> 
     out
 }
 
-/// Does what the server wants for a name. `m` is its message, and `ages` what the files were when it was asked. Returns what
-/// to say, and the files besides the one in front that were changed, or why it can't be done.
-pub fn Files.take_rename(mut f: Files, mut e: Editor, ages: Vec<(u64, u32, u64)>, m: Vec<Vec<u8>>) -> Result<(str, Vec<u64>), str> needs { std.sys.Fs } {
+/// Does what the server wants, for a name or a code action. `m` is its message, and `ages` what the files were when it was asked. Returns in how
+/// many places, or nothing if there were none, and the files besides the one in front that were changed. Or why it can't be done.
+pub fn Files.take_changes(mut f: Files, mut e: Editor, ages: Vec<(u64, u32, u64)>, m: Vec<Vec<u8>>) -> Result<(str, Vec<u64>), str> needs { std.sys.Fs } {
     let new: Vec<u64> = []
     let all = match f.renamed(e, ages, m, mut new) {
         .Ok(all) => all
@@ -57,8 +57,8 @@ pub fn Files.take_rename(mut f: Files, mut e: Editor, ages: Vec<(u64, u32, u64)>
         changed.push(x.file)
     }
     f.count(mut e)
-    if n == 0 { return .Ok(("nothing to rename", changed)) }
-    .Ok(("renamed in $n place${if n == 1 { "" } else { "s" }}${if all.len() > 1 { " in ${all.len()} files; :wa saves them" } else if all[0].file != e.file { " in another file; :wa saves it" } else { "" }}", changed))
+    if n == 0 { return .Ok(("", changed)) }
+    .Ok(("in $n place${if n == 1 { "" } else { "s" }}${if all.len() > 1 { " in ${all.len()} files; :wa saves them" } else if all[0].file != e.file { " in another file; :wa saves it" } else { "" }}", changed))
 }
 
 /// What changes in which files. Opens those that aren't open yet, and adds them to `new`.
@@ -78,10 +78,10 @@ priv fn Files.renamed(mut f: Files, e: Editor, ages: Vec<(u64, u32, u64)>, m: Ve
         let file = if e.path != "" && real_path(e.path) == real { e.file } else if f.with_path(real) is .Some(x) { x } else {
             let path = short_path(paths[i])
             // One that isn't there would be a new file.
-            if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return .Err("nothing was renamed: $path isn't there") }
-            let (o, disk) = open_file(path) catch { std.sys.IoError { kind, .. } => return .Err("nothing was renamed: couldn't open $path: ${why(kind)}") }
+            if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return .Err("$path isn't there") }
+            let (o, disk) = open_file(path) catch { std.sys.IoError { kind, .. } => return .Err("couldn't open $path: ${why(kind)}") }
             // That's for when it's shown, and then it has changed.
-            if disk.leftover { return .Err("nothing was renamed: $path has unsaved work from an earlier session") }
+            if disk.leftover { return .Err("$path has unsaved work from an earlier session") }
             new.push(f.add(move o, move disk))
             new[new.len() - 1]
         }
@@ -89,10 +89,10 @@ priv fn Files.renamed(mut f: Files, e: Editor, ages: Vec<(u64, u32, u64)>, m: Ve
         match edits {
             .Ok(edits) => {
                 // By links it can be one file with two names.
-                if out.any({ x => x.file == file }) { return .Err("nothing was renamed: the language server has ${paths[i]} by two names") }
+                if out.any({ x => x.file == file }) { return .Err("the language server has ${paths[i]} by two names") }
                 if edits.len() > 0 { out.push(Renamed { file, edits }) }
             }
-            .Err(why) => return .Err("nothing was renamed: $why")
+            .Err(why) => return .Err(why)
         }
     }
     .Ok(out)

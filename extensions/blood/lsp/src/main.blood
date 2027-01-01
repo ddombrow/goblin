@@ -2,7 +2,7 @@
 namespace lsp
 
 /// What a question to the server was about.
-@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Rename, Symbols, Find, Format, Complete, Detail { item: u64 } }
+@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Rename, Actions, Resolve, Run, Symbols, Find, Format, Complete, Detail { item: u64 } }
 
 /// What there is to go to: what goblin calls it, and the method and what a server that has it says.
 priv struct Goes { name: str, method: str, provider: str }
@@ -33,6 +33,8 @@ priv struct File {
     version: u64 = 1
     /// What the server last said about this text.
     problems: Vec<goblin_api.Problem> = []
+    /// The same as it said them, which it wants back when it's asked what can be done.
+    said: Vec<std.json.Value> = []
 }
 
 priv struct Client {
@@ -51,6 +53,14 @@ priv struct Client {
     /// Find each of `GOES`.
     can_go: Vec<bool> = []
     can_rename: bool = false
+    can_act: bool = false
+    /// Whether it says what an action changes only when it's asked, and the commands it runs.
+    can_resolve: bool = false
+    can_run: Vec<str> = []
+    /// What it offered for goblin's question `acts_for`, and the question that a command is running for, or 0.
+    acts: Vec<std.json.Value> = []
+    acts_for: u64 = 0
+    acting: u64 = 0
     can_list: bool = false
     can_find: bool = false
     /// What it said is wrong in files that aren't open.
@@ -72,7 +82,7 @@ priv struct Client {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemEnv } {
-        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "hover", "problems", "symbols", "find", "rename", "format", "format-part"]) {
+        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "hover", "problems", "symbols", "find", "rename", "actions", "format", "format-part"]) {
             .Ok(link) => { let c = Client { link }; c.run(); 0 }
             .Err(code) => code
         }
@@ -102,6 +112,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             .Started => { c.has_run = true; c.hello() }
             .Stopped => {
                 c.is_ready = false
+                c.acting = 0
                 // Nobody waits for the others.
                 for w in std.mem.replace(mut c.waiting, []) { if w.about is .Find { c.link.listed(w.ask, c.in_bytes, []) } }
                 for i in 0..c.files.len() { c.files[i].problems = [] }
@@ -116,6 +127,8 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             .Detail { id, item } => c.detail(id, item)
             .Find { id, text } => c.find(id, text)
             .Rename { id, at, name } => c.rename(id, at, name)
+            .Actions { id, from, to } => c.actions(id, from, to)
+            .Act { id, asked, item } => c.act(id, asked, item)
             .Format { id, path, part, width, is_tabs } => c.format(id, path, part, width, is_tabs)
         }
     }
@@ -182,6 +195,7 @@ priv fn Client.version(c: Client) -> u64 { if c.index(c.front) is .Some(i) { c.f
 /// Forgets the questions of one kind, as only the last one matters.
 priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
     let rest: Vec<Waiting> = []
+    if !typing { c.acting = 0 }
     for w in std.mem.replace(mut c.waiting, []) {
         let is_typing = w.about is .Find || w.about is .Complete || w.about is .Detail { .. }
         if w.about is .Initialize || is_typing != typing { rest.push(w.clone()) } else { c.notify("$$/cancelRequest", "{\"id\":${w.id}}") }
@@ -191,7 +205,7 @@ priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
@@ -284,6 +298,76 @@ priv fn Client.rename(mut c: Client, id: u64, at: u64, name: str) needs { std.sy
     c.request(.Rename, id, "textDocument/rename", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)},\"newName\":${quoted(name)}}")
 }
 
+/// Asks what can be done about a part of the file, and about what's wrong there.
+priv fn Client.actions(mut c: Client, id: u64, from: u64, to: u64) needs { std.sys.Stdio } {
+    let .Some(i) = c.index(c.front) else { return }
+    c.forget(false)
+    if !c.is_ready { c.say_why_not(id); return }
+    if !c.can_act { c.link.complain(id, "this server has no code actions"); return }
+    let wrong = ""
+    for k in 0..c.files[i].problems.len() {
+        let x = c.files[i].problems[k]
+        if x.from <= to && x.to >= from { wrong = "$wrong${if wrong == "" { "" } else { "," }}${c.files[i].said[k].encode()}" }
+    }
+    c.request(.Actions, id, "textDocument/codeAction", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"range\":{\"start\":${c.position(i, from)},\"end\":${c.position(i, to)}},\"context\":{\"diagnostics\":[$wrong],\"triggerKind\":1}}")
+}
+
+/// Does one of what was offered, for which the server may still have to say what that is.
+priv fn Client.act(mut c: Client, id: u64, asked: u64, item: u64) needs { std.sys.Stdio } {
+    c.forget(false)
+    if !c.is_ready { c.say_why_not(id); return }
+    if asked != c.acts_for || item >= c.acts.len() { c.link.complain(id, "the language server doesn't offer that any more"); return }
+    let v = c.acts[item].clone()
+    let is_whole = is_there(v, "edit") || (is_there(v, "command") && !is_there(v, "data"))
+    // One that's only a command is from before there was more to say.
+    if !is_whole && c.can_resolve && text_at(v, "command") == "" { c.request(.Resolve, id, "codeAction/resolve", v.encode()) } else { c.carry_out(id, v) }
+}
+
+/// Has goblin make the changes, or the server run the command that makes them. If there are both, Helix runs the command after
+/// the changes. Those are for things like going on to rename what was made, and what it'd change is for a text that we
+/// don't have yet, so it's left out.
+priv fn Client.carry_out(mut c: Client, id: u64, v: std.json.Value) needs { std.sys.Stdio } {
+    if v.get_view("edit") is .Some(edit) && edit.encode() != "null" {
+        match changes_everywhere(edit) {
+            .Ok(all) => if all.len() > 0 || !is_there(v, "command") { c.link.changes(id, c.in_bytes, all); return }
+            .Err(why) => { c.link.complain(id, "nothing was changed: $why"); return }
+        }
+    }
+    let command = if text_at(v, "command") != "" { v.clone() } else if v.get_view("command") is .Some(x) { x.to_owned() } else { c.link.say(id, "nothing to change"); return }
+    let name = text_at(command, "command")
+    if name == "" { c.link.say(id, "nothing to change"); return }
+    // The others are for an editor that has them.
+    if !c.can_run.contains(name) { c.link.complain(id, "goblin doesn't know the command $name"); return }
+    c.acting = id
+    let with = if command.get_view("arguments") is .Some(x) && x.encode() != "null" { ",\"arguments\":${x.encode()}" } else { "" }
+    c.request(.Run, id, "workspace/executeCommand", "{\"command\":${quoted(name)}$with}")
+}
+
+priv fn is_there(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.encode() != "null" } else { false } }
+
+/// The server wants something changed, which is how a command does that. What nobody asked for isn't done.
+priv fn Client.apply(mut c: Client, v: std.json.Value) -> str needs { std.sys.Stdio } {
+    let id = c.acting
+    if id == 0 { return "{\"applied\":false,\"failureReason\":\"nobody asked for that\"}" }
+    c.acting = 0
+    let all: Result<Vec<(str, goblin_api.Change)>, str> = if v.get_view("params") is .Some(p) && p.get_view("edit") is .Some(edit) { changes_everywhere(edit) } else { .Err("the language server didn't say what") }
+    match all {
+        // goblin may still find that it doesn't fit, but then the server isn't told of a change either.
+        .Ok(all) => { c.link.changes(id, c.in_bytes, all); "{\"applied\":true}" }
+        .Err(why) => { c.link.complain(id, "nothing was changed: $why"); "{\"applied\":false,\"failureReason\":${quoted(why)}}" }
+    }
+}
+
+/// Where an action goes in the list, the higher the earlier: as in Helix, by its kind, and then those that mend something.
+priv fn rank_of(v: std.json.Value) -> u64 {
+    let kind = "${text_at(v, "kind")}."
+    let n = 0u64
+    for (start, rank) in [("source.", 1u64), ("refactor.", 1), ("refactor.surround.", 2), ("refactor.move.", 3), ("refactor.rewrite.", 4), ("refactor.inline.", 5), ("refactor.extract.", 6), ("quickfix.", 7)] { if kind.starts_with(start) { n = rank } }
+    let mends = v.get_view("diagnostics") is .Some(list) && list.at_view(0) is .Some(_)
+    let is_best = v.get_view("isPreferred") is .Some(x) && x.as_bool() == .Some(true)
+    n * 4 + if mends { 2 } else { 0 } + if is_best { 1 } else { 0 }
+}
+
 priv fn Client.format(mut c: Client, id: u64, path: str, part: Option<(u64, u64)>, width: u64, is_tabs: bool) needs { std.sys.Stdio } {
     c.forget(false)
     let .Some(i) = c.index(path) else { c.link.complain(id, "the language server doesn't have this file"); return }
@@ -361,7 +445,9 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
                     if is_busy && c.version() == w.version && std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.offer(ask, !is_busy, c.in_bytes, []) }
                     return
                 }
-                if code == MODIFIED || code == CANCELLED {
+                if about is .Run { c.acting = 0 }
+                // A command isn't run twice.
+                if (code == MODIFIED || code == CANCELLED) && !(about is .Run) {
                     if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else if about is .Find { c.link.listed(ask, c.in_bytes, []) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
                     return
                 }
@@ -373,6 +459,11 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
             return
         }
         return
+    }
+    // What it says by itself isn't shown, but this is about what was asked for.
+    if method == "window/showMessage" && c.acting != 0 && v.get_view("params") is .Some(p) {
+        if number_at(p, "type") == 1 { c.link.complain(c.acting, text_at(p, "message")) } else { c.link.say(c.acting, text_at(p, "message")) }
+        c.acting = 0
     }
     if method == "textDocument/publishDiagnostics" && v.get_view("params") is .Some(p) { c.diagnostics(p) }
 }
@@ -389,6 +480,13 @@ priv fn Client.answer(mut c: Client, method: str, id: str, v: std.json.Value) ne
             "[$all]"
         }
         "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" | "window/showMessageRequest" => "null"
+        "workspace/applyEdit" => c.apply(v)
+        "window/showDocument" => {
+            // A page in a browser, mostly. Without this it'd look as if the command had done something.
+            let uri = if v.get_view("params") is .Some(p) { text_at(p, "uri") } else { "" }
+            if c.acting != 0 { c.link.complain(c.acting, "goblin can't show $uri"); c.acting = 0 }
+            "{\"success\":false}"
+        }
         "workspace/workspaceFolders" => "[{\"uri\":${quoted(uri_of(c.root))},\"name\":\"root\"}]"
         _ => { c.send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"goblin doesn't do that\"}}"); return }
     }
@@ -404,6 +502,10 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
                 c.can_go = []
                 for x in GOES { c.can_go.push(is_offered(can, x.provider)) }
                 c.can_rename = is_offered(can, "renameProvider")
+                c.can_act = is_offered(can, "codeActionProvider")
+                c.can_resolve = can.get_view("codeActionProvider") is .Some(how) && how.get_view("resolveProvider") is .Some(x) && x.as_bool() == .Some(true)
+                c.can_run = []
+                if can.get_view("executeCommandProvider") is .Some(how) && how.get_view("commands") is .Some(list) { while list.at_view(c.can_run.len()) is .Some(x) { c.can_run.push(x.as_str() ?? "") } }
                 c.can_list = is_offered(can, "documentSymbolProvider")
                 c.can_find = is_offered(can, "workspaceSymbolProvider")
                 c.can_format = is_offered(can, "documentFormattingProvider")
@@ -420,6 +522,7 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             for i in 0..c.files.len() { c.open(i) }
             let able: Vec<str> = []
             if c.can_find { able.push("find") }
+            if c.can_act { able.push("actions") }
             if c.can_rename { able.push("rename") }
             if c.can_format { able.push("format") }
             if c.can_format_part { able.push("format-part") }
@@ -432,7 +535,21 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if list.len() == 0 { c.link.say(ask, "no names found") } else { c.link.listed(ask, c.in_bytes, list) }
         }
         .Find => { let list: Vec<goblin_api.Entry> = []; add_symbols(mut list, "", r); c.link.listed(ask, c.in_bytes, list) }
-        .Rename => match changes_everywhere(r) { .Ok(all) => c.link.changes(ask, c.in_bytes, all), .Err(why) => c.link.complain(ask, why) }
+        .Rename => match changes_everywhere(r) { .Ok(all) => c.link.changes(ask, c.in_bytes, all), .Err(why) => c.link.complain(ask, "nothing was renamed: $why") }
+        .Actions => {
+            let (list, i) = (Vec.new<std.json.Value>(), 0u64)
+            // Those that can't be done now aren't listed, as in Helix.
+            while r.at_view(i) is .Some(x) { i += 1; if !is_there(x, "disabled") { list.push(x.to_owned()) } }
+            list.sort_by { a, b => rank_of(b).cmp(rank_of(a)) }
+            let titles: Vec<str> = []
+            for x in list { titles.push(text_at(x, "title")) }
+            c.acts = move list
+            c.acts_for = ask
+            if titles.len() == 0 { c.link.say(ask, "no code actions here") } else { c.link.choices(ask, titles) }
+        }
+        .Resolve => c.carry_out(ask, r)
+        // What it changed came before this.
+        .Run => if c.acting == ask { c.acting = 0; c.link.say(ask, "done") }
         .Format => c.link.edits(ask, c.in_bytes, changes_in(r))
         .Complete => c.offer(ask, r)
         .Detail { item } => c.tell_detail(ask, item, r)
@@ -500,7 +617,7 @@ priv fn changes_everywhere(r: std.json.Value) -> Result<Vec<(str, goblin_api.Cha
     if r.get_view("documentChanges") is .Some(list) && list.at_view(0) is .Some(_) {
         while list.at_view(i) is .Some(x) {
             i += 1
-            if x.get_view("kind") is .Some(_) { return .Err("nothing was renamed: that's for files too, which goblin can't do yet") }
+            if x.get_view("kind") is .Some(_) { return .Err("that's for files too, which goblin can't do yet") }
             let uri = if x.get_view("textDocument") is .Some(d) { text_at(d, "uri") } else { "" }
             if x.get_view("edits") is .Some(edits) { all.push((uri, edits.to_owned())) }
         }
@@ -509,7 +626,7 @@ priv fn changes_everywhere(r: std.json.Value) -> Result<Vec<(str, goblin_api.Cha
     }
     let out: Vec<(str, goblin_api.Change)> = []
     for (uri, edits) in all {
-        let .Some(path) = path_of(uri) else { return .Err("nothing was renamed: $uri isn't a file here") }
+        let .Some(path) = path_of(uri) else { return .Err("$uri isn't a file here") }
         for x in changes_in(edits) { out.push((path.clone(), x.clone())) }
     }
     .Ok(out)
@@ -613,7 +730,7 @@ priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Std
     }
     // Those for an older text are about other places. Newer ones follow.
     if p.get_view("version") is .Some(v) && v.as_u64() is .Some(n) && n != c.files[k].version { return }
-    let out: Vec<goblin_api.Problem> = []
+    let (out, said) = (Vec.new<goblin_api.Problem>(), Vec.new<std.json.Value>())
     let .Some(list) = p.get_view("diagnostics") else { return }
     let i = 0u64
     while list.at_view(i) is .Some(d) {
@@ -622,8 +739,10 @@ priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Std
         let (from, to) = (c.end_of(k, range, "start"), c.end_of(k, range, "end"))
         // Without one it's an error.
         out.push(goblin_api.Problem { from, to: std.num.max(from, to), is_error: number_at(d, "severity") <= 1, text: text_at(d, "message") })
+        said.push(d.to_owned())
     }
     c.files[k].problems = move out
+    c.files[k].said = move said
     c.note_elsewhere(path, [])
     if path == c.front { c.show_problems() }
 }
