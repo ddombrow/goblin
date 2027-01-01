@@ -170,7 +170,7 @@ test "the file that couldn't be saved is shown" {
         std.sys.Fs.write("/b", std.bytes.of_str("someone else's\n"))?
         // The others are saved, and what the message says to do is for the one we're in.
         assert s.keys(":wqa<ret>").starts_with("/b ") && !s.is_over && s.e.status == "/b has changed on disk; use :w! to replace it"
-        assert std.sys.Fs.read_text("/a")? == "ya\n" && std.sys.Fs.read_text("/new")? == "hi"
+        assert std.sys.Fs.read_text("/a")? == "ya\n" && std.sys.Fs.read_text("/new")? == "hi\n"
         s.keys(":w!<ret>")
         assert std.sys.Fs.read_text("/b")? == "xb\n"
     }
@@ -227,8 +227,8 @@ test "random keys in several files" {
                 for o in s.files.others { assert o.e.file != s.e.file && (o.e.path == "" || o.e.path != s.e.path) }
                 for j in s.e.jumps.places { assert j.file == s.e.file || s.files.others.any { o => o.e.file == j.file } }
                 for r in s.e.selection.ranges { assert r.to() <= s.e.store.len(s.e.root) }
-                // One we left is as it was.
-                if s.e.path != before { for o in s.files.others { if o.e.path == before && before != "" { assert lossy(o.e.text()) == was } } }
+                // One we left is as it was, but for the end of its last line if it was saved.
+                if s.e.path != before { for o in s.files.others { if o.e.path == before && before != "" { let now = lossy(o.e.text()); assert now == was || (k == ":wa<ret>" && now == "$was\n") } } }
                 // Unsaved work that isn't in front is on disk.
                 for o in s.files.others {
                     if o.e.path == "" || !o.e.is_modified() { continue }

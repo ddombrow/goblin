@@ -53,6 +53,8 @@ pub struct Editor {
     /// What a tab, or one level of indent, inserts.
     pub indent: str = "\t"
     pub crlf: bool = false
+    /// What the project's `.editorconfig` says about this file.
+    pub project: ProjectStyle = ProjectStyle {}
     pub tab: u64 = 4
     /// The first line on screen, and how many fit.
     pub top: u64 = 0

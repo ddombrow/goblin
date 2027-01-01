@@ -253,11 +253,11 @@ test "git, and files with another name or in folders that aren't there" {
         g.finish(mut e, mut files)
         said.push(base_of(e))
         // Under another name it's another file, at once, and also if the answer for the old one is still to come.
-        let _ = save_file(mut e, mut d, "$dir/b.txt", true)
+        let _ = save_file(mut e, mut d, "$dir/b.txt", true, Tidying {})
         said.push(base_of(e))
-        let _ = save_file(mut e, mut d, "$dir/a.txt", true)
+        let _ = save_file(mut e, mut d, "$dir/a.txt", true, Tidying {})
         g.start(mut e, mut files)
-        let _ = save_file(mut e, mut d, "$dir/new.txt", true)
+        let _ = save_file(mut e, mut d, "$dir/new.txt", true, Tidying {})
         let until = std.perf.now_ns() + 10000000000
         while g.step(mut e, mut files) != 0 && std.perf.now_ns() < until {}
         said.push(base_of(e))

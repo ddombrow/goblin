@@ -1,0 +1,146 @@
+/// `.editorconfig`, and what's done when saving.
+namespace goblin
+
+test "patterns for file names" {
+    let yes: Vec<(str, str)> = [("*", "a.c"), ("*", "x/y/a.c"), ("*.c", "x/a.c"), ("a.c", "x/a.c"), ("/a.c", "a.c"), ("x/*.c", "x/a.c"), ("x/**.c", "x/y/a.c"), ("x/**/a.c", "x/a.c"), ("x/**/a.c", "x/y/z/a.c"), ("**/a.c", "a.c"),
+        ("*.{c,h}", "a.h"), ("{Makefile,*.mk}", "x/Makefile"), ("*.{nix,yml}{,.foo}", "flake.nix"), ("*.{nix,yml}{,.foo}", "flake.nix.foo"), ("*.{a{b,c},d}", "x.ac"), ("*.{c}", "a.{c}"), ("a{1..12}.c", "a7.c"), ("a{-3..3}", "a-2"),
+        ("?.c", "é.c"), ("[ab].c", "b.c"), ("[!ab].c", "é.c"), ("[a-c].c", "b.c"), ("[]].c", "].c"), ("[a/b].c", "x/a.c"), ("\\*.c", "*.c"), ("a{b", "a{b"), ("a[b", "a[b"), ("x/{a,b/c}.h", "x/b/c.h"), ("", ""),
+        ("v{1..9}0.txt", "v20.txt"), ("a{1..12}2", "a122"), ("{*.c}", "{a.c}"), ("*?", "é"), ("**é", "aé"), ("*[!a]", "é")]
+    for (p, n) in yes { assert "$p $n ${fits_glob(p, n)}" == "$p $n true" }
+    let no: Vec<(str, str)> = [("*.c", "a.h"), ("/a.c", "x/a.c"), ("x/*.c", "x/y/a.c"), ("x/*.c", "a.c"), ("*.{c,h}", "a.{c,h}"), ("a{1..12}.c", "a13.c"), ("a{1..12}.c", "ax.c"), ("?.c", ".c"), ("[!ab].c", "a.c"), ("\\*.c", "a.c"), ("x/**/a.c", "x/ba.c"), ("a", "ab"), ("ab", "a"), ("", "a"), ("*[!é]", "é"), ("*??", "😀"), ("**??", "é"), ("v{1..9}0", "v100"), ("{*.c}", "a.c")]
+    for (p, n) in no { assert "$p $n ${fits_glob(p, n)}" == "$p $n false" }
+}
+
+test "patterns that would take forever" {
+    let start = std.perf.now_ns()
+    assert !fits_glob("*a".repeat(300), "a".repeat(250)) && !fits_glob("{a,b}".repeat(200), "${"a".repeat(199)}c") && !fits_glob("**/".repeat(300), "${"b/".repeat(100)}c") && !fits_glob("*".repeat(99999), "a") && !fits_glob("{a,".repeat(300), "b")
+    assert !fits_glob("${"{".repeat(400)}a,b${"}".repeat(400)}", "c")
+    assert std.perf.now_ns() - start < 2000000000
+}
+
+priv fn style_in(text: str, name: str) -> ProjectStyle { as_style(pairs_for(text, name)) }
+
+test "what a section says" {
+    let text = "\u{FEFF}root = true\n# no\n[*]\nIndent_Style = Space\r\nindent_size=2\ntrim_trailing_whitespace = true\n\n[Makefile]\nindent_style = tab\n; no\n[*.md]\ntrim_trailing_whitespace = false\nindent_size = unset\n[docs/**.txt]\ninsert_final_newline = true\nend_of_line = crlf\n"
+    assert style_in(text, "a.txt") == ProjectStyle { indent: .Some("  "), tab: .Some(2), trims: .Some(true) }
+    assert style_in(text, "x/Makefile") == ProjectStyle { indent: .Some("\t"), tab: .Some(2), trims: .Some(true) }
+    assert style_in(text, "a.md") == ProjectStyle { indent: .Some("    "), trims: .Some(false) }
+    assert style_in(text, "docs/x/a.txt") == ProjectStyle { indent: .Some("  "), tab: .Some(2), trims: .Some(true), ends_line: .Some(true), crlf: .Some(true) }
+    for (pairs, indent, tab) in [("indent_style=space\nindent_size=tab\ntab_width=8", "        ", 8u64), ("indent_style=space\nindent_size=99", "                ", 16), ("indent_style=tab\nindent_size=8\ntab_width=3", "\t", 3)] {
+        let x = style_in("[*]\n$pairs\n", "a")
+        assert (x.indent ?? "") == indent && x.tab == .Some(tab)
+    }
+    for bad in ["[*]\nindent_style=x\nindent_size=0\ntab_width=-1\ninsert_final_newline=maybe", "[*\nindent_style=tab", "indent_style=tab", "[*]\n=\n==\nindent_style", ""] { assert style_in(bad, "a") == ProjectStyle {} }
+}
+
+test "the nearest .editorconfig counts most" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/p/q/r")?
+        std.sys.Fs.write("/.editorconfig", std.bytes.of_str("[*]\nend_of_line = crlf\n"))?
+        std.sys.Fs.write("/p/.editorconfig", std.bytes.of_str("root = true\n[*]\nindent_style = tab\ntrim_trailing_whitespace = true\n[q/*.c]\ntab_width = 3\n"))?
+        std.sys.Fs.write("/p/q/.editorconfig", std.bytes.of_str("[*.c]\nindent_style = space\nindent_size = 2\n"))?
+        assert style_of("/p/q/a.c") == ProjectStyle { indent: .Some("  "), tab: .Some(3), trims: .Some(true) }
+        assert style_of("/p/q/r/a.c") == ProjectStyle { indent: .Some("  "), tab: .Some(2), trims: .Some(true) } && style_of("/p/a.h") == ProjectStyle { indent: .Some("\t"), trims: .Some(true) } && style_of("/a.c") == ProjectStyle { crlf: .Some(true) } && style_of("") == ProjectStyle {}
+        // It counts for more than what's in the file, and the settings can leave it out.
+        std.sys.Fs.write("/p/q/a.c", std.bytes.of_str("int x() {\n\ty;  \n}"))?
+        let (e, d) = open_file("/p/q/a.c")?
+        e.use_settings(Settings {})
+        assert e.indent == "  " && e.tab == 3
+        let (edits, out) = e.tidied(e.settings.tidying(), e.project.clone())
+        e.take_tidied(edits)
+        assert out == e.text() && lossy(out) == "int x() {\n\ty;\n}\n"
+        for (is_on, indent) in [(false, "\t"), (true, "  ")] { e.command("toggle editor-config"); assert e.settings.editor_config == is_on && e.indent == indent }
+        e.use_settings(read_settings("editor-config = false"))
+        let (none, _) = e.tidied(e.settings.tidying(), ProjectStyle { trims: .Some(true), ends_line: .Some(false) })
+        assert e.indent == "\t" && none.len() == 0 && !e.settings.tidying().by_project
+        // A file that's new, one that has other ends already, and one that gets its name when it's saved.
+        let (e, d2) = open_file("/new.c")?
+        e.use_settings(Settings {})
+        assert e.crlf
+        std.sys.Fs.write("/old.c", std.bytes.of_str("a\nb\n"))?
+        let (e, d3) = open_file("/old.c")?
+        e.use_settings(Settings {})
+        assert !e.crlf
+        let (e, d4) = (Editor.new(b"x\n"), Disk {})
+        assert save_file(mut e, mut d4, "/p/n.c", false, Tidying {}) && e.indent == "\t"
+    }
+}
+
+/// `text` as it's saved, with the cursor at a byte, which comes after it.
+priv fn tidied(text: str, how: Tidying, at: u64) -> str {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.select([Range.point(at)], 0)
+    let (edits, text_now) = e.tidied(how, ProjectStyle {})
+    assert lossy(e.text()) == text
+    e.take_tidied(edits)
+    let out = lossy(e.text())
+    assert lossy(text_now) == out
+    for r in e.selection.ranges { assert r.to() <= out.len() }
+    let steps = e.history.len()
+    assert steps == if out == text { 1 } else { 2 }
+    if steps > 1 { e.keys("u") }
+    assert lossy(e.text()) == text
+    "${out.replace("\r", "R").replace("\n", "|")}"
+}
+
+test "tidying up" {
+    let (trim, cut, last) = (Tidying { trims: true, cuts_end: false, ends_line: false }, Tidying { trims: false, cuts_end: true, ends_line: false }, Tidying { trims: false, cuts_end: false, ends_line: true })
+    let all = Tidying { trims: true, cuts_end: true, ends_line: true }
+    let cases: Vec<(str, Tidying, str)> = [("a \n\t\n b\t \n  ", trim, "a|| b|"), ("a \r\n\r\nb\r\n", trim, "aR|R|bR|"), ("é  ", trim, "é"), ("", trim, ""), ("   ", trim, ""),
+        ("a\n\n\n", cut, "a|"), ("a\r\n\r\n", cut, "aR|"), ("\n\n", cut, "|"), ("a", cut, "a"), ("a\n", cut, "a|"), ("a\n \n", cut, "a| |"),
+        ("a", last, "a|"), ("a\r\nb", last, "aR|bR|"), ("", last, ""), ("a\n", last, "a|"), ("a \n \n\n  ", all, "a|"), ("a ", all, "a|")]
+    for (text, how, out) in cases { for at in [0u64, text.len() / 2, text.len()] { if at == 0 || at == text.len() || text.byte(at) & 0xC0 != 0x80 { assert tidied(text, how, at) == out } } }
+}
+
+test "tidying up when saving" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        for x in ["a", "b"] { std.sys.Fs.write("/$x", std.bytes.of_str("$x  \n\n\nend"))? }
+        let (e, d) = open_file("/a")?
+        let files = Files {}
+        e.file = files.add_front()
+        e.use_settings(read_settings("trim-trailing-whitespace = true"))
+        let (plugins, clipboard, grammar) = (Plugins.new("/nothing", ""), Clipboard {}, Grammar { dir: "" })
+        // Also in a file that isn't in front, which doesn't have the settings.
+        for k in parse_keys("ix<esc>:o /b<ret>iy<esc>:wa<ret>") { e.key(k); let _ = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
+        plugins.stop()
+        assert lossy(std.sys.Fs.read("/a")?) == "xa\n\n\nend\n" && lossy(std.sys.Fs.read("/b")?) == "yb\n\n\nend\n" && !e.is_modified()
+    }
+}
+
+test "a save that's refused changes nothing, and another name brings its own rules" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/.editorconfig", std.bytes.of_str("[*]\ntrim_trailing_whitespace = true\nend_of_line = crlf\n[*.raw]\ninsert_final_newline = false\n"))?
+        for x in ["a", "b"] { std.sys.Fs.write("/$x", std.bytes.of_str("$x  "))? }
+        let (e, d) = open_file("/a")?
+        let files = Files {}
+        e.file = files.add_front()
+        let (plugins, clipboard, grammar) = (Plugins.new("/nothing", ""), Clipboard {}, Grammar { dir: "" })
+        let (bad, right) = ("", "")
+        for (keys, text, modified, steps) in [(":w /b<ret>", "a  ", false, 1u64), (":w /no/such/x<ret>", "a  ", false, 1), (":w /p/x.raw<ret>", "a", false, 2), (":n<ret>ione  <esc>:w /p/y.c<ret>", "one\r\n", false, 3), (":o /b<ret>", "b  ", false, 1)] {
+            for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
+            if lossy(e.text()) != text || e.is_modified() != modified || e.history.len() != steps { bad.push("$keys: ${lossy(e.text())} ${e.history.len()} ${e.status}; ") }
+        }
+        std.sys.Fs.write("/b", std.bytes.of_str("another")) catch { std.sys.IoError { .. } => {} }
+        for keys in [":w<ret>", ":wa<ret>"] {
+            for k in parse_keys(keys) { e.key(k); let _ = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
+            if lossy(e.text()) != "b  " || e.is_modified() { bad.push("$keys after a change; ") }
+        }
+        right = "${lossy(std.sys.Fs.read("/p/x.raw") catch { std.sys.IoError { .. } => Vec.new<u8>() })} ${lossy(std.sys.Fs.read("/p/y.c") catch { std.sys.IoError { .. } => Vec.new<u8>() })}"
+        plugins.stop()
+        assert bad == "" && right == "a one\r\n"
+    }
+}
+
+test "a file that's moved goes by the rules of its new place" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/.editorconfig", std.bytes.of_str("[*]\nindent_style = space\nindent_size = 3\n"))?
+        std.sys.Fs.write("/a", std.bytes.of_str("a\n"))?
+        let (e, d) = open_file("/a")?
+        let files = Files {}
+        e.file = files.add_front()
+        files.move_to(mut e, mut d, "/p/a", false)
+        assert e.path == "/p/a" && e.indent == "   " && e.tab == 3
+    }
+}

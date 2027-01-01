@@ -2,7 +2,7 @@
 namespace goblin
 
 /// The settings with one value, for these commands. Those for keys and languages are too much for a line.
-const OPTIONS: [str; 12] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable"]
+const OPTIONS: [str; 19] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable", "line-number", "scrolloff", "rulers", "insert-final-newline", "trim-trailing-whitespace", "trim-final-newlines", "editor-config"]
 
 /// What a setting is now, as it's written in the file.
 fn Editor.option(e: Editor, name: str) -> Option<str> {
@@ -17,6 +17,13 @@ fn Editor.option(e: Editor, name: str) -> Option<str> {
         "auto-signature-help" => "${s.auto_signature_help}"
         "display-signature-help-docs" => "${s.display_signature_help_docs}"
         "auto-format" => "${s.auto_format}"
+        "line-number" => if s.relative_numbers { "relative" } else { "absolute" }
+        "scrolloff" => "${s.scrolloff}"
+        "rulers" => { let out = ""; for x in s.rulers { out.push("${if out == "" { "" } else { ", " }}$x") }; "[$out]" }
+        "insert-final-newline" => "${s.insert_final_newline}"
+        "trim-trailing-whitespace" => "${s.trim_trailing_whitespace}"
+        "trim-final-newlines" => "${s.trim_final_newlines}"
+        "editor-config" => "${s.editor_config}"
         "auto-info" => "${s.auto_info}"
         "lsp" | "lsp.enable" => "${s.has_servers}"
         "auto-pairs" => if s.auto_pairs is .Some(.These { all }) { if all.len() == 0 { "false" } else { shown_twins(all) } } else { "true" }
@@ -71,6 +78,7 @@ pub fn Editor.set_option(mut e: Editor, line: str) {
     if tried.problems.len() > 0 { e.complain(tried.problems[0].clone()); return }
     read_more(mut e.settings, text)
     if name == "theme" { e.theme = e.settings.theme.clone() }
+    if name == "editor-config" { e.fit_language() }
     e.get_option(name)
 }
 

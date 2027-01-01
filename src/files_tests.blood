@@ -14,14 +14,14 @@ test "save, refuse what changed outside, recover" {
         keep_recovery(mut e2, mut d2)
         recover(mut e2, mut d2, false)
         assert lossy(e2.text()) == "xone\n" && e2.is_modified()
-        assert save_file(mut e2, mut d2, "/a", false)
+        assert save_file(mut e2, mut d2, "/a", false, Tidying {})
         assert !e2.is_modified() && std.sys.Fs.read_text("/a")? == "xone\n"
 
         std.sys.Fs.write("/a", std.bytes.of_str("someone else's\n"))?
         e2.keys("iy<esc>")
-        assert !save_file(mut e2, mut d2, "/a", false)
+        assert !save_file(mut e2, mut d2, "/a", false, Tidying {})
         assert std.sys.Fs.read_text("/a")? == "someone else's\n"
-        assert save_file(mut e2, mut d2, "/a", true)
+        assert save_file(mut e2, mut d2, "/a", true, Tidying {})
         assert !std.sys.Fs.exists("/.a.goblin-recovery")?
     }
 }
@@ -42,7 +42,7 @@ test "an emptied file is kept for recovery too" {
         e.keys("%d")
         keep_recovery(mut e, mut d)
         assert std.sys.Fs.read_text("/.a.goblin-recovery")? == ""
-        assert save_file(mut e, mut d, "/a", false)
+        assert save_file(mut e, mut d, "/a", false, Tidying {})
         assert !std.sys.Fs.exists("/.a.goblin-recovery")?
     }
 }
@@ -53,12 +53,12 @@ test "recovery files stay with their names" {
         std.sys.Fs.write("/.a.goblin-recovery", std.bytes.of_str("old a\n"))?
         std.sys.Fs.write("/.c.goblin-recovery", std.bytes.of_str("old c\n"))?
         let (e, d) = open_file("/a")?
-        assert save_file(mut e, mut d, "/b", false)
+        assert save_file(mut e, mut d, "/b", false, Tidying {})
         assert !d.leftover && std.sys.Fs.exists("/.a.goblin-recovery")?
         e.keys("ix<esc>")
         keep_recovery(mut e, mut d)
         assert std.sys.Fs.read_text("/.b.goblin-recovery")? == "xa\n"
-        assert save_file(mut e, mut d, "/c", false)
+        assert save_file(mut e, mut d, "/c", false, Tidying {})
         assert d.leftover && !std.sys.Fs.exists("/.b.goblin-recovery")?
         e.keys("iy<esc>")
         keep_recovery(mut e, mut d)

@@ -17,6 +17,7 @@ test "settings by command" {
     // What it says can be typed again.
     let quote = "auto-pairs = { \"'\" = \"'\" }"
     assert set_up_and_told("", ["set $quote"]) == quote
+    assert set_up_and_told("", ["set line-number relative"]) == "line-number = relative" && set_up_and_told("", ["set rulers [80, 100]"]) == "rulers = [80, 100]" && set_up_and_told("rulers = [3]", ["set rulers []"]) == "rulers = []" && set_up_and_told("", ["set scrolloff 999"]) == "scrolloff = 999"
     for bad in ["set auto-format 3", "set auto-format maybe", "set nonsense 1", "set", "toggle theme", "toggle x", "get x", "set theme none", "set keys.normal.x undo", "set word-completion.trigger-length 0", "set auto-format true\nkeys = 3"] { assert set_up_and_told("", [bad.clone()]).starts_with("!") }
     // What was wrong in the file isn't said again, and the rest stays.
     let e = Editor.new([])

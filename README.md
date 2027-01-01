@@ -270,7 +270,8 @@ some of those, files that haven't changed may be listed too.
 ## Settings
 
 They're in `~/.config/goblin/config.toml`. `:config-open` opens it and `:config-reload` reads it again. If something in it
-is wrong, goblin says what and uses the rest. goblin never reads settings from a project's folder.
+is wrong, goblin says what and uses the rest. From a project's folder it only reads `.editorconfig`, which is about indentation
+and saving.
 
 ```toml
 theme = "forest"
@@ -283,6 +284,13 @@ auto-info = true                                    # show what can follow a key
 lsp = { enable = true }                             # start language servers
 auto-signature-help = true                          # show what a function takes while you type its arguments
 display-signature-help-docs = true                  # and what's said about it
+line-number = "absolute"                            # or "relative": counted from the line you're on, but for when you type
+scrolloff = 5                                       # lines and columns to keep on screen around the cursor
+rulers = []                                         # columns to mark, such as [80, 100]
+insert-final-newline = true                         # when saving, end the last line
+trim-trailing-whitespace = false                    # and take out blanks at the ends of lines
+trim-final-newlines = false                         # and empty lines at the end
+editor-config = true                                # do as a project's `.editorconfig` says
 auto-format = false                                 # format files when they're saved, if the language server can
 
 [keys.normal]
@@ -300,6 +308,7 @@ j = { k = "normal_mode" }                           # jk to stop typing
 [language.python]
 indent = 4                                          # or "tab"
 tab-width = 8
+rulers = [88]                                       # only here
 auto-format = true                                  # only here
 files = ["SConstruct"]                              # besides those goblin knows
 auto-pairs = false                                  # only here
@@ -318,6 +327,10 @@ copied from there. goblin names the commands it doesn't have. `command_named` in
 goblin tells a file's language by its name, or `:lang python` sets it. `indent` is for files that aren't indented yet: in
 others goblin goes by what's there. `block-comment-tokens = { start = "/*", end = "*/" }` is for languages without
 comments to the end of the line.
+
+Of `.editorconfig`, goblin takes `indent_style`, `indent_size`, `tab_width`, `end_of_line` for new files,
+`trim_trailing_whitespace` and `insert_final_newline`. They count for more than the settings and what's in the file, as in Helix.
+`:config-reload` reads the one for the file you're in again.
 
 ## Themes
 
