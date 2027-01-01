@@ -331,7 +331,7 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
     }
     if cmd == .Prefix { e.prefix = k.name.clone(); return }
     if cmd == .Nothing {
-        if e.mode == .Insert && k.text != "" { e.insert_text(k.text) }
+        if e.mode == .Insert && k.text != "" { if k.text.len() == 1 && is_closer(k.text.byte(0)) { e.move_back() }; e.insert_text(k.text) }
     } else { e.start(cmd) }
     if e.wait == .None && cmd != .Register { e.count = 0; e.register = "\"" }
 }
@@ -761,14 +761,10 @@ priv fn Editor.append(mut e: Editor) {
     e.each { s, t, r => Range.new(r.from(), s.next_grapheme(t, r.to())) }
 }
 
-priv fn Editor.line_indent(e: Editor, line: u64) -> str {
-    let width = 0u64
-    let at = e.store.line_start(e.root, line)
-    while e.store.char_at(e.root, at) is .Some(c) {
-        if c.code == '\t' { width += e.tab - width % e.tab } else if c.code == ' ' { width += 1 } else { break }
-        at += 1
-    }
-    e.indent.repeat(width / e.indent_width())
+/// The blanks a line starts with.
+fn Editor.line_indent(e: Editor, line: u64) -> str {
+    let start = e.store.line_start(e.root, line)
+    lossy(e.store.slice(e.root, start, first_nonblank(e.store, e.root, line) ?? e.store.line_end(e.root, line)))
 }
 
 /// Moves to the start or end of each cursor's line and inserts. An empty line gets its indent.
@@ -780,6 +776,17 @@ priv fn Editor.insert_at_line(mut e: Editor, start: bool) {
         let at = if start { first_nonblank(s, t, line) ?? s.line_start(t, line) } else { s.line_end(t, line) }
         r.put_cursor(s, t, at, extend)
     }
+    if extend { return }
+    let x = e.indenting()
+    let edits: Vec<Edit> = []
+    for r in e.selection.ranges {
+        let at = r.cursor(e.store, e.root)
+        let line = e.store.line_of(e.root, at)
+        if e.store.line_start(e.root, line) != e.store.line_end(e.root, line) || (edits.len() > 0 && edits[edits.len() - 1].from == at) { continue }
+        let indent = e.indent_of_empty(x, line)
+        if indent != "" { edits.push(Edit { from: at, to: at, text: std.bytes.of_str(indent) }) }
+    }
+    if edits.len() > 0 { e.apply(edits, .None); e.auto_indent = true }
 }
 
 /// How the comment on a line starts if a new one next to it should be one too: its indentation, and the mark.
@@ -806,6 +813,7 @@ priv fn Editor.has_at(e: Editor, at: u64, text: str) -> bool {
 priv fn Editor.open(mut e: Editor, above: bool, go_on: bool) {
     let n = e.n()
     let marks = if go_on { e.marks() } else { Marks {} }
+    let x = e.indenting()
     e.mode = .Insert
     let edits: Vec<Edit> = []
     let ranges: Vec<Range> = []
@@ -813,7 +821,7 @@ priv fn Editor.open(mut e: Editor, above: bool, go_on: bool) {
     let eol = e.eol().clone()
     for r in e.selection.ranges {
         let line = e.store.line_of(e.root, if above { r.from() } else { e.store.prev_grapheme(e.root, r.to()) })
-        let indent = if e.comment_on(marks, line) is .Some((blanks, mark)) { "$blanks$mark " } else { e.line_indent(line) }
+        let indent = if e.comment_on(marks, line) is .Some((blanks, mark)) { "$blanks$mark " } else { e.indent_beside(x, line, above) }
         let first = above && line == 0
         let at = if first { 0 } else { e.store.line_end(e.root, if above { line - 1 } else { line }) }
         let one = if first { "$indent$eol" } else { "$eol$indent" }
@@ -1232,6 +1240,9 @@ priv fn Editor.insert_indent(mut e: Editor) {
     e.apply(edits, .None)
 }
 
+/// Whether these are two brackets that belong together. In Helix this also goes for quotes.
+priv fn is_around(a: u8, b: Option<Char>) -> bool { if b is .Some(c) { (a == '(' && c.code == ')') || (a == '[' && c.code == ']') || (a == '{' && c.code == '}') } else { false } }
+
 priv fn Editor.newline(mut e: Editor) {
     let edits: Vec<Edit> = []
     let ranges: Vec<Range> = []
@@ -1240,6 +1251,7 @@ priv fn Editor.newline(mut e: Editor) {
     let last_at = 0u64
     let eol = e.eol().clone()
     let marks = e.marks()
+    let x = e.indenting()
     for r in e.selection.ranges {
         let at = r.cursor(e.store, e.root)
         let line = e.store.line_of(e.root, at)
@@ -1251,15 +1263,23 @@ priv fn Editor.newline(mut e: Editor) {
         if blank { from = start } else {
             while from > std.num.max(start, last_at) && (e.store.byte(e.root, from - 1) == ' ' || e.store.byte(e.root, from - 1) == '\t') { from -= 1 }
         }
+        let goes_on = false
         let text = if blank { eol.clone() }
             // In the mark itself it isn't a comment yet, though Helix takes it for one.
-            else if e.comment_on(marks, line) is .Some((blanks, mark)) && at >= start + blanks.len() + mark.len() { "$eol$blanks$mark " }
-            else { "$eol${e.line_indent(line)}" }
+            else if e.comment_on(marks, line) is .Some((blanks, mark)) && at >= start + blanks.len() + mark.len() { goes_on = true; "$eol$blanks$mark " }
+            else { "$eol${e.indent_after(x, line, at)}" }
+        // Between two brackets there's a line for the cursor, and one for the second of them.
+        let inner = text.len()
+        if !blank && !goes_on && at > 0 && is_around(e.store.byte(e.root, at - 1), e.store.char_at(e.root, at)) {
+            let middle = if x.is_flat(lossy(e.store.slice(e.root, start, at))) { text.clone() } else { "$text${e.indent}" }
+            inner = middle.len()
+            text = "$middle$text"
+        }
         let to = if blank { start } else { at }
         last_at = at
-        let head = r.head + shift_in + text.len() - shift_out - (to - from)
+        let head = r.head + shift_in + inner - shift_out - (to - from)
         // The blanks that go may include the anchor.
-        let anchor = if at > r.anchor { std.num.min(r.anchor, if blank { r.anchor } else { from }) + shift_in - shift_out } else { r.anchor + shift_in + text.len() - shift_out - (to - from) }
+        let anchor = if at > r.anchor { std.num.min(r.anchor, if blank { r.anchor } else { from }) + shift_in - shift_out } else { r.anchor + shift_in + inner - shift_out - (to - from) }
         ranges.push(Range.new(anchor, head))
         shift_in += text.len()
         shift_out += to - from

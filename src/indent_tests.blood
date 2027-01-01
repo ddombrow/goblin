@@ -1,0 +1,133 @@
+namespace goblin
+
+/// `text` in a file called `name` after `keys`, pressed with the cursor at the last `|` in it.
+priv fn typed_in(name: str, text: str, keys: str) -> str {
+    let at = text.rfind("|") ?? 0
+    let e = Editor.new(std.bytes.of_str("${text[0..at]}${text[at + 1..text.len()]}"))
+    e.path = name.clone()
+    e.fit_language()
+    e.select([Range.point(at)], 0)
+    e.keys(keys)
+    lossy(e.text())
+}
+
+/// What's before a new line in `name` after `text`.
+priv fn next_in(name: str, text: str) -> str {
+    let out = typed_in(name, "$text|", "i<ret>x<esc>")
+    out[text.len() + 1..out.len() - 1].clone()
+}
+
+test "indentation after brackets" {
+    assert next_in("a.c", "  if (x) {") == "    " && next_in("a.go", "\tfoo(") == "\t\t" && next_in("a.rs", "let x = [") == "    "
+    // More on one line are still one level, and what's closed again is none.
+    assert next_in("a.js", "foo({") == "  " && next_in("a.js", "  foo({a: [1]});") == "  "
+    assert next_in("a.js", "} else {") == "  " && next_in("a.js", "  }, 1);") == "  "
+    // What a line closes may have been opened further up.
+    assert next_in("a.rs", "    foo(a,\n        b);") == "    " && next_in("a.rs", "fn f(a: u8,\n     b: u8) {") == "    "
+    // Not those in strings and comments, nor after a lifetime.
+    assert next_in("a.rs", "let a = \"(\";") == "" && next_in("a.rs", "let a = '('; // {") == "" && next_in("a.rs", "fn f<'a>(x: &'a str) {") == "    "
+    assert next_in("a.c", "  a(); /* { */") == "  " && next_in("a.py", "x = '''(") == "" && next_in("a.sh", "echo $${#a} {") == "  "
+    // In prose they mean nothing.
+    assert next_in("a.md", "  one (two") == "  " && next_in("a.txt", "one (two") == ""
+}
+
+test "indentation between and before brackets" {
+    assert typed_in("a.rs", "    fn f() {|}", "i<ret>x<esc>") == "    fn f() {\n        x\n    }"
+    assert typed_in("a.txt", "(|)", "i<ret>x<esc>") == "(\n  x\n)" || typed_in("a.txt", "(|)", "i<ret>x<esc>") == "(\n\tx\n)"
+    assert typed_in("a.rs", "foo(a|)", "i<ret><esc>") == "foo(a\n)" && typed_in("a.rs", "  foo(\n        a|)", "i<ret>x<esc>").ends_with("a\n  x)")
+    assert typed_in("a.rs", "{| x }", "i<ret>y<esc>") == "{\n    y x }"
+    // Each cursor by itself.
+    assert typed_in("a.rs", "|f{}\n    g{}\n", "%s\\{<ret>a<ret>x<esc>") == "f{\n    x\n}\n    g{\n        x\n    }\n"
+}
+
+test "opening lines in blocks" {
+    let text = "fn f() {\n    a\n}\n"
+    assert typed_in("a.rs", "|$text", "ox<esc>") == "fn f() {\n    x\n    a\n}\n"
+    assert typed_in("a.rs", "fn f() {\n    a\n|}\n", "Ox<esc>") == "fn f() {\n    a\n    x\n}\n"
+    assert typed_in("a.rs", "fn f() {\n    |a\n}\n", "xcb<esc>") == "fn f() {\n    b\n}\n"
+    // An empty line doesn't say how far in it is.
+    for keys in ["ox<esc>", "Ox<esc>"] { assert typed_in("a.rs", "fn f() {\n    a;\n|\n}\n", keys).contains("\n    x\n") }
+    for keys in ["Ax<esc>", "Ix<esc>"] { assert typed_in("a.rs", "fn f() {\n|\n}\n", keys) == "fn f() {\n    x\n}\n" }
+    // Nothing is left behind, and it's one step to undo.
+    assert typed_in("a.rs", "fn f() {\n|\n}\n", "A<esc>") == "fn f() {\n\n}\n" && typed_in("a.rs", "fn f() {\n|\n}\n", "Ax<esc>u") == "fn f() {\n\n}\n"
+}
+
+test "indentation in Python and YAML" {
+    assert next_in("a.py", "if x:") == "    " && next_in("a.py", "def f(a,\n      b):  # why") == "    " && next_in("a.py", "    x = a[1:2]") == "    "
+    assert next_in("a.py", "    return 1") == "" && next_in("a.py", "        pass") == "    " && next_in("a.py", "    returned = 1") == "    "
+    assert next_in("a.py", "    return foo(") == "        " && next_in("a.py", "    return foo(\n        1)") == ""
+    assert next_in("a.py", "    \"\"\"One: it's:") == "    "
+    assert next_in("a.yaml", "a:") == "  " && next_in("a.yaml", "a: 1") == "" && next_in("a.yaml", "- a:") == "    " && next_in("a.yaml", "a: |") == "  "
+    assert next_in("a.yaml", "a: it's (1") == ""
+}
+
+test "indentation where brackets are left out" {
+    assert next_in("a.c", "if (x)") == "  " && next_in("a.c", "  else") == "    " && next_in("a.c", "if (a &&\n    b)") == "    " && next_in("a.c", "} while (x)") == ""
+    // Back again after the one statement, also out of several.
+    assert next_in("a.c", "if (x)\n  y();") == "" && next_in("a.c", "for (;;)\n  if (x)\n    y();") == "" && next_in("a.js", "if (x)\n  y()") == ""
+    assert next_in("a.c", "if (x) {\n  y();") == "  " && next_in("a.c", "  foo(x)") == "  "
+    assert next_in("a.rs", "let x =") == "    " && next_in("a.rs", "let x =\n    foo") == "    " && next_in("a.rs", "let x =\n    foo;") == "" && next_in("a.rs", "if a ==") == ""
+    assert next_in("a.js", "const f = x =>") == "  " && next_in("a.go", "\tcase 1:") == "\t\t" && next_in("a.go", "\tx := a[1:]") == "\t"
+}
+
+test "indentation that stays as it is" {
+    // One that has its statement already, whatever that ends with.
+    assert next_in("a.ts", "  if (a) b(c)") == "  " && next_in("a.ts", "  for (const a of b()) c(a)") == "  " && next_in("a.ts", "if (a(b))") == "  "
+    assert next_in("a.ts", "if (a(b) &&\n  c) d(e)") == "" && next_in("a.ts", "if (a(\n  b) && c)") == "  "
+    // At no whole level, or in a comment of several lines.
+    assert next_in("a.py", "def f(a,\n      b,") == "      " && next_in("a.c", "/**\n * one (two") == " "
+    assert next_in("a.go", "\tswitch x {") == "\t" && typed_in("a.go", "\tselect {|}", "i<ret>case<esc>") == "\tselect {\n\tcase\n\t}"
+    assert next_in("a.rs", "where") == "    "
+}
+
+test "indentation in tags and by words" {
+    assert next_in("a.tsx", "  <div a={() => 1}>") == "    " && next_in("a.tsx", "<A b />") == "" && next_in("a.tsx", "let x: Array<string>") == "" && next_in("a.tsx", "  <div") == "    "
+    assert next_in("a.html", "<br>") == "" && next_in("a.html", "<p>x</p>") == "" && next_in("a.html", "<ul>") == "  "
+    assert typed_in("a.html", "<p>|</p>", "i<ret>x<esc>") == "<p>\nx</p>"
+    assert next_in("a.goblish", "let f x =") == "    " && next_in("a.goblish", "match x with") == "" && next_in("a.goblish", "| A ->") == "    "
+    assert next_in("a.lua", "if x then") == "  " && next_in("a.lua", "local f = function(a)") == "  " && next_in("a.sh", "for x in y; do") == "  "
+    assert next_in("a.rb", "def f") == "  " && next_in("a.rb", "a.each do |x|") == "  " && next_in("a.rb", "  x = 1") == "  "
+}
+
+test "typing a closing bracket on a line of its own" {
+    assert typed_in("a.rs", "|", "ifn f() {<ret>if x {<ret>y();<ret>}<ret>}<esc>") == "fn f() {\n    if x {\n        y();\n    }\n}"
+    assert typed_in("a.go", "\tfoo(|", "i<ret>1,<ret>)<esc>") == "\tfoo(\n\t\t1,\n\t)"
+    // Not after something else, nor further in, nor where it closes nothing or is prose.
+    assert typed_in("a.rs", "f(\n    a|", "i)<esc>") == "f(\n    a)" && typed_in("a.rs", "    f(\n|", "i)<esc>") == "    f(\n)"
+    assert typed_in("a.rs", "a\n    |", "i}<esc>") == "a\n    }" && typed_in("a.md", "(\n    |", "i)<esc>") == "(\n    )"
+    // It's one step to undo, and `.` does it again.
+    assert typed_in("a.rs", "f{\n    |", "i}<esc>u") == "f{\n    "
+    assert typed_in("a.rs", "f{\n    \ng{\n    |", "A}<esc>2k.") == "f{\n}\ng{\n}"
+}
+
+test "indentation in a comment between brackets" {
+    assert typed_in("a.rs", "// foo(|)", "i<ret>x<esc>") == "// foo(\n// x)"
+}
+
+test "indentation with tabs and spaces mixed" {
+    // The tab is four wide in Rust here, and goblin goes by what it looks like.
+    assert typed_in("a.rs", "\t\tf {\n    |", "i}<esc>") == "\t\tf {\n    }" && typed_in("a.rs", "    f {\n\t\t|", "i}<esc>") == "    f {\n    }"
+    assert next_in("a.c", "    if (x)\n\t\t\t\ty();") == "    "
+}
+
+test "indentation after one statement on several lines" {
+    assert next_in("a.rs", "let x =\n    foo(\n        1,\n    );") == "" && next_in("a.c", "if (x)\n    foo(\n        a\n    );") == ""
+    assert next_in("a.c", "if (a)\n    if (b) {\n        c();\n    }") == "" && next_in("a.c", "if (a &&\n    b)\n    c();") == ""
+    assert next_in("a.c", "if (a) {\n    b();\n} else if (c)") == "    "
+    // An arm of a `match`, and not what's only an argument.
+    assert next_in("a.rs", "match v {\n    Some(v) =>\n        foo(),") == "    " && next_in("a.rs", "match v {\n    Some(v) =>\n        foo(\n            1,\n        ),") == "    "
+    assert next_in("a.rs", "foo(\n    a,") == "    "
+}
+
+test "indentation after text with a backslash at its end" {
+    assert next_in("a.go", "if s == `\\` {") == "\t" && next_in("a.toml", "a = ['\\', [") == "  " && next_in("a.sh", "a '\\' {") == "  " && next_in("a.rs", "f(r\"\\\", {") == "    "
+    assert next_in("a.js", "a(`\\`(`, b)") == "" && next_in("a.py", "f('\\'(')") == ""
+}
+
+test "indentation after tags in capitals" { assert next_in("a.html", "<BR>") == "" && next_in("a.html", "<IMG src=x>") == "" && next_in("a.html", "<UL>") == "  " }
+
+test "indentation after raw strings in Rust" {
+    assert next_in("a.rs", "f(r#\"a \"b\" (\"#, {") == "    " && next_in("a.rs", "f(br##\"a \"# (\"##);") == "" && next_in("a.rs", "let a = r#\"{\"#;") == ""
+    // One that goes on over more lines, a name that ends with an `r`, and a name that's only written like that.
+    assert next_in("a.rs", "let a = r#\"one \" {") == "" && next_in("a.rs", "for\"{\" (") == "    " && next_in("a.rs", "r#type(") == "    "
+}

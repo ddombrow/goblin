@@ -32,6 +32,11 @@ Selections, motions, jumps, editing, search, match mode, macros, registers, undo
 checked against Helix's own integration tests. `space ?` lists every command and its keys. The mouse isn't there
 yet. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
+A new line goes in by a level after an open bracket, and after what else starts a block in a language, such as `:` in Python or
+`if (x)` in C. `Enter` between two brackets gives them a line each, and a closing one typed first on a line moves back to where
+its block starts. goblin goes by the lines above for this, where Helix goes by the syntax tree, so it also works in languages
+without colours, and it never lines anything up with a bracket.
+
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
 `:o` keeps the other files open, and `goblin A B` opens several. `gn` and `gp` go to the next and the one before, `ga` to
