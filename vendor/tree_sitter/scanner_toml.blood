@@ -1,0 +1,38 @@
+namespace tree_sitter
+
+// ---- tree-sitter-toml external scanner (port of src/scanner.c) ----
+//
+// Added by goblin. The functions have the same order as there, so the two can be compared.
+
+priv const TM_LINE_ENDING_OR_EOF: u16 = 0
+priv const TM_BASIC_CONTENT: u16 = 1
+priv const TM_BASIC_END: u16 = 2
+priv const TM_LITERAL_CONTENT: u16 = 3
+priv const TM_LITERAL_END: u16 = 4
+
+/// One or two quotes in a string that needs three to end it are part of it, and so is the first of more than three.
+priv fn tm_multiline_string_end(mask: u32, mut lex: ExtLexer, src: [u8], quote: u32, content: u16, end: u16) -> bool {
+    if !bl_has(mask, end) || lex.lookahead != quote { return false }
+    ext_advance(mut lex, src, false)
+    ext_mark_end(mut lex)
+    lex.result_symbol = content
+    if lex.lookahead != quote { return true }
+    ext_advance(mut lex, src, false)
+    if lex.lookahead != quote { ext_mark_end(mut lex); return true }
+    ext_advance(mut lex, src, false)
+    if lex.lookahead != quote { ext_mark_end(mut lex); lex.result_symbol = end }
+    true
+}
+
+priv fn toml_scan(lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if tm_multiline_string_end(mask, mut lex, src, '"', TM_BASIC_CONTENT, TM_BASIC_END) { return true }
+    if tm_multiline_string_end(mask, mut lex, src, '\'', TM_LITERAL_CONTENT, TM_LITERAL_END) { return true }
+    if !bl_has(mask, TM_LINE_ENDING_OR_EOF) { return false }
+    lex.result_symbol = TM_LINE_ENDING_OR_EOF
+    while lex.lookahead == ' ' || lex.lookahead == '\t' { ext_advance(mut lex, src, true) }
+    if lex.lookahead == 0 || lex.lookahead == '\n' { return true }
+    if lex.lookahead != '\r' { return false }
+    ext_advance(mut lex, src, true)
+    lex.lookahead == '\n'
+}

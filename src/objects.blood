@@ -82,7 +82,7 @@ pub fn Syntax.known(mut x: Syntax, e: Editor) -> Known {
             let found: Vec<(u64, u64, u64)> = []
             for c in captures {
                 let from = p.from + c.node.start_byte.to_u64()
-                let to = p.from + c.node.end_byte.to_u64()
+                let to = std.num.min(p.from + c.node.end_byte.to_u64(), x.text.len() - x.added)
                 let is_new = true
                 for k in 0..found.len() { if found[k].0 == c.capture.index() { found[k] = (found[k].0, std.num.min(found[k].1, from), std.num.max(found[k].2, to)); is_new = false } }
                 if is_new { found.push((c.capture.index(), from, to)) }

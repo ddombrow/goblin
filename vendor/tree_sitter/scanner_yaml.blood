@@ -1,0 +1,809 @@
+namespace tree_sitter
+
+// ---- tree-sitter-yaml external scanner (port of src/scanner.cc) ----
+//
+// Added by goblin. The functions have the same names and order as there, so the two can be compared. Most tokens come in up
+// to three kinds, by where they are: further on in the same line (R), on a new line that's indented more than the block
+// (BR), or on one with just its indentation (B). Those have consecutive numbers, and only the first is named here.
+
+priv const YM_END_OF_FILE: u16 = 0
+priv const YM_S_DIR_YML_BGN: u16 = 1
+priv const YM_R_DIR_YML_VER: u16 = 2
+priv const YM_S_DIR_TAG_BGN: u16 = 3
+priv const YM_R_DIR_TAG_HDL: u16 = 4
+priv const YM_R_DIR_TAG_PFX: u16 = 5
+priv const YM_S_DIR_RSV_BGN: u16 = 6
+priv const YM_R_DIR_RSV_PRM: u16 = 7
+priv const YM_S_DRS_END: u16 = 8
+priv const YM_S_DOC_END: u16 = 9
+priv const YM_R_BLK_SEQ_BGN: u16 = 10
+priv const YM_R_BLK_KEY_BGN: u16 = 13
+priv const YM_R_BLK_VAL_BGN: u16 = 16
+priv const YM_R_BLK_IMP_BGN: u16 = 19
+priv const YM_R_BLK_LIT_BGN: u16 = 20
+priv const YM_R_BLK_FLD_BGN: u16 = 22
+priv const YM_BR_BLK_STR_CTN: u16 = 24
+priv const YM_R_FLW_SEQ_BGN: u16 = 25
+priv const YM_R_FLW_SEQ_END: u16 = 28
+priv const YM_R_FLW_MAP_BGN: u16 = 30
+priv const YM_R_FLW_MAP_END: u16 = 33
+priv const YM_R_FLW_SEP_BGN: u16 = 35
+priv const YM_R_FLW_KEY_BGN: u16 = 37
+priv const YM_R_FLW_JSV_BGN: u16 = 39
+priv const YM_R_FLW_NJV_BGN: u16 = 41
+priv const YM_R_DQT_STR_BGN: u16 = 43
+priv const YM_R_DQT_STR_CTN: u16 = 46
+priv const YM_R_DQT_ESC_NWL: u16 = 48
+priv const YM_R_DQT_ESC_SEQ: u16 = 50
+priv const YM_R_DQT_STR_END: u16 = 52
+priv const YM_R_SQT_STR_BGN: u16 = 54
+priv const YM_R_SQT_STR_CTN: u16 = 57
+priv const YM_R_SQT_ESC_SQT: u16 = 59
+priv const YM_R_SQT_STR_END: u16 = 61
+priv const YM_R_SGL_PLN_NUL_BLK: u16 = 63
+priv const YM_R_SGL_PLN_BOL_BLK: u16 = 68
+priv const YM_R_SGL_PLN_INT_BLK: u16 = 73
+priv const YM_R_SGL_PLN_FLT_BLK: u16 = 78
+priv const YM_R_SGL_PLN_STR_BLK: u16 = 83
+priv const YM_R_SGL_PLN_STR_FLW: u16 = 86
+priv const YM_R_MTL_PLN_STR_BLK: u16 = 88
+priv const YM_R_MTL_PLN_STR_FLW: u16 = 90
+priv const YM_R_TAG: u16 = 92
+priv const YM_R_ACR_BGN: u16 = 95
+priv const YM_R_ACR_CTN: u16 = 98
+priv const YM_R_ALS_BGN: u16 = 99
+priv const YM_R_ALS_CTN: u16 = 102
+priv const YM_BL: u16 = 103
+priv const YM_COMMENT: u16 = 104
+
+/// What the indentation on the stack is of.
+priv const YM_MAP: u8 = 109
+priv const YM_SEQ: u8 = 113
+priv const YM_STR: u8 = 115
+/// The state has five bytes, and then two for each level of indentation.
+priv const YM_MAX_STATE: u64 = 1024
+priv const YM_NONE: u16 = 65535
+
+/// What a value without quotes is, if nothing more follows.
+@derive(Copy, Eq)
+priv enum YamlKind { Str, Int, Null, Bool, Float }
+
+@derive(Copy, Eq)
+priv enum YamlStep { Went, Stopped, Failed }
+
+priv struct Yaml {
+    /// A bit for each token that can be here.
+    valid: (u64, u64),
+    /// Where the last token ended, and where the last possible key was and if there was a tab before it.
+    row: i32,
+    col: i32,
+    key_row: i32,
+    key_col: i32,
+    key_tab: bool,
+    /// Pairs of a type and an indentation.
+    levels: Vec<(u8, i32)>,
+    end_row: i32,
+    end_col: i32,
+    cur_row: i32,
+    cur_col: i32,
+    cur: u32,
+    schema: i32,
+    kind: YamlKind,
+    /// Which kind of token there can be here: 0 for R, 1 for BR, 2 for B, else 3.
+    place: u16,
+}
+
+/// C keeps numbers in a `char`, so they go from -128 to 127.
+@inline
+priv fn ym_number(b: u8) -> i32 { if b >= 128 { b.to_i32() - 256 } else { b.to_i32() } }
+
+@inline
+priv fn ym_byte(n: i32) -> u8 { (n & 0xFF).to_u8() }
+
+priv fn ym_store(y: Yaml, mut state: Vec<u8>) {
+    state.clear()
+    state.push(ym_byte(y.row))
+    state.push(ym_byte(y.col))
+    state.push(ym_byte(y.key_row))
+    state.push(ym_byte(y.key_col))
+    state.push(if y.key_tab { 1 } else { 0 })
+    for (kind, width) in y.levels {
+        if state.len() + 2 > YM_MAX_STATE { break }
+        state.push(kind)
+        state.push(ym_byte(width))
+    }
+}
+
+priv fn ym_adv(mut y: Yaml, mut lex: ExtLexer, src: [u8]) {
+    y.cur_col += 1
+    y.cur = lex.lookahead
+    ext_advance(mut lex, src, false)
+}
+
+priv fn ym_adv_nwl(mut y: Yaml, mut lex: ExtLexer, src: [u8]) {
+    y.cur_row += 1
+    y.cur_col = 0
+    y.cur = lex.lookahead
+    ext_advance(mut lex, src, false)
+}
+
+priv fn ym_mark(mut y: Yaml, mut lex: ExtLexer) {
+    y.end_row = y.cur_row
+    y.end_col = y.cur_col
+    ext_mark_end(mut lex)
+}
+
+/// This is the token, up to the mark.
+priv fn ym_ret(mut y: Yaml, mut lex: ExtLexer, symbol: u16) -> bool {
+    y.row = y.end_row
+    y.col = y.end_col
+    lex.result_symbol = symbol
+    true
+}
+
+priv fn ym_mark_ret(mut y: Yaml, mut lex: ExtLexer, symbol: u16) -> bool {
+    ym_mark(mut y, mut lex)
+    ym_ret(mut y, mut lex, symbol)
+}
+
+/// A token of one character.
+priv fn ym_one(mut y: Yaml, mut lex: ExtLexer, src: [u8], symbol: u16) -> bool {
+    ym_adv(mut y, mut lex, src)
+    ym_mark_ret(mut y, mut lex, symbol)
+}
+
+/// Ends a block. Not if there isn't one, which can happen after an error.
+priv fn ym_pop(mut y: Yaml, mut lex: ExtLexer) -> bool {
+    if y.levels.len() == 0 { return false }
+    y.levels.truncate(y.levels.len() - 1)
+    ym_ret(mut y, mut lex, YM_BL)
+}
+
+@inline
+priv fn ym_indent(y: Yaml) -> i32 { if y.levels.len() == 0 { -1 } else { y.levels[y.levels.len() - 1].1 } }
+
+@inline
+priv fn ym_vld(y: Yaml, symbol: u16) -> bool { let n = symbol.to_u64(); if n < 64 { (y.valid.0 >> n) & 1 != 0 } else { (y.valid.1 >> (n - 64)) & 1 != 0 } }
+
+/// The one of the `kinds` tokens from `first` on that's for this place, or `YM_NONE` if it can't be here.
+@inline
+priv fn ym_here(y: Yaml, first: u16, kinds: u16) -> u16 { if y.place < kinds && ym_vld(y, first + y.place) { first + y.place } else { YM_NONE } }
+
+@inline
+priv fn ym_is_wsp(c: u32) -> bool { c == ' ' || c == '\t' }
+
+@inline
+priv fn ym_is_nwl(c: u32) -> bool { c == '\r' || c == '\n' }
+
+@inline
+priv fn ym_is_wht(c: u32) -> bool { ym_is_wsp(c) || ym_is_nwl(c) || c == 0 }
+
+@inline
+priv fn ym_is_hex(c: u32) -> bool { is_c_wdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+@inline
+priv fn ym_is_word(c: u32) -> bool { c == '-' || is_c_wdigit(c) || is_c_walpha(c) }
+
+@inline
+priv fn ym_is_json(c: u32) -> bool { c == 9 || c >= 0x20 }
+
+@inline
+priv fn ym_is_char(c: u32) -> bool {
+    (c >= 0x21 && c <= 0x7E) || c == 0x85 || (c >= 0xA0 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFEFE) || (c >= 0xFF00 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0x10FFFF)
+}
+
+priv fn ym_is_indicator(c: u32) -> bool {
+    match c { '-' | '?' | ':' | ',' | '[' | ']' | '{' | '}' | '#' | '&' | '*' | '!' | '|' | '>' | '\'' | '"' | '%' | '@' | '`' => true, _ => false }
+}
+
+@inline
+priv fn ym_is_flow(c: u32) -> bool { c == ',' || c == '[' || c == ']' || c == '{' || c == '}' }
+
+@inline
+priv fn ym_is_safe(c: u32, in_flow: bool) -> bool { ym_is_char(c) && !(in_flow && ym_is_flow(c)) }
+
+@inline
+priv fn ym_is_tag(c: u32) -> bool {
+    ym_is_word(c) || match c { '#' | ';' | '/' | '?' | ':' | '@' | '&' | '=' | '+' | '$' | '_' | '.' | '~' | '*' | '\'' | '(' | ')' => true, _ => false }
+}
+
+@inline
+priv fn ym_is_uri(c: u32) -> bool { ym_is_tag(c) || c == ',' || c == '!' || c == '[' || c == ']' }
+
+priv fn ym_uri_esc(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> YamlStep {
+    if lex.lookahead != '%' { return .Stopped }
+    ym_mark(mut y, mut lex)
+    ym_adv(mut y, mut lex, src)
+    for _ in 0..2u64 {
+        if !ym_is_hex(lex.lookahead) { return .Failed }
+        ym_adv(mut y, mut lex, src)
+    }
+    .Went
+}
+
+priv fn ym_uri_char(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> YamlStep {
+    if ym_is_uri(lex.lookahead) { ym_adv(mut y, mut lex, src); return .Went }
+    ym_uri_esc(mut y, mut lex, src)
+}
+
+priv fn ym_tag_char(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> YamlStep {
+    if ym_is_tag(lex.lookahead) { ym_adv(mut y, mut lex, src); return .Went }
+    ym_uri_esc(mut y, mut lex, src)
+}
+
+/// Goes over as much of `word` as is there.
+priv fn ym_word(mut y: Yaml, mut lex: ExtLexer, src: [u8], word: str) -> bool {
+    for b in std.bytes.of_str(word) {
+        if lex.lookahead != b.to_u32() { return false }
+        ym_adv(mut y, mut lex, src)
+    }
+    true
+}
+
+priv fn ym_dir_bgn(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    ym_adv(mut y, mut lex, src)
+    if lex.lookahead == 'Y' {
+        if ym_word(mut y, mut lex, src, "YAML") && ym_is_wht(lex.lookahead) { return ym_mark_ret(mut y, mut lex, YM_S_DIR_YML_BGN) }
+    } else if lex.lookahead == 'T' {
+        if ym_word(mut y, mut lex, src, "TAG") && ym_is_wht(lex.lookahead) { return ym_mark_ret(mut y, mut lex, YM_S_DIR_TAG_BGN) }
+    }
+    while ym_is_char(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+    y.cur_col > 1 && ym_is_wht(lex.lookahead) && ym_mark_ret(mut y, mut lex, YM_S_DIR_RSV_BGN)
+}
+
+priv fn ym_dir_yml_ver(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    if !is_c_wdigit(lex.lookahead) { return false }
+    while is_c_wdigit(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+    if lex.lookahead != '.' { return false }
+    ym_adv(mut y, mut lex, src)
+    if !is_c_wdigit(lex.lookahead) { return false }
+    while is_c_wdigit(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+    ym_mark_ret(mut y, mut lex, YM_R_DIR_YML_VER)
+}
+
+priv fn ym_tag_hdl_tal(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    if lex.lookahead == '!' { ym_adv(mut y, mut lex, src); return true }
+    if !ym_is_word(lex.lookahead) { return true }
+    while ym_is_word(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+    if lex.lookahead == '!' { ym_adv(mut y, mut lex, src); return true }
+    false
+}
+
+priv fn ym_dir_tag_hdl(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    if lex.lookahead != '!' { return false }
+    ym_adv(mut y, mut lex, src)
+    ym_tag_hdl_tal(mut y, mut lex, src) && ym_mark_ret(mut y, mut lex, YM_R_DIR_TAG_HDL)
+}
+
+priv fn ym_dir_tag_pfx(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    if lex.lookahead == '!' { ym_adv(mut y, mut lex, src) } else if ym_tag_char(mut y, mut lex, src) != .Went { return false }
+    while true {
+        match ym_uri_char(mut y, mut lex, src) {
+            .Went => {}
+            .Stopped => return ym_mark_ret(mut y, mut lex, YM_R_DIR_TAG_PFX)
+            .Failed => return ym_ret(mut y, mut lex, YM_R_DIR_TAG_PFX)
+        }
+    }
+    false
+}
+
+priv fn ym_dir_rsv_prm(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    if !ym_is_char(lex.lookahead) { return false }
+    while ym_is_char(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+    ym_mark_ret(mut y, mut lex, YM_R_DIR_RSV_PRM)
+}
+
+priv fn ym_tag(mut y: Yaml, mut lex: ExtLexer, src: [u8], symbol: u16) -> bool {
+    ym_adv(mut y, mut lex, src)
+    if ym_is_wht(lex.lookahead) { return ym_mark_ret(mut y, mut lex, symbol) }
+    if lex.lookahead == '<' {
+        ym_adv(mut y, mut lex, src)
+        if ym_uri_char(mut y, mut lex, src) != .Went { return false }
+        while true {
+            match ym_uri_char(mut y, mut lex, src) {
+                .Went => {}
+                .Stopped => return lex.lookahead == '>' && ym_one(mut y, mut lex, src, symbol)
+                .Failed => return false
+            }
+        }
+    }
+    if ym_tag_hdl_tal(mut y, mut lex, src) && ym_tag_char(mut y, mut lex, src) != .Went { return false }
+    while true {
+        match ym_tag_char(mut y, mut lex, src) {
+            .Went => {}
+            .Stopped => return ym_mark_ret(mut y, mut lex, symbol)
+            .Failed => return ym_ret(mut y, mut lex, symbol)
+        }
+    }
+    false
+}
+
+/// The `&` or `*` before a name.
+priv fn ym_name_bgn(mut y: Yaml, mut lex: ExtLexer, src: [u8], symbol: u16) -> bool {
+    ym_adv(mut y, mut lex, src)
+    ym_is_safe(lex.lookahead, true) && ym_mark_ret(mut y, mut lex, symbol)
+}
+
+priv fn ym_name_ctn(mut y: Yaml, mut lex: ExtLexer, src: [u8], symbol: u16) -> bool {
+    while ym_is_safe(lex.lookahead, true) { ym_adv(mut y, mut lex, src) }
+    ym_mark_ret(mut y, mut lex, symbol)
+}
+
+priv fn ym_dqt_esc_seq(mut y: Yaml, mut lex: ExtLexer, src: [u8], symbol: u16) -> bool {
+    let digits = match lex.lookahead {
+        '0' | 'a' | 'b' | 't' | '\t' | 'n' | 'v' | 'r' | 'e' | ' ' | '"' | '/' | '\\' | 'N' | '_' | 'L' | 'P' => 0u64
+        'U' => 8
+        'u' => 4
+        'x' => 2
+        _ => return false
+    }
+    ym_adv(mut y, mut lex, src)
+    for _ in 0..digits {
+        if !ym_is_hex(lex.lookahead) { return false }
+        ym_adv(mut y, mut lex, src)
+    }
+    ym_mark_ret(mut y, mut lex, symbol)
+}
+
+/// The text of a string in quotes; `escape` is `\` or 0.
+priv fn ym_quoted(mut y: Yaml, mut lex: ExtLexer, src: [u8], quote: u32, escape: u32, symbol: u16) -> bool {
+    let first = lex.lookahead
+    if !ym_is_json(first) || first == quote || first == escape { return false }
+    if y.cur_col == 0 && ym_drs_doc_end(mut y, mut lex, src) { return ym_mark_ret(mut y, mut lex, if y.cur == '-' { YM_S_DRS_END } else { YM_S_DOC_END }) }
+    ym_adv(mut y, mut lex, src)
+    while ym_is_json(lex.lookahead) && lex.lookahead != quote && lex.lookahead != escape { ym_adv(mut y, mut lex, src) }
+    ym_mark_ret(mut y, mut lex, symbol)
+}
+
+priv fn ym_blk_str_bgn(mut y: Yaml, mut lex: ExtLexer, src: [u8], symbol: u16) -> bool {
+    ym_adv(mut y, mut lex, src)
+    let current = ym_indent(y)
+    let indent: i32 = -1
+    if lex.lookahead >= '1' && lex.lookahead <= '9' {
+        indent = lex.lookahead.to_i32() - 49
+        ym_adv(mut y, mut lex, src)
+        if lex.lookahead == '+' || lex.lookahead == '-' { ym_adv(mut y, mut lex, src) }
+    } else if lex.lookahead == '+' || lex.lookahead == '-' {
+        ym_adv(mut y, mut lex, src)
+        if lex.lookahead >= '1' && lex.lookahead <= '9' {
+            indent = lex.lookahead.to_i32() - 49
+            ym_adv(mut y, mut lex, src)
+        }
+    }
+    if !ym_is_wht(lex.lookahead) { return false }
+    ym_mark(mut y, mut lex)
+    if indent != -1 { indent += current } else {
+        indent = current
+        while ym_is_wsp(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+        if lex.lookahead == '#' { while !ym_is_nwl(lex.lookahead) && lex.lookahead != 0 { ym_adv(mut y, mut lex, src) } }
+        if ym_is_nwl(lex.lookahead) { ym_adv_nwl(mut y, mut lex, src) }
+        while lex.lookahead != 0 {
+            if lex.lookahead == ' ' { ym_adv(mut y, mut lex, src) } else if ym_is_nwl(lex.lookahead) {
+                if y.cur_col - 1 < indent { break }
+                indent = y.cur_col - 1
+                ym_adv_nwl(mut y, mut lex, src)
+            } else {
+                indent = std.num.max(indent, y.cur_col - 1)
+                break
+            }
+        }
+    }
+    y.levels.push((YM_STR, indent))
+    ym_ret(mut y, mut lex, symbol)
+}
+
+priv fn ym_blk_str_cnt(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    if !ym_is_char(lex.lookahead) { return false }
+    if y.cur_col == 0 && ym_drs_doc_end(mut y, mut lex, src) { return ym_pop(mut y, mut lex) }
+    ym_adv(mut y, mut lex, src)
+    ym_mark(mut y, mut lex)
+    while true {
+        if ym_is_char(lex.lookahead) {
+            while ym_is_char(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+            ym_mark(mut y, mut lex)
+        }
+        if !ym_is_wsp(lex.lookahead) { break }
+        while ym_is_wsp(lex.lookahead) { ym_adv(mut y, mut lex, src) }
+    }
+    ym_ret(mut y, mut lex, YM_BR_BLK_STR_CTN)
+}
+
+@inline
+priv fn ym_step(mut y: Yaml) { y.schema = ym_schema(y.schema, y.cur, mut y.kind) }
+
+priv fn ym_pln_cnt(mut y: Yaml, mut lex: ExtLexer, src: [u8], in_flow: bool) -> YamlStep {
+    let was_safe = ym_is_safe(y.cur, in_flow)
+    let is_space = ym_is_wsp(lex.lookahead)
+    let is_safe = ym_is_safe(lex.lookahead, in_flow)
+    if !is_safe && !is_space { return .Stopped }
+    while true {
+        let c = lex.lookahead
+        if (is_safe && c != '#' && c != ':') || (was_safe && c == '#') {
+            ym_adv(mut y, mut lex, src)
+            ym_mark(mut y, mut lex)
+            ym_step(mut y)
+        } else if is_space {
+            ym_adv(mut y, mut lex, src)
+            ym_step(mut y)
+        } else if c == ':' {
+            ym_adv(mut y, mut lex, src)
+        } else { break }
+        was_safe = is_safe
+        is_space = ym_is_wsp(lex.lookahead)
+        is_safe = ym_is_safe(lex.lookahead, in_flow)
+        if y.cur == ':' {
+            if !is_safe { return .Failed }
+            ym_mark(mut y, mut lex)
+            ym_step(mut y)
+        }
+    }
+    .Went
+}
+
+/// Whether there's a `---` or `...` here. It goes over it, or over what there is of it.
+priv fn ym_drs_doc_end(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    let c = lex.lookahead
+    if c != '-' && c != '.' { return false }
+    ym_adv(mut y, mut lex, src)
+    if lex.lookahead == c {
+        ym_adv(mut y, mut lex, src)
+        if lex.lookahead == c {
+            ym_adv(mut y, mut lex, src)
+            if ym_is_wht(lex.lookahead) { return true }
+        }
+    }
+    ym_mark(mut y, mut lex)
+    false
+}
+
+/// Remembers this as where a key may have started, if it's the first thing on its line.
+priv fn ym_may_be_key(mut y: Yaml, row: i32, col: i32, tab: bool) {
+    if y.key_row == row { return }
+    y.key_row = row
+    y.key_col = col
+    y.key_tab = tab
+}
+
+priv fn yaml_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let y = Yaml {
+        valid: (ext_valid_bits(lang, ext_lex_state, 0), ext_valid_bits(lang, ext_lex_state, 64)), row: 0, col: 0, key_row: -1, key_col: -1, key_tab: false, levels: [],
+        end_row: 0, end_col: 0, cur_row: 0, cur_col: 0, cur: 0, schema: 0, kind: .Str, place: 3,
+    }
+    if state.len() >= 5 {
+        y.row = ym_number(state[0])
+        y.col = ym_number(state[1])
+        y.key_row = ym_number(state[2])
+        y.key_col = ym_number(state[3])
+        y.key_tab = state[4] != 0
+        let i = 5u64
+        while i + 1 < state.len() { y.levels.push((state[i], ym_number(state[i + 1]))); i += 2 }
+    }
+    y.cur_row = y.row
+    y.cur_col = y.col
+    if !ym_scan(mut y, mut lex, src) { return false }
+    ym_store(y, mut state)
+    true
+}
+
+priv fn ym_scan(mut y: Yaml, mut lex: ExtLexer, src: [u8]) -> bool {
+    ym_mark(mut y, mut lex)
+    let in_block_string = ym_vld(y, YM_BR_BLK_STR_CTN)
+    let allow_comment = !(ym_vld(y, YM_R_DQT_STR_CTN) || ym_vld(y, YM_R_DQT_STR_CTN + 1) || ym_vld(y, YM_R_SQT_STR_CTN) || ym_vld(y, YM_R_SQT_STR_CTN + 1))
+    let depth = y.levels.len()
+    let indent = ym_indent(y)
+    let parent = if depth < 2 { -1 } else { y.levels[depth - 2].1 }
+    let kind: u8 = if depth == 0 { 0 } else { y.levels[depth - 1].0 }
+    let has_tab = false
+    let spaces: i32 = 0
+
+    while true {
+        if lex.lookahead == ' ' || lex.lookahead == '\t' {
+            if lex.lookahead == '\t' { has_tab = true } else if !has_tab { spaces += 1 }
+            y.cur_col += 1
+            y.cur = lex.lookahead
+            ext_advance(mut lex, src, true)
+        } else if ym_is_nwl(lex.lookahead) {
+            has_tab = false
+            spaces = 0
+            y.cur_row += 1
+            y.cur_col = 0
+            y.cur = lex.lookahead
+            ext_advance(mut lex, src, true)
+        } else if allow_comment && lex.lookahead == '#' {
+            if in_block_string && ym_vld(y, YM_BL) && y.cur_col <= indent { return ym_pop(mut y, mut lex) }
+            if !(if in_block_string { y.cur_row == y.row } else { y.cur_col == 0 || y.cur_row != y.row || y.cur_col > y.col }) { break }
+            while !ym_is_nwl(lex.lookahead) && lex.lookahead != 0 { ym_adv(mut y, mut lex, src) }
+            return ym_mark_ret(mut y, mut lex, YM_COMMENT)
+        } else { break }
+    }
+
+    if lex.lookahead == 0 {
+        if ym_vld(y, YM_BL) { ym_mark(mut y, mut lex); return ym_pop(mut y, mut lex) }
+        return ym_vld(y, YM_END_OF_FILE) && ym_mark_ret(mut y, mut lex, YM_END_OF_FILE)
+    }
+
+    let bgn_row = y.cur_row
+    let bgn_col = y.cur_col
+    let first = lex.lookahead
+
+    if ym_vld(y, YM_BL) && bgn_col <= indent && !has_tab {
+        let ends = if indent == parent && kind == YM_SEQ { bgn_col < indent || first != '-' } else { bgn_col <= parent || kind == YM_STR }
+        if ends { return ym_pop(mut y, mut lex) }
+    }
+
+    let is_r = y.cur_row <= y.row
+    y.place = if is_r { 0 } else if spaces > indent { 1 } else if spaces == indent && !has_tab { 2 } else { 3 }
+    let is_s = bgn_col == 0
+
+    if is_r {
+        if ym_vld(y, YM_R_DIR_YML_VER) { return ym_dir_yml_ver(mut y, mut lex, src) }
+        if ym_vld(y, YM_R_DIR_TAG_HDL) { return ym_dir_tag_hdl(mut y, mut lex, src) }
+        if ym_vld(y, YM_R_DIR_TAG_PFX) { return ym_dir_tag_pfx(mut y, mut lex, src) }
+        if ym_vld(y, YM_R_DIR_RSV_PRM) { return ym_dir_rsv_prm(mut y, mut lex, src) }
+    }
+    if in_block_string && y.place == 1 && ym_blk_str_cnt(mut y, mut lex, src) { return true }
+    let double = ym_here(y, YM_R_DQT_STR_CTN, 2)
+    if double != YM_NONE && ym_quoted(mut y, mut lex, src, '"', '\\', double) { return true }
+    let single = ym_here(y, YM_R_SQT_STR_CTN, 2)
+    if single != YM_NONE && ym_quoted(mut y, mut lex, src, '\'', 0, single) { return true }
+    if is_r && ym_vld(y, YM_R_ACR_CTN) { return ym_name_ctn(mut y, mut lex, src, YM_R_ACR_CTN) }
+    if is_r && ym_vld(y, YM_R_ALS_CTN) { return ym_name_ctn(mut y, mut lex, src, YM_R_ALS_CTN) }
+
+    match lex.lookahead {
+        '%' => if ym_vld(y, YM_S_DIR_YML_BGN) && is_s { return ym_dir_bgn(mut y, mut lex, src) }
+        '*' | '&' | '!' => {
+            let it = ym_here(y, if first == '*' { YM_R_ALS_BGN } else if first == '&' { YM_R_ACR_BGN } else { YM_R_TAG }, 3)
+            if it != YM_NONE {
+                ym_may_be_key(mut y, bgn_row, bgn_col, has_tab)
+                return if first == '!' { ym_tag(mut y, mut lex, src, it) } else { ym_name_bgn(mut y, mut lex, src, it) }
+            }
+        }
+        '[' | '{' => {
+            let it = ym_here(y, if first == '[' { YM_R_FLW_SEQ_BGN } else { YM_R_FLW_MAP_BGN }, 3)
+            if it != YM_NONE { ym_may_be_key(mut y, bgn_row, bgn_col, has_tab); return ym_one(mut y, mut lex, src, it) }
+        }
+        ']' | '}' | ',' => {
+            let it = ym_here(y, if first == ']' { YM_R_FLW_SEQ_END } else if first == '}' { YM_R_FLW_MAP_END } else { YM_R_FLW_SEP_BGN }, 2)
+            if it != YM_NONE { return ym_one(mut y, mut lex, src, it) }
+        }
+        '"' => {
+            let it = ym_here(y, YM_R_DQT_STR_BGN, 3)
+            if it != YM_NONE { ym_may_be_key(mut y, bgn_row, bgn_col, has_tab); return ym_one(mut y, mut lex, src, it) }
+            let end = ym_here(y, YM_R_DQT_STR_END, 2)
+            if end != YM_NONE { return ym_one(mut y, mut lex, src, end) }
+        }
+        '\'' => {
+            let it = ym_here(y, YM_R_SQT_STR_BGN, 3)
+            if it != YM_NONE { ym_may_be_key(mut y, bgn_row, bgn_col, has_tab); return ym_one(mut y, mut lex, src, it) }
+            let end = ym_here(y, YM_R_SQT_STR_END, 2)
+            if end != YM_NONE {
+                ym_adv(mut y, mut lex, src)
+                if lex.lookahead == '\'' { return ym_one(mut y, mut lex, src, YM_R_SQT_ESC_SQT + y.place) }
+                return ym_mark_ret(mut y, mut lex, end)
+            }
+        }
+        '?' => {
+            let block = ym_here(y, YM_R_BLK_KEY_BGN, 3)
+            let flow = ym_here(y, YM_R_FLW_KEY_BGN, 2)
+            if block != YM_NONE || flow != YM_NONE {
+                ym_adv(mut y, mut lex, src)
+                if ym_is_wht(lex.lookahead) {
+                    ym_mark(mut y, mut lex)
+                    if block == YM_NONE { return ym_ret(mut y, mut lex, flow) }
+                    if y.place < 2 { if has_tab { return false }; y.levels.push((YM_MAP, bgn_col)) }
+                    return ym_ret(mut y, mut lex, block)
+                }
+            }
+        }
+        ':' => {
+            let json = ym_here(y, YM_R_FLW_JSV_BGN, 2)
+            if json != YM_NONE { return ym_one(mut y, mut lex, src, json) }
+            let block = ym_here(y, YM_R_BLK_VAL_BGN, 3)
+            let after_key = ym_here(y, YM_R_BLK_IMP_BGN, 1)
+            let flow = ym_here(y, YM_R_FLW_NJV_BGN, 2)
+            if block != YM_NONE || after_key != YM_NONE || flow != YM_NONE {
+                ym_adv(mut y, mut lex, src)
+                let c = lex.lookahead
+                if ym_is_wht(c) {
+                    if block != YM_NONE {
+                        if y.place < 2 { if has_tab { return false }; y.levels.push((YM_MAP, bgn_col)) }
+                        return ym_mark_ret(mut y, mut lex, block)
+                    }
+                    if after_key != YM_NONE {
+                        if indent != y.key_col { if y.key_tab { return false }; y.levels.push((YM_MAP, y.key_col)) }
+                        return ym_mark_ret(mut y, mut lex, after_key)
+                    }
+                }
+                if flow != YM_NONE && (ym_is_wht(c) || c == ',' || c == ']' || c == '}') { return ym_mark_ret(mut y, mut lex, flow) }
+            }
+        }
+        '-' => {
+            let it = ym_here(y, YM_R_BLK_SEQ_BGN, 3)
+            if it != YM_NONE || is_s {
+                ym_adv(mut y, mut lex, src)
+                if ym_is_wht(lex.lookahead) {
+                    if it != YM_NONE {
+                        if y.place < 2 { if has_tab { return false }; y.levels.push((YM_SEQ, bgn_col)) } else if kind == YM_MAP { y.levels.push((YM_SEQ, bgn_col)) }
+                        return ym_mark_ret(mut y, mut lex, it)
+                    }
+                } else if is_s && ym_word(mut y, mut lex, src, "--") && ym_is_wht(lex.lookahead) {
+                    if ym_vld(y, YM_BL) { return ym_pop(mut y, mut lex) }
+                    return ym_mark_ret(mut y, mut lex, YM_S_DRS_END)
+                }
+            }
+        }
+        '.' => if is_s && ym_word(mut y, mut lex, src, "...") && ym_is_wht(lex.lookahead) {
+            if ym_vld(y, YM_BL) { return ym_pop(mut y, mut lex) }
+            return ym_mark_ret(mut y, mut lex, YM_S_DOC_END)
+        }
+        '\\' => {
+            let newline = ym_here(y, YM_R_DQT_ESC_NWL, 2)
+            let sequence = ym_here(y, YM_R_DQT_ESC_SEQ, 2)
+            if newline != YM_NONE || sequence != YM_NONE {
+                ym_adv(mut y, mut lex, src)
+                if ym_is_nwl(lex.lookahead) && newline != YM_NONE { return ym_mark_ret(mut y, mut lex, newline) }
+                return sequence != YM_NONE && ym_dqt_esc_seq(mut y, mut lex, src, sequence)
+            }
+        }
+        '|' | '>' => {
+            let it = ym_here(y, if first == '|' { YM_R_BLK_LIT_BGN } else { YM_R_BLK_FLD_BGN }, 2)
+            if it != YM_NONE { return ym_blk_str_bgn(mut y, mut lex, src, it) }
+        }
+        _ => {}
+    }
+
+    let one_block = ym_here(y, YM_R_SGL_PLN_STR_BLK, 3)
+    let one_flow = ym_here(y, YM_R_SGL_PLN_STR_FLW, 2)
+    let more_block = ym_here(y, YM_R_MTL_PLN_STR_BLK, 2)
+    let more_flow = ym_here(y, YM_R_MTL_PLN_STR_FLW, 2)
+    if one_block == YM_NONE && one_flow == YM_NONE && more_block == YM_NONE && more_flow == YM_NONE { return false }
+    let in_flow = one_block == YM_NONE && more_block == YM_NONE
+    if y.cur_col == bgn_col { ym_adv(mut y, mut lex, src) }
+    if y.cur_col - bgn_col == 1 {
+        let starts = (ym_is_char(first) && !ym_is_indicator(first)) || ((first == '-' || first == '?' || first == ':') && ym_is_safe(lex.lookahead, in_flow))
+        if !starts { return false }
+        ym_step(mut y)
+    } else {
+        // It has two or three dots or dashes in front, so it's a string.
+        y.schema = -1
+    }
+    ym_mark(mut y, mut lex)
+    while true {
+        if !ym_is_nwl(lex.lookahead) && ym_pln_cnt(mut y, mut lex, src, in_flow) != .Went { break }
+        if !ym_is_nwl(lex.lookahead) { break }
+        while true {
+            if ym_is_nwl(lex.lookahead) { ym_adv_nwl(mut y, mut lex, src) } else if ym_is_wsp(lex.lookahead) { ym_adv(mut y, mut lex, src) } else { break }
+        }
+        if lex.lookahead == 0 || y.cur_col <= indent { break }
+        if y.cur_col == 0 && ym_drs_doc_end(mut y, mut lex, src) { break }
+    }
+    if y.end_row == bgn_row {
+        let base = match y.kind { .Null => YM_R_SGL_PLN_NUL_BLK, .Bool => YM_R_SGL_PLN_BOL_BLK, .Int => YM_R_SGL_PLN_INT_BLK, .Float => YM_R_SGL_PLN_FLT_BLK, .Str => YM_R_SGL_PLN_STR_BLK }
+        if one_block != YM_NONE { ym_may_be_key(mut y, bgn_row, bgn_col, has_tab); return ym_ret(mut y, mut lex, base + y.place) }
+        // Those in `[]` and `{}` follow the three for blocks.
+        return one_flow != YM_NONE && ym_ret(mut y, mut lex, base + 3 + y.place)
+    }
+    if more_block != YM_NONE { ym_may_be_key(mut y, bgn_row, bgn_col, has_tab); return ym_ret(mut y, mut lex, more_block) }
+    more_flow != YM_NONE && ym_ret(mut y, mut lex, more_flow)
+}
+
+/// A step of the machine in schema.generated.cc, which finds out what a value without quotes is. Made from that by script.
+priv fn ym_schema(state: i32, c: u32, mut kind: YamlKind) -> i32 {
+    match state {
+        -1 => {}
+        0 => {
+            if c == '.' { kind = .Str; return 6 }
+            if c == '0' { kind = .Int; return 37 }
+            if c == 'F' { kind = .Str; return 2 }
+            if c == 'N' { kind = .Str; return 16 }
+            if c == 'T' { kind = .Str; return 13 }
+            if c == 'f' { kind = .Str; return 17 }
+            if c == 'n' { kind = .Str; return 29 }
+            if c == 't' { kind = .Str; return 26 }
+            if c == '~' { kind = .Null; return 35 }
+            if c == '+' || c == '-' { kind = .Str; return 1 }
+            if c >= '1' && c <= '9' { kind = .Int; return 38 }
+        }
+        1 => {
+            if c == '.' { kind = .Str; return 7 }
+            if c >= '0' && c <= '9' { kind = .Int; return 38 }
+        }
+        2 => {
+            if c == 'A' { kind = .Str; return 9 }
+            if c == 'a' { kind = .Str; return 22 }
+        }
+        3 => {
+            if c == 'A' { kind = .Str; return 12 }
+            if c == 'a' { kind = .Str; return 12 }
+        }
+        4 => { if c == 'E' { kind = .Bool; return 36 } }
+        5 => { if c == 'F' { kind = .Float; return 41 } }
+        6 => {
+            if c == 'I' { kind = .Str; return 11 }
+            if c == 'N' { kind = .Str; return 3 }
+            if c == 'i' { kind = .Str; return 24 }
+            if c == 'n' { kind = .Str; return 18 }
+            if c >= '0' && c <= '9' { kind = .Float; return 42 }
+        }
+        7 => {
+            if c == 'I' { kind = .Str; return 11 }
+            if c == 'i' { kind = .Str; return 24 }
+            if c >= '0' && c <= '9' { kind = .Float; return 42 }
+        }
+        8 => { if c == 'L' { kind = .Null; return 35 } }
+        9 => { if c == 'L' { kind = .Str; return 14 } }
+        10 => { if c == 'L' { kind = .Str; return 8 } }
+        11 => {
+            if c == 'N' { kind = .Str; return 5 }
+            if c == 'n' { kind = .Str; return 20 }
+        }
+        12 => { if c == 'N' { kind = .Float; return 41 } }
+        13 => {
+            if c == 'R' { kind = .Str; return 15 }
+            if c == 'r' { kind = .Str; return 28 }
+        }
+        14 => { if c == 'S' { kind = .Str; return 4 } }
+        15 => { if c == 'U' { kind = .Str; return 4 } }
+        16 => {
+            if c == 'U' { kind = .Str; return 10 }
+            if c == 'u' { kind = .Str; return 23 }
+        }
+        17 => { if c == 'a' { kind = .Str; return 22 } }
+        18 => { if c == 'a' { kind = .Str; return 25 } }
+        19 => { if c == 'e' { kind = .Bool; return 36 } }
+        20 => { if c == 'f' { kind = .Float; return 41 } }
+        21 => { if c == 'l' { kind = .Null; return 35 } }
+        22 => { if c == 'l' { kind = .Str; return 27 } }
+        23 => { if c == 'l' { kind = .Str; return 21 } }
+        24 => { if c == 'n' { kind = .Str; return 20 } }
+        25 => { if c == 'n' { kind = .Float; return 41 } }
+        26 => { if c == 'r' { kind = .Str; return 28 } }
+        27 => { if c == 's' { kind = .Str; return 19 } }
+        28 => { if c == 'u' { kind = .Str; return 19 } }
+        29 => { if c == 'u' { kind = .Str; return 23 } }
+        30 => {
+            if c == '+' || c == '-' { kind = .Str; return 32 }
+            if c >= '0' && c <= '9' { kind = .Float; return 43 }
+        }
+        31 => { if c >= '0' && c <= '7' { kind = .Int; return 39 } }
+        32 => { if c >= '0' && c <= '9' { kind = .Float; return 43 } }
+        33 => { if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f') { kind = .Int; return 40 } }
+        35 => { kind = .Null }
+        36 => { kind = .Bool }
+        37 => {
+            kind = .Int
+            if c == '.' { kind = .Float; return 42 }
+            if c == 'o' { kind = .Str; return 31 }
+            if c == 'x' { kind = .Str; return 33 }
+            if c == 'E' || c == 'e' { kind = .Str; return 30 }
+            if c >= '0' && c <= '9' { kind = .Int; return 38 }
+        }
+        38 => {
+            kind = .Int
+            if c == '.' { kind = .Float; return 42 }
+            if c == 'E' || c == 'e' { kind = .Str; return 30 }
+            if c >= '0' && c <= '9' { kind = .Int; return 38 }
+        }
+        39 => {
+            kind = .Int
+            if c >= '0' && c <= '7' { kind = .Int; return 39 }
+        }
+        40 => {
+            kind = .Int
+            if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f') { kind = .Int; return 40 }
+        }
+        41 => { kind = .Float }
+        42 => {
+            kind = .Float
+            if c == 'E' || c == 'e' { kind = .Str; return 30 }
+            if c >= '0' && c <= '9' { kind = .Float; return 42 }
+        }
+        43 => {
+            kind = .Float
+            if c >= '0' && c <= '9' { kind = .Float; return 43 }
+        }
+        _ => { kind = .Str; return -1 }
+    }
+    if c != '\r' && c != '\n' && c != ' ' && c != 0 { kind = .Str }
+    -1
+}

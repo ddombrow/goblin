@@ -1,0 +1,116 @@
+namespace tree_sitter
+
+// ---- tree-sitter-markdown-inline external scanner (port of tree-sitter-markdown-inline/src/scanner.c) ----
+//
+// Added by goblin. The state is the same four bytes as there: flags, how long the open code span's and formula's delimiters
+// are, and how many characters are left of the run of `*`, `_` or `~` that we're in.
+
+priv const MI_ERROR: u16 = 0
+priv const MI_TRIGGER_ERROR: u16 = 1
+priv const MI_CODE_START: u16 = 2
+priv const MI_CODE_CLOSE: u16 = 3
+priv const MI_STAR_OPEN: u16 = 4
+priv const MI_UNDERSCORE_OPEN: u16 = 5
+priv const MI_STAR_CLOSE: u16 = 6
+priv const MI_UNDERSCORE_CLOSE: u16 = 7
+priv const MI_LAST_WHITESPACE: u16 = 8
+priv const MI_LAST_PUNCTUATION: u16 = 9
+priv const MI_STRIKE_OPEN: u16 = 10
+priv const MI_STRIKE_CLOSE: u16 = 11
+priv const MI_LATEX_START: u16 = 12
+priv const MI_LATEX_CLOSE: u16 = 13
+priv const MI_UNCLOSED_SPAN: u16 = 14
+
+priv const MI_FLAGS: u64 = 0
+priv const MI_CODE_LENGTH: u64 = 1
+priv const MI_LATEX_LENGTH: u64 = 2
+priv const MI_LEFT: u64 = 3
+/// The run of delimiters we're in opens something.
+priv const MI_IS_OPEN: u8 = 4
+
+@inline
+priv fn md_is_punctuation(c: u32) -> bool { (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~') }
+
+/// A run of backticks or dollars. It only opens something if a run of the same length follows.
+priv fn mi_leaf_delimiter(mut state: Vec<u8>, slot: u64, mask: u32, mut lex: ExtLexer, src: [u8], open: u16, close: u16) -> bool {
+    let delimiter = lex.lookahead
+    let level: u32 = 0
+    while lex.lookahead == delimiter { ext_advance(mut lex, src, false); level = (level + 1) & 0xFF }
+    ext_mark_end(mut lex)
+    if level == state[slot].to_u32() && bl_has(mask, close) {
+        state[slot] = 0
+        lex.result_symbol = close
+        return true
+    }
+    if !bl_has(mask, open) { return false }
+    let close_level: u32 = 0
+    while !lex.at_eof {
+        if lex.lookahead == delimiter { close_level += 1 } else {
+            if close_level == level { break }
+            close_level = 0
+        }
+        ext_advance(mut lex, src, false)
+    }
+    if close_level == level {
+        state[slot] = level.to_u8()
+        lex.result_symbol = open
+        return true
+    }
+    lex.result_symbol = MI_UNCLOSED_SPAN
+    bl_has(mask, MI_UNCLOSED_SPAN)
+}
+
+/// `*`, `_` or `~`, for which C has a function each.
+priv fn mi_emphasis(mut state: Vec<u8>, mask: u32, mut lex: ExtLexer, src: [u8], open: u16, close: u16) -> bool {
+    let delimiter = lex.lookahead
+    ext_advance(mut lex, src, false)
+    // What the first of a run is goes for the others too.
+    if state[MI_LEFT] > 0 {
+        if state[MI_FLAGS] & MI_IS_OPEN != 0 && bl_has(mask, open) {
+            state[MI_FLAGS] = state[MI_FLAGS] & (255 ^ MI_IS_OPEN)
+            state[MI_LEFT] -= 1
+            lex.result_symbol = open
+            return true
+        }
+        if bl_has(mask, close) {
+            state[MI_LEFT] -= 1
+            lex.result_symbol = close
+            return true
+        }
+    }
+    ext_mark_end(mut lex)
+    let count: u32 = 1
+    while lex.lookahead == delimiter { count = (count + 1) & 0xFF; ext_advance(mut lex, src, false) }
+    if !bl_has(mask, open) && !bl_has(mask, close) { return false }
+    state[MI_LEFT] = ((count + 255) & 0xFF).to_u8()
+    let before_space = lex.at_eof || lex.lookahead == '\n' || lex.lookahead == '\r' || lex.lookahead == ' ' || lex.lookahead == '\t'
+    let before_punctuation = md_is_punctuation(lex.lookahead)
+    let after_space = bl_has(mask, MI_LAST_WHITESPACE)
+    let after_punctuation = bl_has(mask, MI_LAST_PUNCTUATION)
+    if bl_has(mask, close) && !after_space && (!after_punctuation || before_punctuation || before_space) {
+        state[MI_FLAGS] = state[MI_FLAGS] & (255 ^ MI_IS_OPEN)
+        lex.result_symbol = close
+        return true
+    }
+    if !before_space && (!before_punctuation || after_punctuation || after_space) {
+        state[MI_FLAGS] = state[MI_FLAGS] | MI_IS_OPEN
+        lex.result_symbol = open
+        return true
+    }
+    false
+}
+
+priv fn markdown_inline_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if state.len() != 4 { state.clear(); for _ in 0..4u64 { state.push(0) } }
+    // The grammar found that this reading is wrong, and wants it to end.
+    if bl_has(mask, MI_TRIGGER_ERROR) { lex.result_symbol = MI_ERROR; return true }
+    match lex.lookahead {
+        '`' => mi_leaf_delimiter(mut state, MI_CODE_LENGTH, mask, mut lex, src, MI_CODE_START, MI_CODE_CLOSE)
+        '$' => mi_leaf_delimiter(mut state, MI_LATEX_LENGTH, mask, mut lex, src, MI_LATEX_START, MI_LATEX_CLOSE)
+        '*' => mi_emphasis(mut state, mask, mut lex, src, MI_STAR_OPEN, MI_STAR_CLOSE)
+        '_' => mi_emphasis(mut state, mask, mut lex, src, MI_UNDERSCORE_OPEN, MI_UNDERSCORE_CLOSE)
+        '~' => mi_emphasis(mut state, mask, mut lex, src, MI_STRIKE_OPEN, MI_STRIKE_CLOSE)
+        _ => false
+    }
+}

@@ -95,7 +95,7 @@ pub fn Editor.pick_theme(mut e: Editor, name: str) {
 
 pub fn Theme.ink(t: Theme, tone: Tone) -> terminal.Color {
     match tone {
-        .Plain => t.text.fg
+        .Plain | .Strong | .Emphasis => t.text.fg
         .Comment => t.quiet
         .Keyword => t.keyword
         .Text => t.string

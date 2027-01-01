@@ -77,7 +77,11 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             let style = theme.text
             while next_problem < e.problems.len() && e.problems[next_problem].from <= at { problem_end = std.num.max(problem_end, e.problems[next_problem].to); next_problem += 1 }
             if at < problem_end { style.attr = terminal.ATTR_UNDERLINE }
-            if at - seen_from < tones.len() { style.fg = theme.ink(tones[at - seen_from]) }
+            if at - seen_from < tones.len() {
+                let tone = tones[at - seen_from]
+                style.fg = theme.ink(tone)
+                if tone == .Strong { style.attr = terminal.attr_with(style.attr, terminal.ATTR_BOLD) } else if tone == .Emphasis { style.attr = terminal.attr_with(style.attr, terminal.ATTR_ITALIC) }
+            }
             let picked = false
             if next_range < e.selection.ranges.len() {
                 let r = e.selection.ranges[next_range]

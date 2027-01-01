@@ -1,0 +1,699 @@
+namespace tree_sitter
+
+// ---- tree-sitter-markdown external scanner (port of tree-sitter-markdown/src/scanner.c) ----
+//
+// Added by goblin. The functions have the same names and order as there, so the two can be compared, except that what `*`,
+// `+`, `-` and numbers do for a list is in one place, `md_list_item`. See that file and grammar.js for what the tokens are.
+
+priv const MD_LINE_ENDING: u16 = 0
+priv const MD_SOFT_LINE_ENDING: u16 = 1
+priv const MD_BLOCK_CLOSE: u16 = 2
+priv const MD_BLOCK_CONTINUATION: u16 = 3
+priv const MD_BLOCK_QUOTE_START: u16 = 4
+priv const MD_INDENTED_CHUNK_START: u16 = 5
+priv const MD_ATX_H1_MARKER: u16 = 6
+priv const MD_ATX_H2_MARKER: u16 = 7
+priv const MD_ATX_H3_MARKER: u16 = 8
+priv const MD_ATX_H4_MARKER: u16 = 9
+priv const MD_ATX_H5_MARKER: u16 = 10
+priv const MD_ATX_H6_MARKER: u16 = 11
+priv const MD_SETEXT_H1_UNDERLINE: u16 = 12
+priv const MD_SETEXT_H2_UNDERLINE: u16 = 13
+priv const MD_THEMATIC_BREAK: u16 = 14
+priv const MD_LIST_MARKER_MINUS: u16 = 15
+priv const MD_LIST_MARKER_PLUS: u16 = 16
+priv const MD_LIST_MARKER_STAR: u16 = 17
+priv const MD_LIST_MARKER_PARENTHESIS: u16 = 18
+priv const MD_LIST_MARKER_DOT: u16 = 19
+priv const MD_LIST_MARKER_MINUS_DONT_INTERRUPT: u16 = 20
+priv const MD_LIST_MARKER_PLUS_DONT_INTERRUPT: u16 = 21
+priv const MD_LIST_MARKER_STAR_DONT_INTERRUPT: u16 = 22
+priv const MD_LIST_MARKER_PARENTHESIS_DONT_INTERRUPT: u16 = 23
+priv const MD_LIST_MARKER_DOT_DONT_INTERRUPT: u16 = 24
+priv const MD_FENCED_CODE_BLOCK_START_BACKTICK: u16 = 25
+priv const MD_FENCED_CODE_BLOCK_START_TILDE: u16 = 26
+priv const MD_BLANK_LINE_START: u16 = 27
+priv const MD_FENCED_CODE_BLOCK_END_BACKTICK: u16 = 28
+priv const MD_FENCED_CODE_BLOCK_END_TILDE: u16 = 29
+priv const MD_HTML_BLOCK_1_START: u16 = 30
+priv const MD_HTML_BLOCK_1_END: u16 = 31
+priv const MD_HTML_BLOCK_2_START: u16 = 32
+priv const MD_HTML_BLOCK_3_START: u16 = 33
+priv const MD_HTML_BLOCK_4_START: u16 = 34
+priv const MD_HTML_BLOCK_5_START: u16 = 35
+priv const MD_HTML_BLOCK_6_START: u16 = 36
+priv const MD_HTML_BLOCK_7_START: u16 = 37
+priv const MD_CLOSE_BLOCK: u16 = 38
+priv const MD_NO_INDENTED_CHUNK: u16 = 39
+priv const MD_ERROR: u16 = 40
+priv const MD_TRIGGER_ERROR: u16 = 41
+priv const MD_TOKEN_EOF: u16 = 42
+priv const MD_MINUS_METADATA: u16 = 43
+priv const MD_PLUS_METADATA: u16 = 44
+priv const MD_PIPE_TABLE_START: u16 = 45
+priv const MD_PIPE_TABLE_LINE_ENDING: u16 = 46
+
+/// What can interrupt a paragraph: a bit for each of the above.
+priv const MD_INTERRUPTS: u64 = 35318825746384
+
+/// What can be open, by number: these, and a list item whose text is indented by 2 to 17 as 2 to 17.
+priv const MB_QUOTE: u8 = 0
+priv const MB_INDENTED_CODE: u8 = 1
+priv const MB_FENCED_CODE: u8 = 18
+/// One that the scanner doesn't end itself.
+priv const MB_ANONYMOUS: u8 = 19
+
+/// We're at the start of a line, going through what's open.
+priv const MD_MATCHING: u8 = 1
+/// The last line ended inside a paragraph.
+priv const MD_WAS_SOFT_BREAK: u8 = 2
+/// Something ends after the next line break.
+priv const MD_CLOSE_BLOCK_NEXT: u8 = 16
+
+priv struct Markdown {
+    state: u8,
+    /// How many of the open blocks this line has gone on with so far.
+    matched: u64,
+    /// Indentation that was read and hasn't been used. A tab can be used in parts.
+    indentation: u32,
+    /// Modulo 4, to know how wide a tab is.
+    column: u32,
+    /// How long the start of the open fenced code block is.
+    fence: u32,
+    blocks: Vec<u8>,
+    /// Only looking ahead: nothing is opened, and the token doesn't get longer.
+    simulate: bool,
+}
+
+priv const MD_HTML_1: [str; 3] = ["pre", "script", "style"]
+priv const MD_HTML_6: [str; 62] = [
+    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div",
+    "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html",
+    "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param", "section", "source", "summary",
+    "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+]
+
+@inline
+priv fn md_has(mask: u64, token: u16) -> bool { (mask >> token.to_u64()) & 1 != 0 }
+
+@inline
+priv fn md_push(mut s: Markdown, block: u8) { if !s.simulate { s.blocks.push(block) } }
+
+@inline
+priv fn md_mark(s: Markdown, mut lex: ExtLexer) { if !s.simulate { ext_mark_end(mut lex) } }
+
+@inline
+priv fn md_is_blank(lex: ExtLexer) -> bool { lex.lookahead == ' ' || lex.lookahead == '\t' }
+
+@inline
+priv fn md_is_newline(lex: ExtLexer) -> bool { lex.lookahead == '\n' || lex.lookahead == '\r' }
+
+/// Goes on a character, and says how wide it is: a tab goes up to the next multiple of 4.
+priv fn md_advance(mut s: Markdown, mut lex: ExtLexer, src: [u8]) -> u32 {
+    let size: u32 = 1
+    if lex.lookahead == '\t' {
+        size = 4 - s.column
+        s.column = 0
+    } else { s.column = (s.column + 1) % 4 }
+    ext_advance(mut lex, src, false)
+    size
+}
+
+/// Over spaces and tabs, and how wide they are.
+priv fn md_blanks(mut s: Markdown, mut lex: ExtLexer, src: [u8]) -> u32 {
+    let size: u32 = 0
+    while md_is_blank(lex) { size = (size + md_advance(mut s, mut lex, src)) & 0xFF }
+    size
+}
+
+/// Over a line's end, `\r\n` as well; or over any other character.
+priv fn md_newline(mut s: Markdown, mut lex: ExtLexer, src: [u8]) {
+    let was_return = lex.lookahead == '\r'
+    let _ = md_advance(mut s, mut lex, src)
+    if was_return && lex.lookahead == '\n' { let _ = md_advance(mut s, mut lex, src) }
+}
+
+/// Goes over what a line needs to go on with `block`, and says whether it does: enough indentation, or a `>`.
+priv fn md_match(mut s: Markdown, mut lex: ExtLexer, src: [u8], block: u8) -> bool {
+    if block == MB_QUOTE {
+        s.indentation = (s.indentation + md_blanks(mut s, mut lex, src)) & 0xFF
+        if lex.lookahead != '>' { return false }
+        let _ = md_advance(mut s, mut lex, src)
+        s.indentation = if md_is_blank(lex) { md_advance(mut s, mut lex, src) - 1 } else { 0 }
+        return true
+    }
+    if block >= MB_FENCED_CODE { return block <= MB_ANONYMOUS }
+    let need: u32 = if block == MB_INDENTED_CODE { 4 } else { block.to_u32() }
+    while s.indentation < need && md_is_blank(lex) { s.indentation += md_advance(mut s, mut lex, src) }
+    if s.indentation >= need && !(block == MB_INDENTED_CODE && md_is_newline(lex)) {
+        s.indentation -= need
+        return true
+    }
+    if block == MB_INDENTED_CODE || !md_is_newline(lex) { return false }
+    s.indentation = 0
+    true
+}
+
+priv fn md_fenced_code_block(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    let c = lex.lookahead
+    let level: u32 = 0
+    while lex.lookahead == c { let _ = md_advance(mut s, mut lex, src); level = (level + 1) & 0xFF }
+    md_mark(s, mut lex)
+    // If it can end one, that's what it does.
+    let end = if c == '`' { MD_FENCED_CODE_BLOCK_END_BACKTICK } else { MD_FENCED_CODE_BLOCK_END_TILDE }
+    if md_has(mask, end) && s.indentation < 4 && level >= s.fence {
+        let _ = md_blanks(mut s, mut lex, src)
+        if md_is_newline(lex) {
+            s.fence = 0
+            lex.result_symbol = end
+            return true
+        }
+    }
+    let start = if c == '`' { MD_FENCED_CODE_BLOCK_START_BACKTICK } else { MD_FENCED_CODE_BLOCK_START_TILDE }
+    if !md_has(mask, start) || level < 3 { return false }
+    // There can't be another backtick on the line.
+    if c == '`' {
+        while !md_is_newline(lex) && !lex.at_eof {
+            if lex.lookahead == '`' { return false }
+            let _ = md_advance(mut s, mut lex, src)
+        }
+    }
+    lex.result_symbol = start
+    md_push(mut s, MB_FENCED_CODE)
+    s.fence = level
+    s.indentation = 0
+    true
+}
+
+/// Opens a list item. `extra` is how much space there is after its mark, which is `more` wide beyond its first character.
+priv fn md_list_item(mut s: Markdown, extra: u32, more: u32) {
+    let extra = extra - 1
+    // With more space than this it starts with an indented code block, and the text goes by the mark alone.
+    let before = s.indentation
+    s.indentation = if extra <= 3 { 0 } else { extra }
+    let width = if extra <= 3 { extra + before } else { before }
+    // Far to the right this may be more than any block there is, as in C, where it also has to fit in a byte.
+    md_push(mut s, ((2 + (width & 0xFF) + more) & 0xFF).to_u8())
+}
+
+priv fn md_star(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    let _ = md_advance(mut s, mut lex, src)
+    md_mark(s, mut lex)
+    let count: u32 = 1
+    let extra: u32 = 0
+    while true {
+        if lex.lookahead == '*' {
+            // If it's a list item, it ends here.
+            if count == 1 && extra >= 1 && md_has(mask, MD_LIST_MARKER_STAR) { md_mark(s, mut lex) }
+            count += 1
+            let _ = md_advance(mut s, mut lex, src)
+        } else if md_is_blank(lex) {
+            let size = md_advance(mut s, mut lex, src)
+            if count == 1 { extra = (extra + size) & 0xFF }
+        } else { break }
+    }
+    let line_end = md_is_newline(lex)
+    let dont_interrupt = false
+    if count == 1 && line_end {
+        extra = 1
+        // An empty item doesn't interrupt a paragraph.
+        dont_interrupt = s.matched == s.blocks.len()
+    }
+    if md_has(mask, MD_THEMATIC_BREAK) && count >= 3 && line_end && s.indentation < 4 {
+        lex.result_symbol = MD_THEMATIC_BREAK
+        md_mark(s, mut lex)
+        s.indentation = 0
+        return true
+    }
+    let marker = if dont_interrupt { MD_LIST_MARKER_STAR_DONT_INTERRUPT } else { MD_LIST_MARKER_STAR }
+    if !md_has(mask, marker) || extra < 1 { return false }
+    if count == 1 { md_mark(s, mut lex) }
+    md_list_item(mut s, extra, 0)
+    lex.result_symbol = marker
+    true
+}
+
+priv fn md_thematic_break_underscore(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    let _ = md_advance(mut s, mut lex, src)
+    md_mark(s, mut lex)
+    let count: u32 = 1
+    while lex.lookahead == '_' || md_is_blank(lex) {
+        if lex.lookahead == '_' { count += 1 }
+        let _ = md_advance(mut s, mut lex, src)
+    }
+    if count < 3 || !md_is_newline(lex) || !md_has(mask, MD_THEMATIC_BREAK) { return false }
+    lex.result_symbol = MD_THEMATIC_BREAK
+    md_mark(s, mut lex)
+    s.indentation = 0
+    true
+}
+
+priv fn md_block_quote(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    if !md_has(mask, MD_BLOCK_QUOTE_START) { return false }
+    let _ = md_advance(mut s, mut lex, src)
+    s.indentation = if md_is_blank(lex) { md_advance(mut s, mut lex, src) - 1 } else { 0 }
+    lex.result_symbol = MD_BLOCK_QUOTE_START
+    md_push(mut s, MB_QUOTE)
+    true
+}
+
+priv fn md_atx_heading(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    if !md_has(mask, MD_ATX_H1_MARKER) || s.indentation > 3 { return false }
+    md_mark(s, mut lex)
+    let level: u16 = 0
+    while lex.lookahead == '#' && level <= 6 { let _ = md_advance(mut s, mut lex, src); level += 1 }
+    if level > 6 || !(md_is_blank(lex) || md_is_newline(lex)) { return false }
+    lex.result_symbol = MD_ATX_H1_MARKER + (level - 1)
+    s.indentation = 0
+    md_mark(s, mut lex)
+    true
+}
+
+priv fn md_setext_underline(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    if !md_has(mask, MD_SETEXT_H1_UNDERLINE) || s.matched != s.blocks.len() { return false }
+    md_mark(s, mut lex)
+    while lex.lookahead == '=' { let _ = md_advance(mut s, mut lex, src) }
+    let _ = md_blanks(mut s, mut lex, src)
+    if !md_is_newline(lex) { return false }
+    lex.result_symbol = MD_SETEXT_H1_UNDERLINE
+    md_mark(s, mut lex)
+    true
+}
+
+/// From the end of a line of three `mark`s to the end of the next one, if there is one.
+priv fn md_metadata(mut s: Markdown, mut lex: ExtLexer, src: [u8], mark: u32, token: u16) -> bool {
+    while true {
+        md_newline(mut s, mut lex, src)
+        let count: u32 = 0
+        while lex.lookahead == mark { count += 1; let _ = md_advance(mut s, mut lex, src) }
+        if count == 3 {
+            let _ = md_blanks(mut s, mut lex, src)
+            if md_is_newline(lex) {
+                md_newline(mut s, mut lex, src)
+                md_mark(s, mut lex)
+                lex.result_symbol = token
+                return true
+            }
+        }
+        while !md_is_newline(lex) && !lex.at_eof { let _ = md_advance(mut s, mut lex, src) }
+        if lex.at_eof { return false }
+    }
+    false
+}
+
+priv fn md_plus(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    if s.indentation > 3 || !(md_has(mask, MD_LIST_MARKER_PLUS) || md_has(mask, MD_LIST_MARKER_PLUS_DONT_INTERRUPT) || md_has(mask, MD_PLUS_METADATA)) { return false }
+    let _ = md_advance(mut s, mut lex, src)
+    if md_has(mask, MD_PLUS_METADATA) && lex.lookahead == '+' {
+        let _ = md_advance(mut s, mut lex, src)
+        if lex.lookahead != '+' { return false }
+        let _ = md_advance(mut s, mut lex, src)
+        let _ = md_blanks(mut s, mut lex, src)
+        return md_is_newline(lex) && md_metadata(mut s, mut lex, src, '+', MD_PLUS_METADATA)
+    }
+    let extra = md_blanks(mut s, mut lex, src)
+    let dont_interrupt = false
+    if md_is_newline(lex) {
+        extra = 1
+        dont_interrupt = s.matched == s.blocks.len()
+    }
+    let marker = if dont_interrupt { MD_LIST_MARKER_PLUS_DONT_INTERRUPT } else { MD_LIST_MARKER_PLUS }
+    if extra < 1 || !md_has(mask, marker) { return false }
+    lex.result_symbol = marker
+    md_list_item(mut s, extra, 0)
+    true
+}
+
+priv fn md_ordered_list_marker(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    if s.indentation > 3 || !(md_has(mask, MD_LIST_MARKER_PARENTHESIS) || md_has(mask, MD_LIST_MARKER_DOT)
+        || md_has(mask, MD_LIST_MARKER_PARENTHESIS_DONT_INTERRUPT) || md_has(mask, MD_LIST_MARKER_DOT_DONT_INTERRUPT)) { return false }
+    let digits: u32 = 1
+    let dont_interrupt = false
+    let _ = md_advance(mut s, mut lex, src)
+    while is_c_wdigit(lex.lookahead) {
+        dont_interrupt = true
+        digits += 1
+        let _ = md_advance(mut s, mut lex, src)
+    }
+    let dot = lex.lookahead == '.'
+    if digits > 9 || (!dot && lex.lookahead != ')') { return false }
+    let _ = md_advance(mut s, mut lex, src)
+    let extra = md_blanks(mut s, mut lex, src)
+    if md_is_newline(lex) { extra = 1; dont_interrupt = true }
+    dont_interrupt = dont_interrupt && s.matched == s.blocks.len()
+    let needed = if dot { if dont_interrupt { MD_LIST_MARKER_DOT_DONT_INTERRUPT } else { MD_LIST_MARKER_DOT } }
+        else if dont_interrupt { MD_LIST_MARKER_PARENTHESIS_DONT_INTERRUPT } else { MD_LIST_MARKER_PARENTHESIS }
+    if extra < 1 || !md_has(mask, needed) { return false }
+    lex.result_symbol = if dot { MD_LIST_MARKER_DOT } else { MD_LIST_MARKER_PARENTHESIS }
+    md_list_item(mut s, extra, digits)
+    true
+}
+
+priv fn md_minus(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    if s.indentation > 3 || !(md_has(mask, MD_LIST_MARKER_MINUS) || md_has(mask, MD_LIST_MARKER_MINUS_DONT_INTERRUPT)
+        || md_has(mask, MD_SETEXT_H2_UNDERLINE) || md_has(mask, MD_THEMATIC_BREAK) || md_has(mask, MD_MINUS_METADATA)) { return false }
+    md_mark(s, mut lex)
+    let had_blank = false
+    let after_blank = false
+    let count: u32 = 0
+    let extra: u32 = 0
+    while true {
+        if lex.lookahead == '-' {
+            if count == 1 && extra >= 1 { md_mark(s, mut lex) }
+            count += 1
+            let _ = md_advance(mut s, mut lex, src)
+            after_blank = had_blank
+        } else if md_is_blank(lex) {
+            let size = md_advance(mut s, mut lex, src)
+            if count == 1 { extra = (extra + size) & 0xFF }
+            had_blank = true
+        } else { break }
+    }
+    let line_end = md_is_newline(lex)
+    let all_matched = s.matched == s.blocks.len()
+    let dont_interrupt = false
+    if count == 1 && line_end { extra = 1; dont_interrupt = all_matched }
+    let marker = if dont_interrupt { MD_LIST_MARKER_MINUS_DONT_INTERRUPT } else { MD_LIST_MARKER_MINUS }
+    let success = false
+    if md_has(mask, MD_SETEXT_H2_UNDERLINE) && count >= 1 && !after_blank && line_end && all_matched {
+        lex.result_symbol = MD_SETEXT_H2_UNDERLINE
+        success = true
+    } else if md_has(mask, MD_THEMATIC_BREAK) && count >= 3 && line_end {
+        lex.result_symbol = MD_THEMATIC_BREAK
+        success = true
+    } else if md_has(mask, marker) && count >= 1 && extra >= 1 {
+        if count == 1 { md_mark(s, mut lex) }
+        md_list_item(mut s, extra, 0)
+        lex.result_symbol = marker
+        return true
+    }
+    if success { md_mark(s, mut lex); s.indentation = 0 }
+    if count == 3 && !after_blank && line_end && md_has(mask, MD_MINUS_METADATA) && md_metadata(mut s, mut lex, src, '-', MD_MINUS_METADATA) { return true }
+    success
+}
+
+/// A block of HTML that the scanner doesn't end itself.
+priv fn md_html(mut s: Markdown, mut lex: ExtLexer, token: u16) -> bool {
+    lex.result_symbol = token
+    md_push(mut s, MB_ANONYMOUS)
+    true
+}
+
+@inline
+priv fn md_is_alnum(c: u32) -> bool { is_c_walpha(c) || is_c_wdigit(c) }
+
+priv fn md_html_block(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    let any = false
+    for t in MD_HTML_BLOCK_1_START..MD_HTML_BLOCK_7_START + 1 { if md_has(mask, t) { any = true } }
+    if !any { return false }
+    let _ = md_advance(mut s, mut lex, src)
+    if lex.lookahead == '?' && md_has(mask, MD_HTML_BLOCK_3_START) {
+        let _ = md_advance(mut s, mut lex, src)
+        return md_html(mut s, mut lex, MD_HTML_BLOCK_3_START)
+    }
+    if lex.lookahead == '!' {
+        let _ = md_advance(mut s, mut lex, src)
+        if lex.lookahead == '-' {
+            let _ = md_advance(mut s, mut lex, src)
+            if lex.lookahead == '-' && md_has(mask, MD_HTML_BLOCK_2_START) {
+                let _ = md_advance(mut s, mut lex, src)
+                return md_html(mut s, mut lex, MD_HTML_BLOCK_2_START)
+            }
+        } else if lex.lookahead >= 'A' && lex.lookahead <= 'Z' && md_has(mask, MD_HTML_BLOCK_4_START) {
+            let _ = md_advance(mut s, mut lex, src)
+            return md_html(mut s, mut lex, MD_HTML_BLOCK_4_START)
+        } else if lex.lookahead == '[' {
+            let _ = md_advance(mut s, mut lex, src)
+            let all = true
+            for b in std.bytes.of_str("CDATA") {
+                if lex.lookahead != b.to_u32() { all = false; break }
+                let _ = md_advance(mut s, mut lex, src)
+            }
+            if all && lex.lookahead == '[' && md_has(mask, MD_HTML_BLOCK_5_START) {
+                let _ = md_advance(mut s, mut lex, src)
+                return md_html(mut s, mut lex, MD_HTML_BLOCK_5_START)
+            }
+        }
+    }
+    let closing = lex.lookahead == '/'
+    if closing { let _ = md_advance(mut s, mut lex, src) }
+    let name: Vec<u8> = []
+    let length: u32 = 0
+    while is_c_walpha(lex.lookahead) {
+        length += 1
+        if length <= 10 { name.push((lex.lookahead | 32).to_u8()) }
+        let _ = md_advance(mut s, mut lex, src)
+    }
+    if length == 0 { return false }
+    let tag_closed = false
+    if length <= 10 {
+        let next_valid = md_is_blank(lex) || md_is_newline(lex) || lex.lookahead == '>'
+        if next_valid {
+            for known in MD_HTML_1 {
+                if name != std.bytes.of_str(known) { continue }
+                if closing {
+                    if md_has(mask, MD_HTML_BLOCK_1_END) { lex.result_symbol = MD_HTML_BLOCK_1_END; return true }
+                } else if md_has(mask, MD_HTML_BLOCK_1_START) { return md_html(mut s, mut lex, MD_HTML_BLOCK_1_START) }
+            }
+        }
+        if !next_valid && lex.lookahead == '/' {
+            let _ = md_advance(mut s, mut lex, src)
+            if lex.lookahead == '>' { let _ = md_advance(mut s, mut lex, src); tag_closed = true }
+        }
+        if (next_valid || tag_closed) && md_has(mask, MD_HTML_BLOCK_6_START) {
+            for known in MD_HTML_6 { if name == std.bytes.of_str(known) { return md_html(mut s, mut lex, MD_HTML_BLOCK_6_START) } }
+        }
+    }
+    if !md_has(mask, MD_HTML_BLOCK_7_START) { return false }
+    if !tag_closed {
+        while md_is_alnum(lex.lookahead) || lex.lookahead == '-' { let _ = md_advance(mut s, mut lex, src) }
+        if closing { let _ = md_blanks(mut s, mut lex, src) } else if !md_html_attributes(mut s, mut lex, src) { return false }
+        if lex.lookahead != '>' { return false }
+        let _ = md_advance(mut s, mut lex, src)
+    }
+    let _ = md_blanks(mut s, mut lex, src)
+    md_is_newline(lex) && md_html(mut s, mut lex, MD_HTML_BLOCK_7_START)
+}
+
+/// Goes over the attributes of a tag and a `/` after them. `false` if that's not what they are.
+priv fn md_html_attributes(mut s: Markdown, mut lex: ExtLexer, src: [u8]) -> bool {
+    let had_blank = false
+    while true {
+        if md_blanks(mut s, mut lex, src) > 0 { had_blank = true }
+        if lex.lookahead == '/' { let _ = md_advance(mut s, mut lex, src); return true }
+        if lex.lookahead == '>' { return true }
+        if !had_blank || !(is_c_walpha(lex.lookahead) || lex.lookahead == '_' || lex.lookahead == ':') { return false }
+        let _ = md_advance(mut s, mut lex, src)
+        while md_is_alnum(lex.lookahead) || lex.lookahead == '_' || lex.lookahead == '.' || lex.lookahead == ':' || lex.lookahead == '-' { let _ = md_advance(mut s, mut lex, src) }
+        had_blank = md_blanks(mut s, mut lex, src) > 0
+        if lex.lookahead != '=' { continue }
+        let _ = md_advance(mut s, mut lex, src)
+        had_blank = false
+        let _ = md_blanks(mut s, mut lex, src)
+        let quote = lex.lookahead
+        if quote == '\'' || quote == '"' {
+            let _ = md_advance(mut s, mut lex, src)
+            while lex.lookahead != quote && !md_is_newline(lex) && !lex.at_eof { let _ = md_advance(mut s, mut lex, src) }
+            if lex.lookahead != quote { return false }
+            let _ = md_advance(mut s, mut lex, src)
+        } else {
+            let had_one = false
+            while !lex.at_eof && match lex.lookahead { ' ' | '\t' | '"' | '\'' | '=' | '<' | '>' | '`' | '\n' | '\r' => false, _ => true } {
+                let _ = md_advance(mut s, mut lex, src)
+                had_one = true
+            }
+            if !had_one { return false }
+        }
+    }
+    false
+}
+
+/// A table starts here if the next line consists of dashes, for as many cells as this one has.
+priv fn md_pipe_table(mut s: Markdown, mut lex: ExtLexer, src: [u8]) -> bool {
+    md_mark(s, mut lex)
+    let cells: u32 = 0
+    let starting_pipe = false
+    let ending_pipe = false
+    if lex.lookahead == '|' { starting_pipe = true; let _ = md_advance(mut s, mut lex, src) }
+    while !md_is_newline(lex) && !lex.at_eof {
+        if lex.lookahead == '|' {
+            cells += 1
+            ending_pipe = true
+            let _ = md_advance(mut s, mut lex, src)
+            continue
+        }
+        if !md_is_blank(lex) { ending_pipe = false }
+        let is_escape = lex.lookahead == '\\'
+        let _ = md_advance(mut s, mut lex, src)
+        if is_escape && md_is_punctuation(lex.lookahead) { let _ = md_advance(mut s, mut lex, src) }
+    }
+    if cells == 0 && !(starting_pipe && ending_pipe) { return false }
+    if !ending_pipe { cells += 1 }
+
+    if !md_is_newline(lex) { return false }
+    md_newline(mut s, mut lex, src)
+    s.column = 0
+    s.indentation = md_blanks(mut s, mut lex, src)
+    s.simulate = true
+    for i in 0..s.blocks.len() { if !md_match(mut s, mut lex, src, s.blocks[i]) { return false } }
+
+    let dashes: u32 = 0
+    if lex.lookahead == '|' { let _ = md_advance(mut s, mut lex, src) }
+    while true {
+        let _ = md_blanks(mut s, mut lex, src)
+        if lex.lookahead == '|' {
+            dashes += 1
+            let _ = md_advance(mut s, mut lex, src)
+            continue
+        }
+        if lex.lookahead == ':' {
+            let _ = md_advance(mut s, mut lex, src)
+            if lex.lookahead != '-' { return false }
+        }
+        let had_minus = lex.lookahead == '-'
+        while lex.lookahead == '-' { let _ = md_advance(mut s, mut lex, src) }
+        if had_minus { dashes += 1 }
+        if lex.lookahead == ':' {
+            if !had_minus { return false }
+            let _ = md_advance(mut s, mut lex, src)
+        }
+        let _ = md_blanks(mut s, mut lex, src)
+        if lex.lookahead == '|' {
+            if !had_minus { dashes += 1 }
+            let _ = md_advance(mut s, mut lex, src)
+            continue
+        }
+        if !md_is_newline(lex) { return false }
+        break
+    }
+    lex.result_symbol = MD_PIPE_TABLE_START
+    cells == dashes
+}
+
+priv fn md_scan(mut s: Markdown, mut lex: ExtLexer, src: [u8], mask: u64) -> bool {
+    // The grammar found that this reading is wrong, and wants it to end.
+    if md_has(mask, MD_TRIGGER_ERROR) { lex.result_symbol = MD_ERROR; return true }
+    if md_has(mask, MD_CLOSE_BLOCK) {
+        s.state = s.state | MD_CLOSE_BLOCK_NEXT
+        lex.result_symbol = MD_CLOSE_BLOCK
+        return true
+    }
+    if lex.at_eof {
+        if md_has(mask, MD_TOKEN_EOF) { lex.result_symbol = MD_TOKEN_EOF; return true }
+        if s.blocks.len() == 0 { return false }
+        lex.result_symbol = MD_BLOCK_CLOSE
+        if !s.simulate { s.blocks.truncate(s.blocks.len() - 1) }
+        return true
+    }
+
+    if s.state & MD_MATCHING == 0 {
+        s.indentation = (s.indentation + md_blanks(mut s, mut lex, src)) & 0xFF
+        if md_has(mask, MD_INDENTED_CHUNK_START) && !md_has(mask, MD_NO_INDENTED_CHUNK) && s.indentation >= 4 && !md_is_newline(lex) {
+            lex.result_symbol = MD_INDENTED_CHUNK_START
+            md_push(mut s, MB_INDENTED_CODE)
+            s.indentation -= 4
+            return true
+        }
+        match lex.lookahead {
+            // This one is empty.
+            '\r' | '\n' => if md_has(mask, MD_BLANK_LINE_START) { lex.result_symbol = MD_BLANK_LINE_START; return true }
+            '`' | '~' => return md_fenced_code_block(mut s, mut lex, src, mask)
+            '*' => return md_star(mut s, mut lex, src, mask)
+            '_' => return md_thematic_break_underscore(mut s, mut lex, src, mask)
+            '>' => return md_block_quote(mut s, mut lex, src, mask)
+            '#' => return md_atx_heading(mut s, mut lex, src, mask)
+            '=' => return md_setext_underline(mut s, mut lex, src, mask)
+            '+' => return md_plus(mut s, mut lex, src, mask)
+            '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => return md_ordered_list_marker(mut s, mut lex, src, mask)
+            '-' => return md_minus(mut s, mut lex, src, mask)
+            '<' => return md_html_block(mut s, mut lex, src, mask)
+            _ => {}
+        }
+        if !md_is_newline(lex) && md_has(mask, MD_PIPE_TABLE_START) { return md_pipe_table(mut s, mut lex, src) }
+    } else {
+        // At the start of a line, going through the open blocks.
+        let went_on = false
+        while s.matched < s.blocks.len() {
+            if s.matched == s.blocks.len() - 1 && s.state & MD_CLOSE_BLOCK_NEXT != 0 {
+                if !went_on { s.state = s.state & (255 ^ MD_CLOSE_BLOCK_NEXT) }
+                break
+            }
+            if !md_match(mut s, mut lex, src, s.blocks[s.matched]) {
+                if s.state & MD_WAS_SOFT_BREAK != 0 { s.state = s.state & (255 ^ MD_MATCHING) }
+                break
+            }
+            went_on = true
+            s.matched += 1
+        }
+        if went_on {
+            if s.matched == s.blocks.len() { s.state = s.state & (255 ^ MD_MATCHING) }
+            lex.result_symbol = MD_BLOCK_CONTINUATION
+            return true
+        }
+        if s.state & MD_WAS_SOFT_BREAK == 0 && s.blocks.len() > 0 {
+            lex.result_symbol = MD_BLOCK_CLOSE
+            s.blocks.truncate(s.blocks.len() - 1)
+            if s.matched == s.blocks.len() { s.state = s.state & (255 ^ MD_MATCHING) }
+            return true
+        }
+    }
+
+    let in_table = md_has(mask, MD_PIPE_TABLE_LINE_ENDING)
+    let can_go_on = md_has(mask, MD_SOFT_LINE_ENDING) || in_table
+    if !(md_has(mask, MD_LINE_ENDING) || can_go_on) || !md_is_newline(lex) { return false }
+    md_newline(mut s, mut lex, src)
+    s.indentation = 0
+    s.column = 0
+    if s.state & MD_CLOSE_BLOCK_NEXT == 0 && can_go_on {
+        // Whether the next line goes on with this paragraph, or starts something.
+        ext_mark_end(mut lex)
+        s.indentation = md_blanks(mut s, mut lex, src)
+        s.simulate = true
+        let was_matched = s.matched
+        s.matched = 0
+        while s.matched < s.blocks.len() && md_match(mut s, mut lex, src, s.blocks[s.matched]) { s.matched += 1 }
+        let one = s.matched > 0
+        let all = s.matched == s.blocks.len()
+        if !lex.at_eof && !md_scan(mut s, mut lex, src, MD_INTERRUPTS) {
+            s.matched = 0
+            s.indentation = 0
+            s.column = 0
+            s.state = if one { s.state | MD_MATCHING } else { s.state & (255 ^ MD_MATCHING) }
+            if !in_table {
+                lex.result_symbol = MD_SOFT_LINE_ENDING
+                s.state = s.state | MD_WAS_SOFT_BREAK
+                return true
+            }
+            if all { lex.result_symbol = MD_PIPE_TABLE_LINE_ENDING; return true }
+        } else { s.matched = was_matched }
+        s.indentation = 0
+        s.column = 0
+    }
+    if !md_has(mask, MD_LINE_ENDING) { return false }
+    s.matched = 0
+    s.state = if s.blocks.len() > 0 { s.state | MD_MATCHING } else { s.state & (255 ^ MD_MATCHING) }
+    s.state = s.state & (255 ^ MD_WAS_SOFT_BREAK)
+    lex.result_symbol = MD_LINE_ENDING
+    true
+}
+
+priv fn markdown_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let s = Markdown { state: 0, matched: 0, indentation: 0, column: 0, fence: 0, blocks: [], simulate: false }
+    if state.len() >= 5 {
+        s.state = state[0]
+        s.matched = state[1].to_u64()
+        s.indentation = state[2].to_u32()
+        s.column = state[3].to_u32()
+        s.fence = state[4].to_u32()
+        s.blocks.push_bytes(state.view_of()[5..state.len()])
+    }
+    if !md_scan(mut s, mut lex, src, ext_valid_bits(lang, ext_lex_state, 0)) { return false }
+    state.clear()
+    state.push(s.state)
+    state.push((s.matched & 0xFF).to_u8())
+    state.push((s.indentation & 0xFF).to_u8())
+    state.push(s.column.to_u8())
+    state.push(s.fence.to_u8())
+    if s.blocks.len() > 0 { state.push_bytes(s.blocks) }
+    true
+}

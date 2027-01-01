@@ -356,7 +356,7 @@ priv fn Preview.draw(mut v: Preview, mut g: terminal.Grid, mut e: Editor, theme:
         if v.grammar.found.len() > 0 {
             let (from, to) = e.visible()
             v.grammar.found[0].update(e)
-            tones = v.grammar.found[0].tones(from, to)
+            tones = v.grammar.tones(from, to)
         }
     }
     draw_text(mut g, e, tones, theme, area)
