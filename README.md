@@ -29,8 +29,8 @@ and `:q` to quit.
 ## What works
 
 Selections, motions, jumps, editing, search, match mode, macros, registers, undo and insert mode follow Helix, and are
-checked against Helix's own integration tests. `space ?` lists every command and its keys. Not there yet: completion
-and the mouse. The plan is in [docs/roadmap.md](docs/roadmap.md).
+checked against Helix's own integration tests. `space ?` lists every command and its keys. The mouse isn't there
+yet. The plan is in [docs/roadmap.md](docs/roadmap.md).
 
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
@@ -82,6 +82,11 @@ While you type, a list of what can come next opens after a short pause, or at on
 `Ctrl-x` asks for it. `Tab` and `Shift-Tab` go through it and put each entry into the text to look at. Typing on or
 `Enter` keeps it, and `Ctrl-c` takes it out again. If it needs an import, that's added too. `auto-completion = false` in
 the settings leaves only `Ctrl-x`.
+
+`:format` formats the file and `=` what's selected, which fewer servers can do: `gopls`, `rust-analyzer` and
+`goblish lsp` only format whole files. It's one step to undo, and the cursor stays where it was. With `auto-format = true`
+in the settings, files are formatted when you save them. Unlike in Helix, that's off for every language until you say so.
+If that takes over two seconds, or the code has a mistake in it, the file is saved as it is and goblin says why.
 
 The protocol is in an extension (`extensions/blood/lsp`), which is confined like the others: goblin starts the server and
 passes on what they say to each other. The server itself isn't confined, and may do whatever you may.
@@ -203,6 +208,7 @@ is wrong, goblin says what and uses the rest. goblin never reads settings from a
 theme = "forest"
 continue-comments = true                            # Enter, `o` and `O` in a comment start another
 auto-completion = true                              # offer completions while you type, if there's a language server
+auto-format = false                                 # format files when they're saved, if the language server can
 
 [keys.normal]
 C-s = ":w"                                          # what you'd type after `:`, plugins' commands too
@@ -219,6 +225,7 @@ j = { k = "normal_mode" }                           # jk to stop typing
 [language.python]
 indent = 4                                          # or "tab"
 tab-width = 8
+auto-format = true                                  # only here
 files = ["SConstruct"]                              # besides those goblin knows
 comment-tokens = ["#", "#:"]                        # the first is what `Ctrl-c` puts in
 

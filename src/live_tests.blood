@@ -74,6 +74,7 @@ priv fn Serving.write(s: Serving, name: str, text: str) needs { std.sys.Fs } {
     try { make_folder(path)?; std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => {} }
 }
 priv fn Serving.write_bytes(s: Serving, name: str, raw: Vec<u8>) needs { std.sys.Fs } { std.sys.Fs.write("${s.dir}/$name", raw) catch { std.sys.IoError { .. } => {} } }
+priv fn Serving.on_disk(s: Serving, name: str) -> str needs { std.sys.Fs } { lossy(std.sys.Fs.read("${s.dir}/$name") catch { std.sys.IoError { .. } => Vec.new<u8>() }) }
 priv fn Serving.name(s: Serving) -> str { file_name(s.e.path) }
 priv fn Serving.end(move s: Serving) needs { std.sys.Process } {
     let Serving { plugins, live, dir, .. } = move s
@@ -447,4 +448,137 @@ test "answers about what was typed before" {
         assert s.e.completing.list is .None && !s.e.is_error
         s.end()
     }
+}
+
+test "formatting with a server" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // With an edit for each line or one for it all, and columns counted in either way.
+        for options in ["", "--utf16 --split", "--format whole", "--format whole --utf16 --full"] {
+            let s = Serving.new("lsp-format", options, ["a {\n𝄞 {\nb c  \n  }\n\n\n\n   }\nlast\n"])?
+            let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+            s.keys("jjwwd:format<ret>")
+            let is_done = s.until { s => s.live.asked is .None }
+            let (text, said, at) = (lossy(s.e.text()), s.e.status.clone(), s.e.store.slice(s.e.root, s.e.selection.main().cursor(s.e.store, s.e.root), s.e.store.len(s.e.root)))
+            // Once more there's nothing to do, and it's one step to undo.
+            s.keys(":fmt<ret>")
+            let is_done_again = s.until { s => s.live.asked is .None }
+            let again = s.e.status.clone()
+            s.keys("u")
+            let undone = lossy(s.e.text())
+            s.keys("U")
+            let is_same = s.until { s => s.dump("") == lossy(s.e.text()) }
+            let asked = s.dump(".format")
+            s.end()
+            assert is_ready && is_done && is_done_again && is_same && text == "a {\n  𝄞 {\n    b\n  }\n\n}\nlast\n" && said == "formatted" && again == "nothing to format"
+            assert undone == "a {\n𝄞 {\nb \n  }\n\n\n\n   }\nlast\n" && lossy(at).starts_with("\n  }") && asked == "2s 2s "
+        }
+    }
+}
+
+test "formatting a selection" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-format-part", "--utf16", ["a {\n\t𝄞\n  b\n c\n}\n"])?
+        let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("jjx=")
+        let is_done = s.until { s => s.live.asked is .None }
+        let (text, asked) = (lossy(s.e.text()), s.dump(".format"))
+        s.keys("ggC=")
+        let several = s.e.status.clone()
+        s.end()
+        // Indented as the file is.
+        assert is_ready && is_done && text == "a {\n\t𝄞\n\tb\n c\n}\n" && asked == "4t:7-11 " && several == "only one selection can be formatted at a time"
+        for (options, keys, said) in [("--no-part", "=", "this server only formats whole files: :format"), ("--format no", "=", "this server doesn't format"), ("--format no", ":format<ret>", "this server doesn't format")] {
+            let s = Serving.new("lsp-format-part", options, ["  a\n"])?
+            let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+            s.keys(keys)
+            let is_said = s.until { s => s.e.status == said } && s.e.is_error
+            s.end()
+            assert is_ready && is_said
+        }
+    }
+}
+
+test "formatting that comes too late, or can't be done" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-format-late", "--slow 0.2", ["  a\nb\n"])?
+        let is_ready = s.until { s => s.live.sessions[0].can is .Some(_) }
+        // Going elsewhere meanwhile is fine, but not typing.
+        s.keys(":format<ret>ix<esc>")
+        let is_late = s.until { s => s.live.asked is .None }
+        let (late, why) = (lossy(s.e.text()), s.e.status.clone())
+        s.keys("u:format<ret>j")
+        let is_done = s.until { s => s.live.asked is .None }
+        let (done, line) = (lossy(s.e.text()), s.e.main_line())
+        // What's typed at the bottom is finished first.
+        s.keys("u:format<ret>/b")
+        std.time.sleep(std.time.millis(500))
+        let _ = s.until { s => s.live.held is .Some(_) }
+        let held = lossy(s.e.text())
+        s.keys("<esc>")
+        let after = lossy(s.e.text())
+        // A macro waits for it.
+        s.keys("uQ:format<ret>Qu")
+        let _ = s.until { s => s.live.asked is .None }
+        s.keys("uq")
+        let played = lossy(s.e.text())
+        s.keys("iUNFINISHED<esc>:format<ret>")
+        let is_told = s.until { s => s.live.asked is .None }
+        let unfinished = s.e.status.clone()
+        s.end()
+        assert is_ready && is_late && late == "x  a\nb\n" && why == "the text has changed since, so it wasn't formatted"
+        assert is_done && done == "a\nb\n" && line == 1 && held == "  a\nb\n" && after == "a\nb\n" && played == "a\nb\n"
+        assert is_told && unfinished == "the language server: it isn't finished"
+        // Bytes that aren't text would be lost.
+        let s = Serving.new("lsp-format-late", "", ["a\n"])?
+        s.write_bytes("b.go", [' ', 0xFF, '\n'])
+        s.keys(":o ${s.dir}/b.go<ret>:format<ret>")
+        let said = s.e.status.clone()
+        s.end()
+        assert said == "there are bytes in it that aren't text"
+    }
+}
+
+test "formatting when a file is saved" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-format-save", "", ["  a\n", "  b\n", "  c\n"])?
+        // Only if it's asked for.
+        s.keys("o<esc>:w<ret>")
+        let plain = s.on_disk("a.go")
+        s.e.settings.auto_format = true
+        // At once, without waiting for the server to be there first.
+        s.keys(":w<ret>")
+        let (first, said) = (s.on_disk("a.go"), s.e.status.clone())
+        // Those that aren't in front too, and the server knows what became of them.
+        for keys in [":o ${s.dir}/b.go<ret>", "A <esc>", ":o ${s.dir}/c.go<ret>", "A <esc>", ":wa<ret>"] { s.keys(keys) }
+        let (b, c, all) = (s.on_disk("b.go"), s.on_disk("c.go"), s.e.status.clone())
+        let is_known = s.until { s => s.dump(".saved").ends_with("b.go c.go ") || s.dump(".saved").ends_with("c.go b.go ") }
+        // It's saved anyway if it can't be formatted, with the reason.
+        s.keys("iUNFINISHED<esc>:w<ret>")
+        let (bad, why, is_error) = (s.on_disk("c.go"), s.e.status.clone(), s.e.is_error)
+        s.keys(":o ${s.dir}/b.go<ret>iUNFINISHED<esc>:o ${s.dir}/c.go<ret>:wa<ret>")
+        let why_all = s.e.status.clone()
+        // One that the server was never told of.
+        s.write("d.go", " d\n")
+        s.keys(":o ${s.dir}/d.go<ret>A <esc>:o ${s.dir}/c.go<ret>:wa<ret>")
+        let (unknown, why_unknown) = (s.on_disk("d.go"), s.e.status.clone())
+        s.keys("iHANG<esc>")
+        let start = std.perf.now_ns()
+        s.keys(":w<ret>")
+        let (took, hung, late) = (std.perf.now_ns() - start, s.on_disk("c.go"), s.e.status.clone())
+        s.end()
+        assert all == "wrote 2 files"
+        assert plain == "  a\n\n" && first == "a\n\n" && said.contains("wrote") && b == "b\n" && c == "c\n" && all == "wrote 2 files" && is_known
+        assert bad.contains("UNFINISHED") && is_error && why.contains("wrote") && why.ends_with("; not formatted: the language server: it isn't finished")
+        assert why_all.contains("wrote 1 file; not formatted: ") && why_all.contains("b.go: the language server: it isn't finished")
+        assert unknown == " d \n" && why_unknown.contains("d.go: the language server doesn't know it yet")
+        assert hung.contains("HANG") && late.ends_with("not formatted: the language server took too long") && took < 4000000000
+    }
+}
+
+test "a language that's formatted when it's saved" {
+    let s = read_settings("auto-format = true\n[language.go]\nauto-format = false\n")
+    let e = Editor.new([])
+    e.use_settings(s)
+    for (path, is_on) in [("a.go", false), ("a.rs", true)] { e.path = path.clone(); assert e.auto_format(e.settings) == is_on }
+    for bad in ["auto-format = 1\n", "[language.go]\nauto-format = \"yes\"\n"] { assert read_settings(bad).problems.len() == 1 }
 }
