@@ -1,0 +1,83 @@
+namespace goblin
+
+/// What's listed for a file called `name` with this text.
+priv fn names_in(name: str, text: str) -> str needs { std.sys.Fs } {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = name.clone()
+    let g = Grammar { dir: "runtime/grammars" }
+    g.list_names(mut e, "")
+    let .Some(p) = e.picker else { return e.status.clone() }
+    let out = ""
+    for i in 0..p.count() { out.push("${p.marks[p.nth(i)]} ${p.names[p.nth(i)]}|") }
+    out.replace("  ", " ")
+}
+
+test "names by syntax in Blood" {
+    provide { std.sys.SystemFs } {
+        let out = names_in("a.blood", "namespace x\n\npub struct Box { a: u64 }\nenum E { A, B }\ntrait T { fn t(s: Self) }\nconst N: u64 = 1\ntype Y = u64\nfn Box.area(b: Box) -> u64 { b.a }\nimpl T for Box {\n    fn t(s: Box) {}\n}\ntest \"it works\" { assert true }\n")
+        assert out == "struct Box 3|enum E 4|trait T 5|function t 5|constant N 6|type Y 7|function Box.area 8|function t 10|test it works 12|"
+        // After something that can't be read too, and not what the parser was given to go on with.
+        let broken = names_in("a.blood", "fn one() {}\nfn two( {\n  let x = = 3\n}\nfn three() {}\n")
+        assert broken.contains("function one 1|") && broken.contains("function three 5|")
+    }
+}
+
+test "names by syntax in Rust, Go and C" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.rs", "const N: u8 = 1;\nstatic S: u8 = 1;\nstruct Box;\nenum E { A }\ntrait T { fn t(&self); }\nimpl Box { fn area(&self) {} }\nmod m { fn inner() {} }\nmacro_rules! mac { () => {} }\ntype Y = u8;\nunion U { a: u8 }\n")
+            == "constant N 1|constant S 2|struct Box 3|enum E 4|trait T 5|function t 5|function area 6|module m 7|function inner 7|macro mac 8|type Y 9|union U 10|"
+        assert names_in("a.go", "package a\n\nconst N = 1\n\nvar v, w = 1, 2\n\nvar (\n\tx int\n)\n\ntype Box struct{ a int }\ntype I interface{ M() }\ntype Y int\ntype Z = int\n\nfunc (b Box) Area() int { const c = 1; var d int; return d }\nfunc main() {}\n")
+            == "constant N 3|variable v 5|variable w 5|variable x 8|struct Box 11|interface I 12|type Y 13|type Z 14|method Area 16|function main 17|"
+        // One that's only mentioned isn't defined here.
+        assert names_in("a.c", "#define N 1\n#define F(x) x\nstruct box { int a; };\nenum e { A };\ntypedef struct box Box;\nstatic int *area(struct box *b) { return f(b); }\nint main(void) { return 0; }\n")
+            == "constant N 1|macro F 2|struct box 3|enum e 4|type Box 5|function area 6|function main 7|"
+    }
+}
+
+test "names by syntax in C that are only parameters, or have a type with a star" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.c", "void f(int cb(int), int *ptr(void));\nint g(int cb(int)) { return 0; }\n") == "function f 1|function g 2|"
+        assert names_in("a.c", "typedef int (*Handler)(int);\ntypedef struct node *Node;\ntypedef int Plain(int);\n") == "type Handler 1|type Node 2|type Plain 3|"
+    }
+}
+
+test "quotes around names" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.toml", "[\"a\".\"b\"]\n['c'.d]\n['e f']\n") == "section \"a\".\"b\" 1|section 'c'.d 2|section e f 3|"
+        assert names_in("a.blood", "test \"says \\\"hi\\\"\" {}\n") == "test says \\\"hi\\\" 1|"
+    }
+}
+
+test "names by syntax in Python, JavaScript and TypeScript" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.py", "N = 1\n\nclass Box:\n    w = 2\n    def area(self):\n        x = 1\n    @property\n    def wide(self): pass\n\ndef main():\n    def inner(): pass\n")
+            == "variable N 1|class Box 3|method area 5|method wide 8|function main 10|function inner 11|"
+        let js = "class Box {\n  area() {}\n}\nfunction f() {}\nfunction* g() {}\nconst h = () => 1;\nconst n = 1;\nexports.k = function () {};\nconst o = { p: () => 1 };\n"
+        let found = "class Box 1|method area 2|function f 4|function g 5|function h 6|function k 8|function p 9|"
+        assert names_in("a.js", js) == found
+        for name in ["a.ts", "a.tsx"] {
+            assert names_in(name, "${js}interface I { m(): void }\ntype Y = number;\nenum E { A }\nabstract class C { abstract q(): void }\nnamespace M { export function r() {} }\n")
+                == "${found}interface I 10|method m 10|type Y 11|enum E 12|class C 13|method q 13|module M 14|function r 14|"
+        }
+    }
+}
+
+test "names by syntax in Goblish and markup" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.goblish", "type Shape = Dot | Line of Int\nlet n = 1\nlet area x =\n  let inner y = y\n  inner x\nlet rec f x = g x\nand g x = f x\n") == "type Shape 1|value n 2|function area 3|function f 6|function g 7|"
+        // Also around a mistake.
+        assert names_in("a.goblish", "let one x = x\nlet two = = )\nlet three x = x\n").contains("function three 3|")
+        assert names_in("a.md", "# One\n\ntext\n\nTwo *b*\n===\n\n```sh\n# not one\n```\n\n## Three") == "section One 1|section Two *b* 5|section Three 12|"
+        assert names_in("a.toml", "top = 1\n\n[one]\nin = 1\n[one.two]\n[[three]]\n[\"four x\"]\n") == "key top 1|section one 3|section one.two 5|section three 6|section four x 7|"
+        assert names_in("a.json", "{\n  \"one\": { \"in\": 1 },\n  \"two\": []\n}\n") == "key one 2|key two 3|"
+        assert names_in("a.yaml", "one:\n  in: 1\n\"two\": 2\n") == "key one 1|key two 3|"
+    }
+}
+
+test "no names by syntax" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.go", "package a\n") == "no names here"
+        assert names_in("notes.txt", "x\n") == "there's no language server or grammar that knows the names in this file"
+        assert names_in("a.go", "x".repeat(SYNTAX_MAX + 1)) == "the file is too big to look for names in it"
+    }
+}

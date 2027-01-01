@@ -43,7 +43,7 @@
 ///                                     for `complete`. TEXT replaces what's between two places, or the word if they're empty.
 ///                                     NAME is what typed letters are compared with. IS_ALL is `1` or `0`.
 ///     detail ID ITEM TEXT UNITS (LINE COLUMN LINE COLUMN TEXT)...   and what taking it changes elsewhere
-///     can NAME...                     once the server runs: `rename`, `actions`, `find`, `format`, and `format-part` for a part of a file
+///     can NAME...                     once the server runs: `rename`, `actions`, `find`, `symbols`, `format`, and `format-part` for a part of a file
 ///     listed ID UNITS (PATH LINE COLUMN KIND TEXT)...   the same, but always as a list, with a word and what to say for each.
 ///                                     For `find`, and the commands `problems` and `symbols`.
 ///     changes ID UNITS (PATH LINE COLUMN LINE COLUMN TEXT)...   for `rename` and `act`
@@ -555,6 +555,8 @@ priv fn Live.tell_change(mut l: Live, mut e: Editor) needs { std.sys.Process } {
 pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, name: str) needs { std.sys.Process, std.sys.Fs } {
     // The file may have been opened since the last step.
     l.step(mut e, mut d, mut files, mut all)
+    // As in Helix. That's also of use until the server is ready.
+    if name == SYMBOLS && l.cannot_list() is .Some(why) { e.requests.push(.ListNames { why }); return }
     let .Some(i) = l.front_for(mut e, if name == PROBLEMS_HERE { PROBLEMS } else { name }) else { return }
     if name == RENAME { e.ask_for_name(); return }
     if name == PROBLEMS_HERE { l.list_problems(mut e); return }
@@ -579,6 +581,17 @@ pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut a
         l.asked = .Some(Asked { id: l.last_asked, session: l.front, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_wide: name == PROBLEMS })
     }
     l.wait_if_playing(mut e, mut d, mut files, mut all)
+}
+
+/// Why no server lists the names in the file in front, or "" if there just isn't any. `None` if one does.
+priv fn Live.cannot_list(l: Live) -> Option<str> {
+    let .Some(i) = l.index(l.front) else { return .Some("") }
+    let s = l.sessions[i]
+    if !s.asks.contains(SYMBOLS) { return .Some("${s.name} doesn't know $SYMBOLS") }
+    if s.is_missing { return .Some("there's no language server running") }
+    let .Some(list) = s.can else { return .Some("the language server isn't ready yet") }
+    if s.server is .None { return .Some("the language server has stopped") }
+    if list.contains(SYMBOLS) { .None } else { .Some("this server doesn't list names") }
 }
 
 /// The session for the file in front, if it may know about `name`. Says why if there's none.

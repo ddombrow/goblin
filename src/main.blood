@@ -280,6 +280,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
                 grammar.load(mut e)
                 if grammar.found.len() > 0 { e.select_syntax(mut grammar.found[0], cmd) } else { e.select_with_plugin(mut plugins, cmd) }
             }
+            .ListNames { why } => grammar.list_names(mut e, why)
             .Open { path, force } => if is_folder(path) { files.pick(mut e, .In { dir: path.clone() }) } else { files.open(mut e, mut d, path, force) }
         }
     }

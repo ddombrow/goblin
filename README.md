@@ -103,7 +103,8 @@ until you say so, with `:wa`. Undoing is for each file by itself. If some of it 
 taking out a function. The one you choose is done like a renaming: all of it or nothing, in any files, and not saved.
 
 `space s` lists the names defined in the file, and `space S` those in the whole project, which the server looks for as you
-type. `space d` lists what's wrong in the file and `space D` in the project, errors first. How much of the project that is
+type. Without a server, or until it's ready, `space s` goes by the file's syntax, in all the built-in languages: headings in
+Markdown, and the keys at the top in JSON and YAML. `syntax_symbol_picker` always does that, if you give it a key. `space d` lists what's wrong in the file and `space D` in the project, errors first. How much of the project that is
 depends on the server.
 
 `:format` formats the file and `=` what's selected, which fewer servers can do: `gopls`, `rust-analyzer` and
@@ -318,6 +319,7 @@ keys is pressed, and then has two seconds. `runtime/goblish/syntax.goblish` list
 
 What a function, an argument or a string is in the built-in languages is in `runtime/grammars/NAME.objects.scm`: Helix's
 queries, followed by goblin's own from `tools/grammars`. After changing those, run `tools/grammars/build.py --objects`.
+The names that `space s` lists without a server are in `NAME.names.scm` there, which are goblin's own and are changed in place.
 
 `tools/grammars/build.py blood` gets Blood's grammar and highlight query from the Blood commit in `grammars.txt`. Its
 repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, the version Blood's own CI uses.

@@ -386,3 +386,44 @@ test "lines that are gone since" {
         assert s.e.picker is .Some(p) && p.wanted == ""
     }
 }
+
+test "the names in a file without a name" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = Choosing { e: Editor.new([]), d: Disk {}, grammar: Grammar { dir: "runtime/grammars" } }
+        s.e.file = s.files.add_front()
+        s.e.use_settings(read_settings("[keys.normal]\nX = \"syntax_symbol_picker\"\n"))
+        s.keys(":lang go<ret>ifunc one() {}<ret><ret>func two() {}<esc>X")
+        let file = s.e.file
+        let v = Preview { grammar: Grammar { dir: "runtime/grammars" } }
+        s.keys("two")
+        // With its colours, and at the name, not at the cursor.
+        assert row_of(s.screen_with(mut v, 100, 20), 2).contains("func one") && v.grammar.language == .Some("go") && v.lines == .Some((2, 2)) && v.shown == 0
+        // The same after something else was shown.
+        s.keys("<esc>:o README.md<ret><space>fsrc/picker.blood")
+        let _ = s.screen_with(mut v, 100, 20)
+        s.keys("<esc>")
+        let live = Live {}
+        let plugins = Plugins.new("/nothing", "")
+        s.e.last_picker = .None
+        s.files.show(mut s.e, mut s.d, file, false)
+        s.keys("Xtwo")
+        assert row_of(s.screen_with(mut v, 100, 20), 2).contains("func one")
+        // From another file it's still the one without a name that's gone to.
+        s.keys("<esc>:o README.md<ret>")
+        s.keys("<space>'")
+        assert row_of(s.screen_with(mut v, 100, 20), 2).contains("func one")
+        s.e.key(Key { name: "ret", text: "" })
+        ask_live(mut s.e, mut s.d, mut s.files, mut plugins, mut live)
+        assert s.e.file == file && s.e.main_line() == 2
+        // Once it's closed there's nothing to go to.
+        s.keys("X<esc>:bc!<ret>:o src/main.blood<ret>")
+        let _ = s.screen_with(mut v, 100, 20)
+        s.keys("<space>'")
+        assert row_of(s.screen_with(mut v, 100, 20), 2).contains("not open any more")
+        s.e.key(Key { name: "ret", text: "" })
+        ask_live(mut s.e, mut s.d, mut s.files, mut plugins, mut live)
+        assert s.e.path == "src/main.blood" && s.e.status == "that file isn't open any more"
+        plugins.stop()
+        live.stop()
+    }
+}

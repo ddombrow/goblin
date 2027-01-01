@@ -900,16 +900,58 @@ test "the lists of names" {
             assert here == "struct Box  1|function area  2|function main  3|" && at == 16 && all == if options == "" { "struct Box  a.go:1|function area  a.go:2|function main  a.go:3|function mainly  b.go:2|" } else { "" }
             assert is_open && name == "b.go" && line == 1 && none == "" && played == "b.go"
         }
-        let s = Serving.new("lsp-names", "--no-names", ["x\n"])?
+        let s = Serving.new("lsp-names", "--no-names", ["func f() {}\n"])?
+        s.grammar = Grammar { dir: "runtime/grammars" }
         let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
         s.keys("<space>S")
         let find = s.e.status.clone()
         s.keys("<space>s")
-        let is_told = s.until { s => s.e.status == "this server doesn't list names" }
+        let by_syntax = s.listed()
+        s.keys("<esc>")
         s.keys("<space>D")
         let is_fine = s.until { s => s.e.status == "no problems" }
         s.end()
-        assert find == "this server doesn't look for names" && is_told && is_fine
+        assert find == "this server doesn't look for names" && by_syntax == "function f  1|" && is_fine
+    }
+}
+
+test "the names in a file without a server, or before it's ready" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-names-none", "", ["package a\n\nfunc one() {}\nfunc two() {}\n"])?
+        s.grammar = Grammar { dir: "runtime/grammars" }
+        // It hasn't answered yet.
+        s.keys("<space>s")
+        let early = s.listed()
+        s.keys("two<ret>")
+        let (line, chosen) = (s.e.main_line(), s.e.selection.main().cursor(s.e.store, s.e.root))
+        // Back to where it was.
+        s.keys("<C-o>")
+        let back = s.e.main_line()
+        // The server for C can't be started.
+        s.write("b.c", "int main(void) { return 0; }\n")
+        s.keys(":o ${s.dir}/b.c<ret>")
+        s.keys("<space>s")
+        let c = s.listed()
+        s.end()
+        assert early == "function one  3|function two  4|" && line == 3 && chosen == 30 && back == 0 && c == "function main  1|"
+    }
+}
+
+test "why there are no names, without a grammar" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-names-why", "--no-names", ["x\n"])?
+        s.keys("<space>s")
+        let early = s.e.status.clone()
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("<space>s")
+        let ready = s.e.status.clone()
+        s.write("b.c", "x\n")
+        s.keys(":o ${s.dir}/b.c<ret>")
+        let _ = s.until { s => s.live.sessions.len() > 1 && s.live.sessions[1].is_missing }
+        s.keys("<space>s")
+        let missing = s.e.status.clone()
+        s.end()
+        assert early == "the language server isn't ready yet" && ready == "this server doesn't list names" && missing == "there's no language server running"
     }
 }
 

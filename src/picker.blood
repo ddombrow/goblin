@@ -346,6 +346,21 @@ priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.
         return
     }
     v.shown = 0
+    // One without a name is only known by its number.
+    if p.places.len() > 0 && p.places[i].path == "" {
+        let file = p.places[i].file
+        if v.of == "#$file" { return }
+        v.of = "#$file"
+        v.file = []
+        v.said = ""
+        v.grammar.forget_text()
+        let (text, language) = if file == e.file { (e.text(), e.chosen_language.clone()) }
+            else if f.index_of(file) is .Some(k) { (f.others[k].e.text(), f.others[k].e.chosen_language.clone()) }
+            else { v.said = "not open any more"; return }
+        v.take_text("", text)
+        v.file[0].chosen_language = language
+        return
+    }
     let (path, real) = if p.places.len() > 0 { (p.places[i].path.clone(), p.places[i].full.clone()) } else { ("${p.before}${p.names[i]}", p.real(p.names[i])) }
     if v.of == path { return }
     v.of = path.clone()
