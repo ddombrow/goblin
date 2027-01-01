@@ -1,0 +1,39 @@
+/// Code actions: what a language server offers to do about the code at the cursor, such as a fix for a mistake or taking out
+/// a function. They're in a list like the others, where Helix has a small menu, and the one you choose is done like a
+/// rename: in any number of files, either all of it or nothing, and nothing is saved.
+namespace goblin
+
+pub const ACTIONS: str = "actions"
+
+/// What the server offers, if that's what's listed: its answer to the question `id`, for the files as they were then.
+@derive(Eq) pub struct Acts { pub session: u64, pub id: u64, pub ages: Vec<(u64, u32, u64)> }
+
+/// Asks what can be done about what's selected.
+fn Live.ask_actions(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
+    let .Some(i) = l.front_for(mut e, ACTIONS) else { return }
+    // As for a new name, what it changes is in the texts it has.
+    if l.follow_changed(i, e, files) { l.step(mut e, mut d, mut files, mut all) }
+    let .Some(i) = l.front_for(mut e, ACTIONS) else { return }
+    let r = e.selection.main()
+    l.ask_about_files(i, e, files, [b(ACTIONS), b("${l.last_asked + 1}"), b("${r.from()}"), b("${r.to()}")], .None)
+}
+
+/// Lists what the server offers.
+fn Live.take_choices(mut l: Live, session: u64, mut e: Editor, m: Vec<Vec<u8>>) {
+    let ages = if l.asked is .Some(a) { a.ages.clone() } else { return }
+    if !l.is_answer(session, m[1], e) { return }
+    let p = Picker.new()
+    p.acts = .Some(Acts { session, id: number_in(m[1]), ages })
+    p.has_preview = false
+    for k in 2..m.len() { p.names.push(one_line(lossy(m[k]))) }
+    e.picker = .Some(move p)
+}
+
+/// Has the server say what one of them changes.
+pub fn Live.act(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, acts: Acts, item: u64) needs { std.sys.Process, std.sys.Fs } {
+    l.step(mut e, mut d, mut files, mut all)
+    let .Some(i) = l.index(acts.session) else { e.complain("the language server has stopped"); return }
+    if !acts.ages.contains((e.file, e.root, e.age)) { e.complain("nothing was changed: the text has changed since"); return }
+    l.ask_about_files(i, e, files, [b("act"), b("${l.last_asked + 1}"), b("${acts.id}"), b("$item")], .Some(acts.ages.clone()))
+    l.wait_if_playing(mut e, mut d, mut files, mut all)
+}

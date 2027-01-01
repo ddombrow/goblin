@@ -929,3 +929,101 @@ test "how what's listed is drawn" {
     draw_said(mut g, 0, 0, 40, "error", 6, name, 4, Vec.filled<bool>(name.len(), false), theme, theme.selected)
     assert style_at(g, 0, 0).bg == theme.selected
 }
+
+/// Asks what can be done, chooses what fits `what`, and waits until that's over.
+priv fn Serving.act(mut s: Serving, what: str) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    s.keys("<space>a")
+    let _ = s.until { s => s.live.asked is .None }
+    let names = ""
+    if s.e.picker is .Some(p) { for x in p.names { names.push("$x|") } } else { return ("", s.e.status.clone()) }
+    s.keys("$what<ret>")
+    let _ = s.until { s => s.live.asked is .None }
+    (names, s.e.status.clone())
+}
+
+/// Opens the list once the server has said what's wrong in the text as it is now.
+priv fn Serving.until_offered(mut s: Serving) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for _ in 0..50 {
+        s.keys("gg<space>a")
+        let _ = s.until { s => s.live.asked is .None }
+        if s.e.picker is .Some(p) { if p.names.contains("Mend it") { return true } }
+        s.keys("<esc>")
+    }
+    false
+}
+
+test "code actions" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--utf16 --split"] {
+            let s = Serving.new("lsp-actions", options, ["𝄞 bad two\nswap\n\n", "two\n"])?
+            let _ = s.until { s => s.live.sessions[0].can is .Some(_) && s.found() != "" }
+            // What's wrong there goes first, and the server says only then what it changes.
+            s.keys("ww")
+            let (offered, said) = s.act("mend")
+            let mended = lossy(s.e.text())
+            let is_kept = s.e.picker is .Some(_) || s.e.last_picker is .Some(_)
+            // In two files, of which one wasn't open. Nothing is saved, and it's one step to undo.
+            s.keys("w")
+            let (_, both) = s.act("capitals")
+            let (here, on_disk, open) = (lossy(s.e.text()), s.on_disk("b.go"), s.files.others.len())
+            s.keys("u")
+            let undone = lossy(s.e.text())
+            // A command of the server has goblin make the change, once.
+            s.keys("gg/swap<ret>")
+            let (list, top) = s.act("top")
+            let is_known = s.until { s => s.dump("") == "top\n$undone" }
+            let text = lossy(s.e.text())
+            let others: Vec<str> = []
+            for x in ["nothing", "refuse", "something", "file", "browse", "tell"] { let (_, said) = s.act(x); others.push(said) }
+            let is_same = lossy(s.e.text()) == text
+            s.keys("ge")
+            let (_, none) = s.act("")
+            s.end()
+            assert offered == "Mend it|Put bad in capitals|" && said == "changed in 1 place" && mended == "𝄞 good two\nswap\n\n" && !is_kept
+            assert both == "changed in 2 places in 2 files; :wa saves them" && here == "𝄞 good TWO\nswap\n\n" && on_disk == "two\n" && open == 1 && undone == mended
+            assert list == "Put swap in capitals|Do nothing|Refuse|Browse it|Tell me|Something else|Make a file|Put a line on top|" && top == "changed in 1 place" && is_known && text == "top\n$undone"
+            assert others[0] == "done" && others[1] == "the language server: it won't" && others[2] == "goblin doesn't know the command editor.thing" && others[3] == "nothing was changed: that's for files too, which goblin can't do yet"
+            assert others[4] == "goblin can't show http://localhost/x" && others[5] == "it's fine"
+            assert is_same && none == "no code actions here"
+        }
+    }
+}
+
+test "code actions that come too late, in a macro, or not at all" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-actions-late", "--slow 0.1", ["bad two\n", "two\n"])?
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) && s.found() != "" }
+        // The text changes before the list is there, and then while the server says what one does.
+        s.keys("<space>a")
+        s.keys("ix<esc>")
+        let _ = s.until { s => s.live.asked is .None }
+        let is_open = s.e.picker is .Some(_)
+        s.keys("u")
+        let is_offered = s.until_offered()
+        s.keys("mend<ret>")
+        s.keys("ix<esc>")
+        let _ = s.until { s => s.live.asked is .None }
+        let (late, text) = (s.e.status.clone(), lossy(s.e.text()))
+        s.keys("u")
+        let _ = s.until_offered()
+        s.keys("<esc>Q<space>a")
+        let _ = s.until { s => s.e.picker is .Some(_) }
+        s.keys("mend<ret>")
+        let _ = s.until { s => s.live.asked is .None }
+        s.keys("Qu")
+        let _ = s.until_offered()
+        s.keys("<esc>q")
+        let _ = s.until { s => s.live.asked is .None && s.e.picker is .None }
+        let played = lossy(s.e.text())
+        s.end()
+        assert !is_open && is_offered && late.starts_with("nothing was changed: ") && late.ends_with("has changed since")
+        assert text == "xbad two\n"
+        assert played == "good two\n"
+        let s = Serving.new("lsp-actions-late", "--no-actions", ["two\n"])?
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("<space>a")
+        let why = s.e.status.clone()
+        s.end()
+        assert why == "this server has no code actions"
+    }
+}

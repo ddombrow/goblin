@@ -201,12 +201,13 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
 /// Asks what was asked for of the extension that keeps running, and has it format what's about to be saved.
 pub fn ask_live(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live) needs { std.sys.Fs, std.sys.Process } {
     if e.is_in_macro() && !e.is_typing_on() { live.finish_asking(mut e, mut d, mut files, mut plugins) }
-    if !e.requests.any({ r => r is .AskServer { .. } || r is .Save { .. } || r is .SaveAll { .. } || r is .GoPlace { .. } || r is .Rename { .. } }) { return }
+    if !e.requests.any({ r => r is .AskServer { .. } || r is .Save { .. } || r is .SaveAll { .. } || r is .GoPlace { .. } || r is .Rename { .. } || r is .Act { .. } }) { return }
     let rest: Vec<Request> = []
     for r in std.mem.replace(mut e.requests, []) {
         match r {
             .AskServer { what } => live.ask(mut e, mut d, mut files, mut plugins, what)
             .Rename { to } => live.rename(mut e, mut d, mut files, mut plugins, to)
+            .Act { acts, item } => live.act(mut e, mut d, mut files, mut plugins, acts, item)
             .GoPlace { place } => live.go_to(mut e, mut d, mut files, place)
             .Save { path, .. } => {
                 let why = if path == "" { "" } else { live.format_first(mut e, mut d, mut files, mut plugins, [e.file]) }
@@ -246,7 +247,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .Close { what, force } => files.close(mut e, mut d, what, force)
             .KeepTheme => e.keep_theme()
             // The main loop does this, as it has the servers.
-            .AskServer { .. } | .GoPlace { .. } | .Rename { .. } => {}
+            .AskServer { .. } | .GoPlace { .. } | .Rename { .. } | .Act { .. } => {}
             // It was saved as it is.
             .Unformatted { why } => { let said = e.status.clone(); e.complain("$said; not formatted: $why") }
             .BuildExtension => e.build_extension(mut plugins)

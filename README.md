@@ -90,6 +90,9 @@ the settings leaves only `Ctrl-x`.
 `space r` renames what the cursor is on, wherever it's used. Files that weren't open are opened for it, and nothing is saved
 until you say so, with `:wa`. Undoing is for each file by itself. If some of it can't be done, nothing is.
 
+`space a` lists what the server offers to do about the code at the cursor or what's selected, such as mending a mistake or
+taking out a function. The one you choose is done like a renaming: all of it or nothing, in any files, and not saved.
+
 `space s` lists the names defined in the file, and `space S` those in the whole project, which the server looks for as you
 type. `space d` lists what's wrong in the file and `space D` in the project, errors first. How much of the project that is
 depends on the server.

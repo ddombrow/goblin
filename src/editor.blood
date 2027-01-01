@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -549,6 +549,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .AllProblems => e.requests.push(.AskServer { what: PROBLEMS })
         .Symbols => e.requests.push(.AskServer { what: SYMBOLS })
         .FindSymbols => e.requests.push(.AskServer { what: FIND })
+        .Actions => e.requests.push(.AskServer { what: ACTIONS })
         .Rename => e.requests.push(.AskServer { what: RENAME })
         .Format => e.requests.push(.AskServer { what: FORMAT_PART })
         .Complete => e.complete()

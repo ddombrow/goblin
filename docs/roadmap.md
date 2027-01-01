@@ -132,6 +132,9 @@ only running the server and drawing what comes back.
 - [x] `gr`, `gi`, `gy` and `gD`, with a list to choose from if there are several places
 - [x] Rename (`space r`), in all files that use a name
 - [ ] Rename where files have to be renamed too, as for a module in Rust
+- [x] Code actions (`space a`)
+- [ ] Code actions when a file is saved, such as sorting its imports
+- [ ] Help with a function's arguments while you type them
 - [x] Lists of problems (`space d`, `space D`) and of names (`space s`, `space S`)
 - [ ] The names in a file without a server, by what's known of its syntax, as Helix has them
 - [x] Formatting: `:format`, `=` where a server can do part of a file, and `auto-format` for when it's saved

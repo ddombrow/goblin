@@ -19,6 +19,8 @@
 ///     detail ID ITEM                  more about one of what it offered for ID, by its place from 0
 ///     rename ID AT NAME               call what's at a byte NAME
 ///     find ID TEXT                    which names in the project fit TEXT
+///     actions ID FROM TO              what can be done about what's from one byte up to another
+///     act ID ASKED ITEM               do one of what it had for ASKED, by its place from 0
 ///     format ID PATH FROM TO WIDTH INDENT
 ///                                     format what's from one byte up to another in an open file, or all of it if they're
 ///                                     empty. WIDTH is how many columns a level takes, and INDENT is `tabs` or `spaces`.
@@ -36,15 +38,16 @@
 ///                                     for `complete`. TEXT replaces what's between two places, or the word if they're empty.
 ///                                     NAME is what typed letters are compared with. IS_ALL is `1` or `0`.
 ///     detail ID ITEM TEXT UNITS (LINE COLUMN LINE COLUMN TEXT)...   and what taking it changes elsewhere
-///     can NAME...                     once the server runs: `rename`, `find`, `format`, and `format-part` for a part of a file
+///     can NAME...                     once the server runs: `rename`, `actions`, `find`, `format`, and `format-part` for a part of a file
 ///     listed ID UNITS (PATH LINE COLUMN KIND TEXT)...   the same, but always as a list, with a word and what to say for each.
 ///                                     For `find`, and the commands `problems` and `symbols`.
-///     changes ID UNITS (PATH LINE COLUMN LINE COLUMN TEXT)...   for `rename`
+///     changes ID UNITS (PATH LINE COLUMN LINE COLUMN TEXT)...   for `rename` and `act`
+///     choices ID TEXT...              for `actions`
 ///     edits ID UNITS (LINE COLUMN LINE COLUMN TEXT)...   for `format`
 ///     say ID TEXT | complain ID TEXT
 ///
-/// To each `ask`, `rename` and `format` it answers once, with `places`, `listed`, `show`, `changes`, `edits`, `say` or `complain` and its ID, unless there was
-/// another since. What it complains about by itself has 0.
+/// To each `ask`, `rename`, `actions`, `act` and `format` it answers once, with `places`, `listed`, `choices`, `show`, `changes`,
+/// `edits`, `say` or `complain` and its ID, unless there was another since. What it complains about by itself has 0.
 namespace goblin
 
 pub const LIVE: str = "live"
@@ -100,8 +103,8 @@ priv struct Service {
 
 /// What a command was asked about. If that has changed, the answer comes too late to be of use.
 /// With `is_change` it changes the text, whatever is selected by then. With `is_saving` what's wrong is for who saves.
-/// `ages` is for what may change any file, and `is_wide` for a list with other files.
-priv struct Asked { id: u64, session: u64, file: u64, root: u32, age: u64, selection: Selection, is_change: bool = false, is_saving: bool = false, ages: Vec<(u64, u32, u64)> = [], is_wide: bool = false }
+/// `ages` is for what may change any file, `is_wide` for a list with other files, and `is_act` for a code action.
+priv struct Asked { id: u64, session: u64, file: u64, root: u32, age: u64, selection: Selection, is_change: bool = false, is_saving: bool = false, ages: Vec<(u64, u32, u64)> = [], is_wide: bool = false, is_act: bool = false }
 
 pub struct Live {
     sessions: Vec<Service> = []
@@ -168,7 +171,7 @@ pub fn Live.stop(move l: Live) needs { std.sys.Process } {
     for s in move sessions { s.end() }
 }
 
-priv fn Live.index(l: Live, id: u64) -> Option<u64> {
+fn Live.index(l: Live, id: u64) -> Option<u64> {
     for i in 0..l.sessions.len() { if l.sessions[i].id == id { return .Some(i) } }
     .None
 }
@@ -546,7 +549,7 @@ pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut a
         // As in Helix.
         if name == FORMAT_PART && e.selection.ranges.len() > 1 { e.complain("only one selection can be formatted at a time"); return }
         if l.ask_format(i, e, if name == FORMAT { .None } else { .Some((r.from(), r.to())) }, false) is .Some(why) { e.complain(why); return }
-    } else {
+    } else if name == ACTIONS { l.ask_actions(mut e, mut d, mut files, mut all) } else {
         l.last_asked += 1
         l.tell([b("ask"), b("${l.last_asked}"), b(name), b("${r.cursor(e.store, e.root)}")])
         l.asked = .Some(Asked { id: l.last_asked, session: l.front, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_wide: name == PROBLEMS })
@@ -562,16 +565,24 @@ fn Live.front_for(l: Live, mut e: Editor, name: str) -> Option<u64> {
         return .None
     }
     if !l.sessions[i].asks.contains(name) { e.complain("${l.sessions[i].name} doesn't know $name"); return .None }
-    if name == RENAME && l.sessions[i].can is .Some(list) && !list.contains(RENAME) { e.complain("this server doesn't rename"); return .None }
+    if (name == RENAME || name == ACTIONS) && l.sessions[i].can is .Some(list) && !list.contains(name) { e.complain(if name == RENAME { "this server doesn't rename" } else { "this server has no code actions" }); return .None }
     .Some(i)
 }
 
 fn Live.ask_rename(mut l: Live, i: u64, e: Editor, files: Files, to: str) needs { std.sys.Process } {
+    l.ask_about_files(i, e, files, [b("rename"), b("${l.last_asked + 1}"), b("${e.selection.main().cursor(e.store, e.root)}"), b(to)], .None)
+    if l.asked is .Some(a) { l.asked = .Some(Asked { is_change: true, ..a.clone() }) }
+}
+
+/// Asks the session at `i` something that's about any of the files. What it changes then is for those as they are now, or as
+/// they were at `ages`, which is for doing what it had offered.
+fn Live.ask_about_files(mut l: Live, i: u64, e: Editor, files: Files, what: Vec<Vec<u8>>, ages: Option<Vec<(u64, u32, u64)>>) needs { std.sys.Process } {
     l.last_asked += 1
     let known: Vec<u64> = []
     for x in l.sessions[i].files { known.push(x.file) }
-    l.tell([b("rename"), b("${l.last_asked}"), b("${e.selection.main().cursor(e.store, e.root)}"), b(to)])
-    l.asked = .Some(Asked { id: l.last_asked, session: l.sessions[i].id, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_change: true, ages: files.ages(e, known) })
+    let is_act = ages is .Some(_)
+    l.tell(what)
+    l.asked = .Some(Asked { id: l.last_asked, session: l.sessions[i].id, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_change: is_act, is_act, ages: ages.clone() ?? files.ages(e, known) })
 }
 
 fn Live.wait_if_playing(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
@@ -669,21 +680,21 @@ fn Live.follow_changed(mut l: Live, i: u64, e: Editor, files: Files) -> bool nee
     is_any
 }
 
-/// The same for a name, which can change any file.
+/// The same for a name or a code action, which can change any file.
 priv fn Live.take_changes(mut l: Live, session: u64, mut e: Editor, mut files: Files, m: Vec<Vec<u8>>) needs { std.sys.Fs } {
     let .Some(a) = l.asked else { return }
-    if a.session != session || a.id != number_in(m[1]) || a.ages.len() == 0 { return }
+    if a.session != session || a.id != number_in(m[1]) || a.ages.len() == 0 || !a.is_change { return }
     if e.is_waiting() { l.held = .Some((session, m.clone())); return }
-    let ages = a.ages.clone()
+    let (ages, is_act) = (a.ages.clone(), a.is_act)
     l.asked = .None
-    match files.take_rename(mut e, ages, m) {
+    match files.take_changes(mut e, ages, m) {
         .Ok((said, changed)) => {
-            e.say(said)
+            e.say(if said == "" { if is_act { "nothing to change" } else { "nothing to rename" } } else { "${if is_act { "changed" } else { "renamed" }} $said" })
             // The server has to know them as they are now, and the next step tells it.
             let .Some(i) = l.index(session) else { return }
             for x in changed { if l.having(x) is .None && files.index_of(x) is .Some(k) { l.sessions[i].files.push(followed(files.others[k].e)) } }
         }
-        .Err(why) => e.complain(why)
+        .Err(why) => e.complain("nothing was ${if is_act { "changed" } else { "renamed" }}: $why")
     }
 }
 
@@ -721,7 +732,7 @@ priv fn Service.wait(mut s: Service) needs { std.sys.Process } {
 }
 
 /// Whether this is the answer to what was asked last, and it still matters. If it's the answer, it's not waited for any more.
-priv fn Live.is_answer(mut l: Live, session: u64, id: [u8], e: Editor) -> bool {
+fn Live.is_answer(mut l: Live, session: u64, id: [u8], e: Editor) -> bool {
     let .Some(a) = l.asked else { return false }
     if a.session != session || a.id != number_in(id) { return false }
     let is_same = a.file == e.file && a.root == e.root && a.age == e.age && (a.is_change || a.selection == e.selection) && !e.is_waiting()
@@ -775,6 +786,7 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
         "completes" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].completes = .Some(move all) }
         "can" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].can = .Some(move all) }
         "listed" if m.len() >= 3 && (m.len() - 3) % 5 == 0 => return l.take_list(id, mut e, m)
+        "choices" if m.len() >= 3 => l.take_choices(id, mut e, m)
         "changes" if m.len() >= 3 && (m.len() - 3) % 6 == 0 => l.take_changes(id, mut e, mut files, m)
         "edits" if m.len() >= 3 && (m.len() - 3) % 5 == 0 => l.take_edits(id, mut e, mut files, m)
         "offer" if m.len() >= 4 && (m.len() - 4) % 8 == 0 => {
@@ -824,7 +836,7 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
 }
 
 /// `u64.MAX` for something that isn't a number, which is no good for anything.
-priv fn number_in(text: [u8]) -> u64 { std.num.parse_u64(lossy(text)) ?? std.u64.MAX }
+fn number_in(text: [u8]) -> u64 { std.num.parse_u64(lossy(text)) ?? std.u64.MAX }
 
 /// How many bytes of `line` the first `units` of UTF-16 are.
 pub fn bytes_of_units(line: [u8], units: u64) -> u64 {
