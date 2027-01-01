@@ -971,6 +971,7 @@ test "code actions" {
             // A command of the server has goblin make the change, once.
             s.keys("gg/swap<ret>")
             let (list, top) = s.act("top")
+            let is_told = s.until { s => s.e.status == "the language server wanted to change something else too, which wasn't done" }
             let is_known = s.until { s => s.dump("") == "top\n$undone" }
             let text = lossy(s.e.text())
             let others: Vec<str> = []
@@ -981,7 +982,7 @@ test "code actions" {
             s.end()
             assert offered == "Mend it|Put bad in capitals|" && said == "changed in 1 place" && mended == "𝄞 good two\nswap\n\n" && !is_kept
             assert both == "changed in 2 places in 2 files; :wa saves them" && here == "𝄞 good TWO\nswap\n\n" && on_disk == "two\n" && open == 1 && undone == mended
-            assert list == "Put swap in capitals|Do nothing|Refuse|Browse it|Tell me|Something else|Make a file|Put a line on top|" && top == "changed in 1 place" && is_known && text == "top\n$undone"
+            assert list == "Put swap in capitals|Do nothing|Refuse|Browse it|Tell me|Something else|Make a file|Put a line on top|" && top == "changed in 1 place" && is_told && is_known && text == "top\n$undone"
             assert others[0] == "done" && others[1] == "the language server: it won't" && others[2] == "goblin doesn't know the command editor.thing" && others[3] == "nothing was changed: that's for files too, which goblin can't do yet"
             assert others[4] == "goblin can't show http://localhost/x" && others[5] == "it's fine"
             assert is_same && none == "no code actions here"
@@ -1056,6 +1057,32 @@ test "help with arguments from a server" {
             let left = s.e.arguments()
             s.end()
             assert is_ready && first && second && third && is_over && again && left == ""
+        }
+    }
+}
+
+test "commands that do more than change something, or do it at another time" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for (what, then, text, said) in [
+            // What it says first isn't the end of it.
+            ("chatty", "", "top\nmore\n", "changed in 1 place")
+            // If it fails after that, you're told.
+            ("half", "", "top\nmore\n", "the language server: only half of it")
+            // Too late, or after you asked for something else. Nothing is done, and it says so.
+            ("late", "", "more\n", "the language server wanted to change something you didn't ask for, or not any more")
+            ("slow", "<space>k", "more\n", "the language server wanted to change something you didn't ask for, or not any more")
+        ] {
+            let s = Serving.new("lsp-commands", "", ["more\n"])?
+            let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+            s.keys("<space>a")
+            let _ = s.until { s => s.e.picker is .Some(_) }
+            s.keys("$what<ret>$then")
+            let is_told = s.until { s => s.e.status == said }
+            // What you asked for instead is answered all the same.
+            let is_shown = then == "" || s.until { s => s.e.shown() == "word: more" }
+            let got = lossy(s.e.text())
+            s.end()
+            assert is_told && is_shown && got == text
         }
     }
 }

@@ -66,6 +66,10 @@ priv struct Client {
     acts: Vec<std.json.Value> = []
     acts_for: u64 = 0
     acting: u64 = 0
+    /// Whether that has changed something, and what the server said meanwhile, which may be that something went wrong.
+    has_acted: bool = false
+    told: str = ""
+    is_trouble: bool = false
     can_list: bool = false
     can_find: bool = false
     /// What it said is wrong in files that aren't open.
@@ -345,8 +349,21 @@ priv fn Client.carry_out(mut c: Client, id: u64, v: std.json.Value) needs { std.
     // The others are for an editor that has them.
     if !c.can_run.contains(name) { c.link.complain(id, "goblin doesn't know the command $name"); return }
     c.acting = id
+    c.has_acted = false
+    c.told = ""
+    c.is_trouble = false
     let with = if command.get_view("arguments") is .Some(x) && x.encode() != "null" { ",\"arguments\":${x.encode()}" } else { "" }
     c.request(.Run, id, "workspace/executeCommand", "{\"command\":${quoted(name)}$with}")
+}
+
+/// The command is over, which is when the server answers, whatever it said before.
+priv fn Client.end_command(mut c: Client, id: u64, why: str) needs { std.sys.Stdio } {
+    if c.acting != id { return }
+    c.acting = 0
+    let is_trouble = why != "" || c.is_trouble
+    let said = if why != "" { why.clone() } else { c.told.clone() }
+    // The change was the answer, and it says enough unless something went wrong after it.
+    if c.has_acted { if is_trouble { c.link.complain(0, said) } } else if is_trouble { c.link.complain(id, said) } else { c.link.say(id, if said == "" { "done" } else { said }) }
 }
 
 priv fn is_there(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.encode() != "null" } else { false } }
@@ -354,8 +371,12 @@ priv fn is_there(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .S
 /// The server wants something changed, which is how a command does that. What nobody asked for isn't done.
 priv fn Client.apply(mut c: Client, v: std.json.Value) -> str needs { std.sys.Stdio } {
     let id = c.acting
-    if id == 0 { return "{\"applied\":false,\"failureReason\":\"nobody asked for that\"}" }
-    c.acting = 0
+    if id == 0 || c.has_acted {
+        // By now it's for another text, or it can't be told what it's for. Helix does it anyway.
+        c.link.say(0, if id == 0 { "the language server wanted to change something you didn't ask for, or not any more" } else { "the language server wanted to change something else too, which wasn't done" })
+        return "{\"applied\":false,\"failureReason\":\"nobody asked for that\"}"
+    }
+    c.has_acted = true
     let all: Result<Vec<(str, goblin_api.Change)>, str> = if v.get_view("params") is .Some(p) && p.get_view("edit") is .Some(edit) { changes_everywhere(edit) } else { .Err("the language server didn't say what") }
     match all {
         // goblin may still find that it doesn't fit, but then the server isn't told of a change either.
@@ -510,9 +531,9 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
                     if is_busy && c.version() == w.version && std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.offer(ask, !is_busy, c.in_bytes, []) }
                     return
                 }
-                if about is .Run { c.acting = 0 }
-                // A command isn't run twice.
-                if (code == MODIFIED || code == CANCELLED) && !(about is .Run) {
+                // It isn't run twice.
+                if about is .Run { c.end_command(ask, "the language server: ${text_at(e, "message")}"); return }
+                if code == MODIFIED || code == CANCELLED {
                     if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else if about is .Find { c.link.listed(ask, c.in_bytes, []) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
                     return
                 }
@@ -527,8 +548,9 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
     }
     // What it says by itself isn't shown, but this is about what was asked for.
     if method == "window/showMessage" && c.acting != 0 && v.get_view("params") is .Some(p) {
-        if number_at(p, "type") == 1 { c.link.complain(c.acting, text_at(p, "message")) } else { c.link.say(c.acting, text_at(p, "message")) }
-        c.acting = 0
+        // There may be more to come, such as the change itself.
+        let is_trouble = number_at(p, "type") == 1
+        if is_trouble || !c.is_trouble { c.told = text_at(p, "message"); c.is_trouble = is_trouble }
     }
     if method == "textDocument/publishDiagnostics" && v.get_view("params") is .Some(p) { c.diagnostics(p) }
 }
@@ -549,7 +571,7 @@ priv fn Client.answer(mut c: Client, method: str, id: str, v: std.json.Value) ne
         "window/showDocument" => {
             // A page in a browser, mostly. Without this it'd look as if the command had done something.
             let uri = if v.get_view("params") is .Some(p) { text_at(p, "uri") } else { "" }
-            if c.acting != 0 { c.link.complain(c.acting, "goblin can't show $uri"); c.acting = 0 }
+            if c.acting != 0 { c.told = "goblin can't show $uri"; c.is_trouble = true }
             "{\"success\":false}"
         }
         "workspace/workspaceFolders" => "[{\"uri\":${quoted(uri_of(c.root))},\"name\":\"root\"}]"
@@ -619,8 +641,7 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if titles.len() == 0 { c.link.say(ask, "no code actions here") } else { c.link.choices(ask, titles) }
         }
         .Resolve => c.carry_out(ask, r)
-        // What it changed came before this.
-        .Run => if c.acting == ask { c.acting = 0; c.link.say(ask, "done") }
+        .Run => c.end_command(ask, "")
         .Format => c.link.edits(ask, c.in_bytes, changes_in(r))
         .Complete => c.offer(ask, r)
         .Signature => c.tell_signatures(ask, r)

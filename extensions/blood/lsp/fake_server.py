@@ -181,7 +181,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "codeActionProvider": not o.no_actions and {"resolveProvider": True}, "executeCommandProvider": {"commands": ["top", "nothing", "refuse", "browse", "tell"]}, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "codeActionProvider": not o.no_actions and {"resolveProvider": True}, "executeCommandProvider": {"commands": ["top", "nothing", "refuse", "browse", "tell", "chatty", "late", "slow", "half"]}, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -276,6 +276,8 @@ while True:
             out.append({"title": "Tell me", "kind": "source.x", "command": {"title": "", "command": "tell"}})
             out.append({"title": "Something else", "kind": "source.x", "command": {"title": "", "command": "editor.thing"}})
             out.append({"title": "Make a file", "kind": "source.x", "edit": {"documentChanges": [{"kind": "create", "uri": uri + "x"}]}})
+        for x in ("chatty", "late", "slow", "half") if word == "more" else ():
+            out.append({"title": "Try " + x, "command": x, "arguments": [uri]})
         for d in p["context"]["diagnostics"]:
             if d["message"].startswith("bad"):
                 out.append({"title": "Mend it", "kind": "quickfix", "diagnostics": [d], "data": {"uri": uri, "range": d["range"]}})
@@ -298,6 +300,26 @@ while True:
             assert r["result"] == {"success": False}, r
         if p["command"] == "tell":
             send({"jsonrpc": "2.0", "method": "window/showMessage", "params": {"type": 3, "message": "it's fine"}})
+        if p["command"] in ("chatty", "late", "slow", "half"):
+            # It says something first, replies too early, takes its time, or fails after the change.
+            zero = {"line": 0, "character": 0}
+            if p["command"] == "chatty":
+                send({"jsonrpc": "2.0", "method": "window/showMessage", "params": {"type": 3, "message": "Organizing imports"}})
+            if p["command"] == "late":
+                send({"jsonrpc": "2.0", "id": m["id"], "result": None})
+            if p["command"] == "slow":
+                time.sleep(0.5)
+            send({"jsonrpc": "2.0", "id": "x", "method": "workspace/applyEdit", "params": {"edit": {"changes": {p["arguments"][0]: [{"range": {"start": zero, "end": zero}, "newText": "top\n"}]}}}})
+            r = read()
+            while r.get("id") != "x":
+                later.append(r)
+                r = read()
+            assert r["result"]["applied"] is (p["command"] in ("chatty", "half")), r
+            if p["command"] == "half":
+                send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -1, "message": "only half of it"}})
+            elif p["command"] != "late":
+                send({"jsonrpc": "2.0", "id": m["id"], "result": None})
+            continue
         if p["command"] == "top":
             zero = {"line": 0, "character": 0}
             # The second time nobody has asked for it any more.
