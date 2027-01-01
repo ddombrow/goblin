@@ -1,0 +1,57 @@
+/// `:cd`, and going back to the shell for a while with `Ctrl-z`.
+namespace goblin
+
+extern service Shell {
+    fn change_folder(@ptr path: [u8]) -> i32 = "chdir"
+    fn session_of(pid: i32) -> i32 = "getsid"
+    fn signal_to(pid: i32, which: i32) -> i32 = "kill"
+}
+
+/// Goes to the folder that `:cd` asked for, if it did.
+pub fn Editor.go_folder(mut e: Editor, mut files: Files, mut live: Live) needs { std.sys.Fs, Shell } {
+    if std.mem.replace(mut files.folder_wanted, .None) is .Some(dir) { e.change_folder(mut files, mut live, dir) }
+}
+
+/// Goes to another folder: `dir`, your own if that's empty, or for `-` the one before. The open files stay the same ones, so
+/// their names are written anew from there.
+fn Editor.change_folder(mut e: Editor, mut files: Files, mut live: Live, dir: str) needs { std.sys.Fs, Shell } {
+    let old = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
+    let to = if dir == "" || dir == "~" { live.home.clone() } else if dir == "-" { files.folder_before.clone() } else if dir.starts_with("~/") { if live.home == "" { "" } else { "${live.home}${dir[1..dir.len()]}" } } else { dir.clone() }
+    if to == "" { e.complain(if dir == "-" { "there was no other folder before" } else { "there's no home folder" }); return }
+    let real = std.sys.Fs.resolve(to) catch { std.sys.IoError { .. } => "" }
+    if real == "" || !is_folder(real) { e.complain("there's no folder $to"); return }
+    let names = files.full_names(e)
+    let path = std.bytes.of_str(real)
+    path.push(0)
+    if Shell.change_folder(path) != 0 { e.complain("couldn't go to $to"); return }
+    files.folder_before = old
+    files.take_names(mut e, mut live, names)
+    e.say("now in $real")
+}
+
+/// The open files that have a name, and where each really is.
+fn Files.full_names(f: Files, e: Editor) -> Vec<(u64, str)> needs { std.sys.Fs } {
+    let out: Vec<(u64, str)> = []
+    if e.path != "" { out.push((e.file, whole_name(e.path))) }
+    for o in f.others { if o.e.path != "" { out.push((o.e.file, whole_name(o.e.path))) } }
+    out
+}
+
+priv fn whole_name(path: str) -> str needs { std.sys.Fs } { if path.starts_with("/") { path.clone() } else { full_path(path) } }
+
+/// Gives them names from where goblin is now.
+fn Files.take_names(mut f: Files, mut e: Editor, mut live: Live, names: Vec<(u64, str)>) needs { std.sys.Fs } {
+    for (file, whole) in names {
+        let now = short_path(whole)
+        if file == e.file { live.call_it(file, e.path, now); e.path = now } else if f.index_of(file) is .Some(i) { live.call_it(file, f.others[i].e.path, now); f.others[i].e.path = now }
+    }
+    // The names in it start from the old folder.
+    e.last_picker = .None
+}
+
+/// Whether there's a shell to go back to.
+pub fn has_shell() -> bool needs { Shell, std.sys.Process } { Shell.session_of(0) != std.sys.Process.pid().to_i32() }
+
+/// Stops here until the shell lets goblin go on. So does what started it, such as `git commit`, or the shell wouldn't notice. As in
+/// Helix it can't be the gentler signal, which that may not listen to.
+pub fn wait_for_shell() needs { Shell } { let _ = Shell.signal_to(0, std.os.SIGSTOP) }

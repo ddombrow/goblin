@@ -47,7 +47,21 @@ While a key such as `space`, `g` or `mi` waits for another, a box shows what can
 `gf` opens the file whose name is at the cursor, or each one that's selected, and goes to the line in `main.c:12:5`. It looks beside
 the open file, and then where goblin runs. Unlike in Helix, a name without a file doesn't start a new one.
 
+`gw` puts two letters on each word on the screen, and typing them goes there, or extends the selection to it in select mode.
+`space j` lists the places you jumped from, the latest first.
+
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
+
+`:update` saves only what has changed, and `:move FILE` gives the file another name on the disk too; `:move!` also makes the
+folder or replaces what's there. A language server isn't asked to change what refers to the file. `:reload` reads the file
+again and `:reload-all` all that are open, which `u` takes back. `:earlier` and `:later` go through everything the text
+ever was, by so many changes or by time, as in `:earlier 10m` or `:later 1h 30m`.
+
+`:cd FOLDER` goes to another folder, `:cd` to your own, `:cd -` back to the last one, and `:pwd` says which it is.
+`Ctrl-z` goes back to the shell, where `fg` brings goblin back.
+
+`:set auto-format true` changes a setting until you quit, `:toggle auto-pairs` turns one on or off, and `:get theme` says
+what it is. Those for keys and languages are only in the settings file.
 
 `:o` keeps the other files open, and `goblin A B` opens several. `gn` and `gp` go to the next and the one before, `ga` to
 the last one you were in, and `gm` to the last one you changed. `:bc` closes a file, `:bco` the others and `:bca` all, and
@@ -91,10 +105,11 @@ server = []
 so that's for when you open code you don't trust.
 
 Lines with a problem get a `●`, and the bottom line says what it is when you're there. `]d` and `[d` go to the next one
-and the one before, `gd` to where something is defined, and `space k` says what it is, in a box that `Ctrl-d` and
+and the one before, and `]D` and `[D` to the last and the first. `space h` selects the name you're on wherever this file has
+it, `gd` goes to where something is defined, and `space k` says what it is, in a box that `Ctrl-d` and
 `Ctrl-u` scroll and any other key closes. There's one server for each project, which is the folder with its `go.work` or
 `go.mod`, its `Cargo.lock` or `Cargo.toml`, or else its `.git`, and it knows what isn't saved in all your open files.
-It's stopped when you close the last of them.
+It's stopped when you close the last of them. `:lsp-restart` starts it again, and `:lsp-stop` stops it.
 
 `gr` lists where something is used, in the whole project: type part of a file name or of the line to narrow it, and
 `Enter` goes there. `space '` brings the list back. `gi` goes to what implements something, `gy` to the definition of its

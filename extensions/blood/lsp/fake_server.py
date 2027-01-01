@@ -182,7 +182,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "codeActionProvider": not o.no_actions and {"resolveProvider": True}, "executeCommandProvider": {"commands": ["top", "nothing", "refuse", "browse", "tell", "chatty", "late", "slow", "half"]}, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "codeActionProvider": not o.no_actions and {"resolveProvider": True}, "executeCommandProvider": {"commands": ["top", "nothing", "refuse", "browse", "tell", "chatty", "late", "slow", "half"]}, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "documentHighlightProvider": not o.no_rename, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -357,6 +357,11 @@ while True:
                 found[other, at.start(1)] = {"start": place(text, at.start(1)), "end": place(text, at.end(1))}
         places = [{"targetUri": u, "targetRange": r, "targetSelectionRange": r} if before or o.one_link else {"uri": u, "range": r} for (u, _), r in found.items()]
         send({"jsonrpc": "2.0", "id": m["id"], "result": places[0] if o.one_link and len(places) == 1 else places})
+    elif method == "textDocument/documentHighlight":
+        uri = p["textDocument"]["uri"]
+        word, text = re.escape(word_at(uri, p["position"])), docs[uri]
+        # In no order.
+        send({"jsonrpc": "2.0", "id": m["id"], "result": [{"range": {"start": place(text, x.start()), "end": place(text, x.end())}, "kind": 2} for x in re.finditer(rf"\b{word}\b", text)][::-1] if word else None})
     elif method == "textDocument/hover":
         said = "word: " + word_at(p["textDocument"]["uri"], p["position"])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [{"language": "go", "value": "  " + said}, "", "and more"] if o.parts else {"kind": "markdown", "value": f"\n```go\n{said}\n```\n\n\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})

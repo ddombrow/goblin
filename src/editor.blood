@@ -4,14 +4,14 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
-priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span>, parent: u64 = 0, child: u64 = 0 }
+priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span>, parent: u64 = 0, child: u64 = 0, made: u64 }
 
 /// What the next key is for.
-@derive(Copy, Eq) enum Wait { None, Find { back: bool, till: bool }, Replace, Register, InsertRegister, Object { whole: bool }, Surround, SurroundDelete, SurroundFrom, SurroundTo }
+@derive(Copy, Eq) enum Wait { None, Find { back: bool, till: bool }, Replace, Register, InsertRegister, Object { whole: bool }, Surround, SurroundDelete, SurroundFrom, SurroundTo, Label }
 
 
 pub struct Editor {
@@ -77,6 +77,10 @@ pub struct Editor {
     /// The functions, strings and the like in the text, once something has needed them.
     pub known: Known = Known {}
     wait: Wait = .None
+    /// The words with letters on them, for `gw`.
+    labels: Labels = Labels {}
+    /// Asked to go back to the shell.
+    pub wants_shell: bool = false
     /// What was selected, and the pairs to replace once there's a key for the new ones.
     priv replacing: Option<(Selection, Vec<u64>)> = .None
     /// For `.`.
@@ -116,7 +120,7 @@ pub fn Editor.new(text: [u8]) -> Editor {
     let root = store.build(text)
     let start = Selection.single(Range.new(0, store.next_grapheme(root, 0)))
     let e = Editor { store: move store, root, selection: start.clone(), saved: root }
-    e.history.push(Revision { root, before: start.clone(), after: move start, spans: [] })
+    e.history.push(Revision { root, before: start.clone(), after: move start, spans: [], made: std.perf.now_ns() })
     e.indent = detect_indent(text) ?? "\t"
     if e.store.lines(root) > 1 {
         let end = e.store.line_end(root, 0)
@@ -196,7 +200,7 @@ pub fn Editor.commit(mut e: Editor) {
     if spans.len() == 0 { e.root = root; return }
     let new = e.history.len()
     e.history[e.at].child = new
-    e.history.push(Revision { root: e.root, before: move before, after: e.selection.clone(), spans: move spans, parent: e.at })
+    e.history.push(Revision { root: e.root, before: move before, after: e.selection.clone(), spans: move spans, parent: e.at, made: std.perf.now_ns() })
     e.at = new
     e.tidy()
 }
@@ -246,7 +250,7 @@ priv fn Editor.later(mut e: Editor) {
 }
 
 /// Shows the text of undo step `to`, with what was selected before the current one if it's that one's parent.
-priv fn Editor.go_to_step(mut e: Editor, to: u64) {
+fn Editor.go_to_step(mut e: Editor, to: u64) {
     let is_undo = e.at > 0 && e.history[e.at].parent == to
     let chosen = if is_undo { e.history[e.at].before.clone() } else { e.history[to].after.clone() }
     e.at = to
@@ -289,6 +293,7 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
                 .SurroundDelete => e.look(.SurroundDelete { what: typed })
                 .SurroundFrom => e.look(.SurroundFrom { what: typed })
                 .SurroundTo => e.surround_replace(k.text)
+                .Label => e.label_key(k.text)
                 .None => {}
             }
         }
@@ -351,6 +356,7 @@ pub fn Editor.is_waiting(e: Editor) -> bool { e.wait != .None || e.prompt is .So
 pub fn Editor.stop_waiting(mut e: Editor) {
     e.wait = .None
     e.find_extends = .None
+    e.labels = Labels {}
     e.steps = []
     e.surround_replace("")
 }
@@ -568,6 +574,12 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .FinalChange => e.go_to_end_change(true)
         .NextProblem => e.go_to_problem(n, false)
         .PrevProblem => e.go_to_problem(n, true)
+        .FirstProblem => e.go_to_far_problem(false)
+        .FinalProblem => e.go_to_far_problem(true)
+        .GoWord => e.label_words(extend)
+        .SelectUses => e.requests.push(.AskServer { what: USES_HERE })
+        .PickJump => e.requests.push(.Pick { what: .Jumps })
+        .Shell => e.wants_shell = true
         .PickCommand => e.requests.push(.PickCommand { count: e.count, register: e.register.clone() })
         .PickAgain => e.requests.push(.Pick { what: .Again })
         .Undo => e.undo()
@@ -1438,6 +1450,21 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "o!" | "open!" | "e!" | "edit!" => e.requests.push(.Open { path: move path, force: true })
         "format" | "fmt" => e.requests.push(.AskServer { what: FORMAT })
         "reset-diff-change" | "diffget" | "diffg" => e.reset_changes()
+        "reload" | "rl" => if e.path == "" { e.complain("no file name") } else { e.requests.push(.Reload) }
+        "reload-all" | "rla" => e.requests.push(.ReloadAll)
+        // Under another name it's always written.
+        "update" | "u" => if e.is_modified() || arg != "" { e.requests.push(.Save { path: move path, force: false }) }
+        "move" | "mv" => if arg == "" { e.complain("move it where?") } else { e.requests.push(.Move { path: move arg, force: false }) }
+        "move!" | "mv!" => if arg == "" { e.complain("move it where?") } else { e.requests.push(.Move { path: move arg, force: true }) }
+        "earlier" | "ear" => e.go_in_time(arg, true)
+        "later" | "lat" => e.go_in_time(arg, false)
+        "cd" | "change-current-directory" => e.requests.push(.GoFolder { dir: move arg })
+        "pwd" | "show-directory" => e.requests.push(.SayFolder)
+        "lsp-restart" => e.requests.push(.AskServer { what: RESTART })
+        "lsp-stop" => e.requests.push(.AskServer { what: STOP })
+        "set-option" | "set" => e.set_option(arg)
+        "toggle-option" | "toggle" => e.toggle_option(arg)
+        "get-option" | "get" => e.get_option(arg)
         "theme" => e.pick_theme(arg)
         "lang" | "set-language" => e.pick_language(arg)
         "config-open" => e.requests.push(.OpenSettings)

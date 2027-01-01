@@ -36,9 +36,11 @@ pub fn Files.list_places(f: Files, e: Editor, places: Vec<SourcePlace>) -> Picke
     let p = Picker.new()
     let (of, text, starts) = ("", Vec.new<u8>(), Vec.new<u64>())
     for x in places {
-        if x.full != of {
-            of = x.full.clone()
-            text = f.open_text(e, of) ?? text_on_disk(of)
+        // One without a name is only known by its number.
+        let key = if x.path == "" { "#${x.file}" } else { x.full.clone() }
+        if key != of {
+            of = key
+            text = if x.path != "" { f.open_text(e, x.full) ?? text_on_disk(x.full) } else if x.file == e.file { e.text() } else if f.index_of(x.file) is .Some(i) { f.others[i].e.text() } else { [] }
             starts = starts_of(text)
         }
         let line = ""
@@ -46,7 +48,7 @@ pub fn Files.list_places(f: Files, e: Editor, places: Vec<SourcePlace>) -> Picke
             let (from, to) = (starts[x.line], starts[x.line + 1])
             line = lossy(text.view_of()[from..std.num.min(to, from + MOST_OF_LINE)]).trim().clone()
         }
-        let place = "${x.path}:${x.line + 1}"
+        let place = "${if x.path == "" { "[scratch]" } else { x.path.clone() }}:${x.line + 1}"
         p.names.push("$place  $line")
         p.lengths.push(place.len())
     }

@@ -162,7 +162,7 @@ priv fn excerpt(line: [u8], from: u64, to: u64) -> (str, u64, u64) {
 }
 
 /// Whether it's a byte of a character that has begun before it.
-priv fn is_inside(b: u8) -> bool { b >= 0x80 && b < 0xC0 }
+fn is_inside(b: u8) -> bool { b >= 0x80 && b < 0xC0 }
 
 /// The open files that have a name, by the real one.
 priv fn Files.by_path(f: Files, e: Editor) -> Vec<(str, u64)> needs { std.sys.Fs } {

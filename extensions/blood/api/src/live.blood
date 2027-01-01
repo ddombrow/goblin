@@ -17,7 +17,7 @@ pub enum Event {
     Stopped
     /// What the server wrote. It may be any part of a message.
     Bytes { data: Vec<u8> }
-    /// A command, with the cursor at a byte. It's answered once, with `places`, `show`, `say` or `complain` and
+    /// A command, with the cursor at a byte. It's answered once, with `places`, `ranges`, `show`, `say` or `complain` and
     /// its `id`, unless there was another since.
     Ask { id: u64, name: str, at: u64 }
     /// What can come at a byte, maybe because of a character that was typed. It's answered with `offer`.
@@ -177,6 +177,13 @@ pub fn Link.places(l: Link, id: u64, in_bytes: bool, list: Vec<Place>) needs { s
 
 /// A place, a word for what it is, and what to say of it.
 pub struct Entry { pub place: Place, pub kind: str, pub text: str }
+
+/// Selects parts of the file in front, each by its first byte and the one after its last.
+pub fn Link.ranges(l: Link, id: u64, list: Vec<(u64, u64)>) needs { std.sys.Stdio } {
+    let out = [b("ranges"), b("$id")].to_vec()
+    for (from, to) in list { out.push(b("$from")); out.push(b("$to")) }
+    l.tell(out)
+}
 
 /// Lists some places, also if there's one or none. `in_bytes` is as in `places`.
 pub fn Link.listed(l: Link, id: u64, in_bytes: bool, list: Vec<Entry>) needs { std.sys.Stdio } {

@@ -41,6 +41,40 @@ pub fn open_file(path: str) -> (Editor, Disk) needs { std.sys.Fs } fails { std.s
     (move e, move d)
 }
 
+/// Goes on under another name.
+fn Editor.take_name(mut e: Editor, mut d: Disk, path: str) needs { std.sys.Fs } {
+    e.path = path.clone()
+    e.changes = Changes {}
+    e.chosen_language = .None
+    e.fit_language()
+    // The new name may have unsaved work of its own, and the old one's stays with it.
+    d.leftover = std.sys.Fs.exists(recovery_path(path)) catch { std.sys.IoError { .. } => false }
+}
+
+/// Reads a file again, as a change that can be undone, as in Helix. Tells whether it was different, or what's wrong.
+pub fn reload(mut e: Editor, mut d: Disk) -> Result<bool, str> needs { std.sys.Fs } {
+    try {
+        let seen = seen_now(e.path)?
+        if seen is .None { return .Err("${e.path} isn't there any more") }
+        let text = std.sys.Fs.read(e.path)?
+        e.commit()
+        let was = e.text()
+        let (head, tail) = in_common(was, text)
+        let is_new = head + tail < was.len() || head + tail < text.len()
+        // Two characters can have a part in common too.
+        while head > 0 && ((head < was.len() && is_inside(was[head])) || (head < text.len() && is_inside(text[head]))) { head -= 1 }
+        while tail > 0 && is_inside(was[was.len() - tail]) { tail -= 1 }
+        if is_new {
+            e.apply([Edit { from: head, to: was.len() - tail, text: text.view_of()[head..text.len() - tail].to_vec() }], .None)
+            e.commit()
+        }
+        e.saved = e.root
+        drop_recovery(e, mut d)
+        d.seen = seen
+        .Ok(is_new)
+    } catch { std.sys.IoError { kind, .. } => .Err("couldn't read ${e.path}: ${why(kind)}") }
+}
+
 /// Saves to `path`, which becomes the file being edited. Without `force` it won't replace a file
 /// that something else has changed, or one that isn't the one being edited. True if it saved.
 pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool needs { std.sys.Fs } {
@@ -68,12 +102,7 @@ pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool nee
         }
         drop_recovery(e, mut d)
         if path != e.path {
-            // The new name may have unsaved work of its own, and the old one's stays with it.
-            e.path = path.clone()
-            e.changes = Changes {}
-            e.chosen_language = .None
-            e.fit_language()
-            d.leftover = std.sys.Fs.exists(recovery_path(path)) catch { std.sys.IoError { .. } => false }
+            e.take_name(mut d, path)
         }
         e.saved = e.root
         e.saves += 1

@@ -1,0 +1,41 @@
+/// Going through the changes by number and by time.
+namespace goblin
+
+test "how far to go" {
+    for (text, steps) in [("", 1u64), ("5", 5), (" 12 ", 12), ("0", 0)] { assert read_away(text) == .Ok(.Steps { n: steps }) }
+    for (text, seconds) in [("5s", 5u64), ("5 sec", 5), ("2m", 120), ("1h 30m", 5400), ("1 hour 1second", 3601), ("2days", 172800)] { assert read_away(text) == .Ok(.Time { ns: seconds * 1000000000 }) }
+    for text in ["x", "-1", "5 5", "5x", "1m 2m", "1m 5", "99999999999999999999", "99999999999 days", "s", "5S", "1h,2m"] { assert read_away(text) is .Err(_) }
+}
+
+/// Four changes, made at 10, 20, 30 and 100 seconds.
+priv fn changed_often() -> Editor {
+    let e = Editor.new(b"\n")
+    for k in ["ia<esc>", "ab<esc>", "ac<esc>", "ad<esc>"] { e.keys(k) }
+    let times: Vec<u64> = [0, 10, 20, 30, 100]
+    assert e.history.len() == 5
+    for i in 0..5u64 { e.history[i].made = times[i] * 1000000000 }
+    e
+}
+
+priv fn text_in_time(commands: Vec<str>) -> str {
+    let e = changed_often()
+    for c in commands { e.command(c) }
+    lossy(e.text()).replace("\n", "")
+}
+
+test "earlier and later" {
+    assert text_in_time(["earlier"]) == "abc" && text_in_time(["earlier 2"]) == "ab" && text_in_time(["earlier 99"]) == "" && text_in_time(["earlier 99", "later 3"]) == "abc" && text_in_time(["ear 3", "lat"]) == "ab"
+    // To the nearest one, from when this text was made.
+    assert text_in_time(["earlier 1s"]) == "abcd" && text_in_time(["earlier 69s"]) == "abc" && text_in_time(["earlier 1m 16s"]) == "ab" && text_in_time(["earlier 1h"]) == ""
+    assert text_in_time(["earlier 99", "later 12s"]) == "a" && text_in_time(["earlier 99", "later 1d"]) == "abcd" && text_in_time(["earlier 2", "later 40s"]) == "abc"
+    // Also what was undone before something else was done.
+    let e = Editor.new(b"\n")
+    e.keys("ia<esc>uib<esc>")
+    e.command("earlier")
+    assert lossy(e.text()) == "a\n"
+    e.command("earlier x")
+    assert e.is_error
+    e.command("later 9")
+    e.command("later")
+    assert lossy(e.text()) == "b\n" && e.status == "Already at newest change"
+}

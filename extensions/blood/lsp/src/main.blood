@@ -2,7 +2,7 @@
 namespace lsp
 
 /// What a question to the server was about.
-@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Rename, Actions, Resolve, Run, Symbols, Find, Format, Complete, Detail { item: u64 }, Signature }
+@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Uses, Rename, Actions, Resolve, Run, Symbols, Find, Format, Complete, Detail { item: u64 }, Signature }
 
 /// Of each of these only the last question matters: commands, what's asked while you type, and about arguments.
 @derive(Copy, Eq) priv enum Kind { Command, Typing, Arguments }
@@ -58,6 +58,7 @@ priv struct Client {
     /// Find each of `GOES`.
     can_go: Vec<bool> = []
     can_rename: bool = false
+    can_mark: bool = false
     can_act: bool = false
     /// Whether it says what an action changes only when it's asked, and the commands it runs.
     can_resolve: bool = false
@@ -92,7 +93,7 @@ priv struct Client {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemEnv } {
-        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "hover", "problems", "symbols", "find", "rename", "actions", "format", "format-part"]) {
+        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "uses here", "hover", "problems", "symbols", "find", "rename", "actions", "format", "format-part"]) {
             .Ok(link) => { let c = Client { link }; c.run(); 0 }
             .Err(code) => code
         }
@@ -215,7 +216,7 @@ priv fn Client.forget(mut c: Client, kind: Kind) needs { std.sys.Stdio } {
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true,\"noActiveParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"documentHighlight\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true,\"noActiveParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 /// What servers call a language that goblin has another name for.
@@ -267,6 +268,11 @@ priv fn Client.asked(mut c: Client, id: u64, name: str, at: u64) needs { std.sys
     if name == "symbols" {
         if !c.can_list { c.link.complain(id, "this server doesn't list names"); return }
         c.request(.Symbols, id, "textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}}}")
+        return
+    }
+    if name == "uses here" {
+        if !c.can_mark { c.link.complain(id, "this server doesn't mark what's the same"); return }
+        c.request(.Uses, id, "textDocument/documentHighlight", "{$place}")
         return
     }
     c.request(.Hover, id, "textDocument/hover", "{$place}")
@@ -623,6 +629,7 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
                 c.can_go = []
                 for x in GOES { c.can_go.push(is_offered(can, x.provider)) }
                 c.can_rename = is_offered(can, "renameProvider")
+                c.can_mark = is_offered(can, "documentHighlightProvider")
                 c.can_act = is_offered(can, "codeActionProvider")
                 c.can_resolve = can.get_view("codeActionProvider") is .Some(how) && how.get_view("resolveProvider") is .Some(x) && x.as_bool() == .Some(true)
                 c.can_run = []
@@ -687,6 +694,18 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if r.get_view("uri") is .Some(_) || r.get_view("targetUri") is .Some(_) { if place_in(r) is .Some(x) { places.push(x) } }
             while r.at_view(i) is .Some(one) { if place_in(one) is .Some(x) { places.push(x) }; i += 1 }
             if places.len() == 0 { c.link.say(ask, "no ${GOES[to].name} found") } else { c.link.places(ask, c.in_bytes, places) }
+        }
+        .Uses => {
+            let out: Vec<(u64, u64)> = []
+            let .Some(i) = c.index(c.front) else { return }
+            let k = 0u64
+            while r.at_view(k) is .Some(x) {
+                k += 1
+                let .Some(range) = x.get_view("range") else { continue }
+                let (from, to) = (c.end_of(i, range, "start"), c.end_of(i, range, "end"))
+                out.push((from, std.num.max(from, to)))
+            }
+            c.link.ranges(ask, out)
         }
         .Hover => {
             let said = if r.get_view("contents") is .Some(x) { without_fences(said_in(x)) } else { "" }

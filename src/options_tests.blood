@@ -1,0 +1,37 @@
+/// Changing settings while goblin runs.
+namespace goblin
+
+priv fn set_up_and_told(settings: str, commands: Vec<str>) -> str {
+    let e = Editor.new([])
+    e.use_settings(read_settings(settings))
+    for c in commands { e.command(c) }
+    "${if e.is_error { "!" } else { "" }}${e.status}"
+}
+
+test "settings by command" {
+    assert set_up_and_told("", ["get auto-format"]) == "auto-format = false" && set_up_and_told("", ["set auto-format true"]) == "auto-format = true" && set_up_and_told("", ["set auto-format = true", "toggle auto-format"]) == "auto-format = false"
+    assert set_up_and_told("", ["set word-completion false", "get word-completion.enable"]) == "word-completion.enable = false" && set_up_and_told("", ["set word-completion.trigger-length 4"]) == "word-completion.trigger-length = 4"
+    assert set_up_and_told("", ["set theme terminal"]) == "theme = terminal" && set_up_and_told("theme = 'terminal'", ["get theme"]) == "theme = terminal"
+    assert set_up_and_told("", ["toggle auto-pairs", "get auto-pairs"]) == "auto-pairs = false" && set_up_and_told("", ["set auto-pairs { '(' = ')' }"]) == "auto-pairs = { '(' = ')' }"
+    assert set_up_and_told("", ["set auto-format=true"]) == "auto-format = true" && set_up_and_told("", ["set auto-format= true"]) == "auto-format = true"
+    // What it says can be typed again.
+    let quote = "auto-pairs = { \"'\" = \"'\" }"
+    assert set_up_and_told("", ["set $quote"]) == quote
+    for bad in ["set auto-format 3", "set auto-format maybe", "set nonsense 1", "set", "toggle theme", "toggle x", "get x", "set theme none", "set keys.normal.x undo", "set word-completion.trigger-length 0", "set auto-format true\nkeys = 3"] { assert set_up_and_told("", [bad.clone()]).starts_with("!") }
+    // What was wrong in the file isn't said again, and the rest stays.
+    let e = Editor.new([])
+    e.use_settings(read_settings("nonsense = 1\nauto-completion = false\n[language.go]\nindent = 3\n"))
+    e.command("set auto-format true")
+    assert !e.is_error && !e.settings.auto_completion && e.settings.languages.len() == 1 && e.settings.auto_format
+    // It does something.
+    let e = Editor.new(b"\n")
+    e.command("toggle auto-pairs")
+    e.keys("i(")
+    assert lossy(e.text()) == "(\n"
+    e.command("set theme terminal")
+    assert e.theme == "terminal"
+}
+
+test "every setting can be asked for" {
+    for x in OPTIONS { assert !set_up_and_told("", ["get $x"]).starts_with("!") && !set_up_and_told("", ["get $x"]).contains("there's no") }
+}

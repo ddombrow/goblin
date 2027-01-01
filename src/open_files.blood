@@ -27,6 +27,10 @@ pub struct Files {
     pub ignore: Option<str> = .None
     /// For `~` in a name.
     pub home: str = ""
+    /// Where goblin was before `:cd`.
+    pub folder_before: str = ""
+    /// Where it's asked to go.
+    pub folder_wanted: Option<str> = .None
 }
 
 /// The file itself, whatever links and dots are in `path`. It may not be there yet.
@@ -153,6 +157,35 @@ priv fn Files.read_again(mut f: Files, mut e: Editor, mut d: Disk) needs { std.s
     d = move disk
     f.step = e.at
     f.count(mut e)
+}
+
+/// Reads every open file again, and says how many were different. What wasn't saved is a step to undo.
+pub fn Files.reload_all(mut f: Files, mut e: Editor, mut d: Disk) needs { std.sys.Fs } {
+    let (changed, trouble) = (0u64, "")
+    if e.path != "" { match reload(mut e, mut d) { .Ok(is_new) => if is_new { changed += 1 }, .Err(said) => trouble = said } }
+    for i in 0..f.others.len() {
+        if f.others[i].e.path == "" { continue }
+        match reload(mut f.others[i].e, mut f.others[i].d) { .Ok(is_new) => if is_new { changed += 1 }, .Err(said) => if trouble == "" { trouble = said } }
+    }
+    if trouble != "" { e.complain(trouble) } else { e.say(if changed == 0 { "nothing was different" } else { "read $changed file${if changed == 1 { "" } else { "s" }} again" }) }
+}
+
+/// Gives the file in front another name, on the disk too.
+pub fn Files.move_to(mut f: Files, mut e: Editor, mut d: Disk, to: str, force: bool) needs { std.sys.Fs } {
+    if e.path == "" { e.complain("this has no file yet; use :w <name>"); return }
+    let path = if is_folder(to) || to.ends_with("/") { "${if to.ends_with("/") { to.clone() } else { "$to/" }}${file_name(e.path)}" } else { to.clone() }
+    if f.with_path(path) is .Some(_) { e.complain("$path is open too; close it first, with :bc $path"); return }
+    try {
+        // Under another name for the same file there's nothing to move.
+        if real_path(path) == real_path(e.path) { e.complain("that's the same file"); return }
+        if !force && std.sys.Fs.exists(path)? { e.complain("$path already exists; use :move! to replace it"); return }
+        if force && (path.rfind("/") ?? 0) > 0 { make_folder(path)? }
+        if d.seen is .Some(_) { std.sys.Fs.rename(e.path, path)? }
+        // What's kept for recovery goes by the old name.
+        drop_recovery(e, mut d)
+        e.take_name(mut d, path)
+        e.say("now $path")
+    } catch { std.sys.IoError { kind, .. } => e.complain("couldn't move it to $path: ${why(kind)}") }
 }
 
 /// An empty file without a name.
