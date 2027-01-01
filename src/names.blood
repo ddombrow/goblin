@@ -13,17 +13,23 @@ pub fn Syntax.names(mut x: Syntax, e: Editor, q: tree_sitter.Query) -> Vec<NameA
     x.update(e)
     let kinds: Vec<str> = []
     for i in 0..tree_sitter.query_capture_count(q) { kinds.push(lossy(tree_sitter.query_capture_name(q, tree_sitter.CaptureId.from_u32(i)))) }
+    let patterns = patterns_in(q)
     // Where it is, the pattern, and what it's in if it may have several parts.
     let found: Vec<(u64, u64, u64, str, (u64, u64))> = []
     let skips: Vec<(u64, u64)> = []
     tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
     let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
     for p in x.pieces {
+        let src = x.text.view_of()[p.from..x.text.len()]
         tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
         while tree_sitter.query_cursor_next_match(mut x.cursor, q, p.tree, x.lang) is .Some(m) {
+            let captures = tree_sitter.query_cursor_captures(x.cursor, m)
+            if !tree_sitter.query_eval_text_predicates(q, m.pattern, captures, src, mut patterns) { continue }
             let of = (0u64, 0u64)
             let (from, to, kind) = (0u64, 0u64, "")
-            for c in tree_sitter.query_cursor_captures(x.cursor, m) {
+            for c in captures {
+                // Only for the query's own use.
+                if kinds[c.capture.index()].starts_with("_") { continue }
                 let (a, b) = (p.from + c.node.start_byte.to_u64(), std.num.min(p.from + c.node.end_byte.to_u64(), x.text.len() - x.added))
                 if kinds[c.capture.index()] == "item" { of = (a, b) } else if kinds[c.capture.index()] == "skip" { skips.push((a, b)) } else { from = a; to = b; kind = kinds[c.capture.index()].clone() }
             }

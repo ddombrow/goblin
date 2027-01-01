@@ -116,7 +116,7 @@ pub fn load_grammar(dir: str, name: str) -> Option<Syntax> needs { std.sys.Fs } 
         // Those with a `_` are only for the query's own use.
         tones.push(if capture.starts_with("_") { .None }
             // In these the names of things are the point, and shouldn't look like the values.
-            else if capture == "variable.other.member" && (name == "json" || name == "toml" || name == "yaml") { .Some(.Attribute) }
+            else if capture == "variable.other.member" && (name == "json" || name == "toml" || name == "yaml" || name == "css") { .Some(.Attribute) }
             else { .Some(tone_of(capture)) })
     }
     let objects = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.objects.scm")?, key())?

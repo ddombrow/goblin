@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 227] = [
+pub const NAMED: [Named; 229] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -66,6 +66,8 @@ pub const NAMED: [Named; 227] = [
     Named { name: "goto_prev_test", cmd: .GoThing { kind: 'T', back: true }, extend: .None, doc: "Go to the previous test" },
     Named { name: "goto_next_entry", cmd: .GoThing { kind: 'e', back: false }, extend: .None, doc: "Go to the next entry of a list or the like" },
     Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
+    Named { name: "goto_next_xml_element", cmd: .GoThing { kind: 'x', back: false }, extend: .None, doc: "Go to the next element of HTML" },
+    Named { name: "goto_prev_xml_element", cmd: .GoThing { kind: 'x', back: true }, extend: .None, doc: "Go to the previous element of HTML" },
     Named { name: "goto_file", cmd: .GoFile, extend: .None, doc: "Open the file whose name is at the cursor or selected" },
     Named { name: "goto_word", cmd: .GoWord, extend: .Some(false), doc: "Go to a word on the screen by two letters" },
     Named { name: "extend_to_word", cmd: .GoWord, extend: .Some(true), doc: "Extend to a word on the screen by two letters" },

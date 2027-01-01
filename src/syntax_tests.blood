@@ -96,6 +96,15 @@ test "a list mark far to the right" {
     }
 }
 
+test "colours of shell, HTML and CSS" {
+    provide { std.sys.SystemFs } {
+        assert tones_of("a.sh", "if [ -n \"$$a\" ]; then echo b # c\nfi\n") == "kk......s..s....kkkk.ffff...###.kk."
+        assert tones_of("a.sh", "cat <<X | wc\na $${b} )\nX\nf() { g; }\n") == "fff...a...ff.ss....sssa.f.....f...."
+        assert tones_of("a.css", "a.b { c: 1px; } /* d */\n") == "a.a...a..ckk....#######."
+        assert tones_of("a.html", "<!-- a --><p id=\"b\">c<br>d</p>\n") == "##########.a.aa.sss...aa....a.."
+    }
+}
+
 test "one language in another" {
     provide { std.sys.SystemFs } {
         assert tones_of("a.md", "---\na: 1\n---\n") == "....a..c....."
@@ -103,7 +112,9 @@ test "one language in another" {
         assert tones_of("a.md", "```rust\nfn f() {}\n```\n") == "...aaaaskk.f.........s"
         assert tones_of("a.md", "> ```py\n> \"\"\"a\n> b\"\"\"\n> ```\n") == ".....aas..sssss..ssss......s"
         // One there's no grammar for.
-        assert tones_of("a.md", "```sh\nfn f\n```\n") == "...aassssss...s"
+        assert tones_of("a.md", "```lua\nfn f\n```\n") == "...aaassssss...s"
+        assert tones_of("a.md", "```sh\necho $$a\n```\n") == "...aasffff.......s"
+        assert tones_of("a.html", "<style>a { b: 1 }</style><script>let c = 1</script>") == ".aaaaa.a...a..c....aaaaa..aaaaaa.kkk.....c..aaaaaa."
         // Something in Markdown in Markdown.
         assert tones_of("a.md", "~~~~md\n# a\n```json\n[1]\n```\n~~~~\n") == "....aaskkkk...aaaas.c.....s....s"
         assert tones_of("a.rs", "fn f() { a!(1, b!(\"c\", x.d(2))); }") == "kk.f.....ff.c..ff.sss....f.c......"
@@ -236,6 +247,9 @@ test "changes give the same colours as a fresh start" (seed: u64) {
         keeps_up("a.json", "{ \"a\": [1, 2, { \"b\": null }], \"c\": \"d\", \"e\": { \"f\": true } }\n", seed, 12)?
         keeps_up("a.toml", "# one\na = 1\n[b.c]\nd = \"e\"\nf = \"\"\"g\nh\"\"\"\n[[i]]\nj = [1, { k = true }]\n", seed, 12)?
         keeps_up("a.yaml", "# one\na: 1\nb:\n  - c\n  - d: 'e'\n    f: [1, {g: h}]\ni: |\n  j\n   k\n---\nl: &m n\n", seed, 12)?
+        keeps_up("a.sh", "# one\nf() {\n  local a=\"b $${c:-d} $$(e 'f')\"\n  if [[ $$a =~ ^g+$$ ]]; then cat <<X\nh $$i\nX\n  fi\n}\ncase $$1 in\n  a|b*) f ;;\nesac\nfor i in {1..3}; do f $$((i + 1)); done\n", seed, 12)?
+        keeps_up("a.html", "<!DOCTYPE html>\n<!-- one -->\n<ul class=\"a\"><li>b<li>c &amp; d</ul>\n<script>if (a < b) { c(\"</p>\") }</script>\n<p>e<br>f<p>g <x-y>h</x-y>\n", seed, 12)?
+        keeps_up("a.css", "/* one */\na.b > #c:hover, p::before { d: 1px; e: f(\"g\") }\n@media (h: 2em) { i { j: #fff !important } }\n", seed, 12)?
         keeps_up("a.md", "# a\n\nb *c*\nd\n\n- e\n  - f\n\n> g\n> ```\n> h\n> ```\n\n| a | b |\n| - | - |\n| c | d |\n\n<p>\n\n    i\n", seed, 12)?
     }
 }

@@ -351,17 +351,17 @@ get if it has no more than those. goblin remembers which, in its settings.
 
 ## Syntax colours
 
-Blood, C, Go, JSON, JavaScript, TypeScript (also with JSX), Python, Rust, Markdown, TOML, YAML and Goblish are built in,
-using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it with three changes: the scanners that some of the
-grammars need (`scanner_*.blood`), how far the parser looked ahead (`last_seen`), and queries that stay quick when a node
-has thousands of others in it (`named_known`). `tools/grammars/build.py` turns a grammar's generated C into a table in
+Blood, C, Go, JSON, JavaScript, TypeScript (also with JSX), Python, Rust, Bash (also used for other shells), HTML, CSS, Markdown,
+TOML, YAML and Goblish are built in, using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it with three
+changes: the scanners that some of the grammars need (`scanner_*.blood`), how far the parser looked ahead (`last_seen`),
+and queries that stay quick when a node has thousands of others in it (`named_known`). `tools/grammars/build.py` turns a grammar's generated C into a table in
 `runtime/grammars`. If it has a `scanner.c` of its own, that has to be written in Blood first. The package stops at the
 first syntax error, so `src/syntax.blood` parses in pieces, starting again after each one, and after a change only the
 pieces it could have affected.
 
-Text in another of these languages has the colours of that one: code in Markdown, and the YAML or TOML at its start, what
-a macro in Rust or C consists of, and JSON in a JavaScript template. That goes by Helix's `injections.scm` queries, and is
-in `src/nested.blood`. Code in Markdown can be called by a language's name or by an ending such as `rs`. Selecting by
+Text in another of these languages has the colours of that one: code in Markdown, and the YAML or TOML at its start, CSS
+and JavaScript in HTML, what a macro in Rust or C consists of, and CSS, HTML or JSON in a JavaScript
+template. That goes by Helix's `injections.scm` queries, and is in `src/nested.blood`. Code in Markdown can be called by a language's name or by an ending such as `rs`. Selecting by
 syntax doesn't look into such text yet.
 
 Plugins can colour other languages. In Goblish such a plugin has a `Language` in its list:
