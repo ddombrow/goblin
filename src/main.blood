@@ -128,6 +128,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
     let building: Option<Build> = .None
+    let shells = Shells {}
     let preview = Preview { grammar: Grammar { dir: grammar.dir.clone() } }
     while open {
         let is_looking = files.go_on_picking(mut e)
@@ -142,6 +143,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
         }
         e.go_folder(mut files, mut live)
+        shells.step(mut e, mut files)
         let git_look = git.step(mut e, mut files)
         let list_look = git.list_on(mut e, 0)
         let compare_at = e.compare()
@@ -176,11 +178,11 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let frame = screen.present(rev)
         if !host.show(mut screen, frame) { break }
         // Some may be left from before you went to the shell.
-        let due = if e.is_playing() || ahead.len() > 0 { std.perf.now_ns() } else { screen.wait_deadline(idle) }
+        let due = if !shells.is_holding() && (e.is_playing() || ahead.len() > 0) { std.perf.now_ns() } else { screen.wait_deadline(idle) }
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
-        for look in [live.next_look(e), git_look, list_look, compare_at] { if look != 0 && (due == 0 || due > look) { due = look } }
+        for look in [live.next_look(e), git_look, list_look, compare_at, shells.next_look()] { if look != 0 && (due == 0 || due > look) { due = look } }
         let got = host.read(due, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
@@ -196,7 +198,12 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         }
         let until = std.perf.now_ns() + SLICE_NS
         let done = 0u64
-        while open {
+        if shells.is_holding() && interruption(ahead, 0) is .Some(at) {
+            if e.is_in_macro() { e.stop_playing() }
+            shells.stop_held(mut e)
+            done = at + 1
+        }
+        while open && !shells.is_holding() {
             if e.is_playing() {
                 if e.is_in_macro() && interruption(ahead, done) is .Some(at) { e.stop_playing(); done = at + 1 } else { e.play() }
             } else if done < ahead.len() {
@@ -206,6 +213,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
             e.go_folder(mut files, mut live)
+            shells.step(mut e, mut files)
+            shells.wait_a_little(mut e, mut files)
             if e.wants_shell { break }
             if e.is_in_macro() { git.finish_listing(mut e) }
             e.go_on_hosting(mut plugins)
@@ -231,6 +240,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if got > 0 || e.is_playing() { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
     }
     stop_building(move building)
+    shells.stop()
     // A lost terminal is not a decision to throw the work away.
     if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d); files.drop_all() }
 }
@@ -295,6 +305,9 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             // The main loop does this.
             .GoFolder { dir } => files.folder_wanted = .Some(dir.clone())
             .SayFolder => { let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { kind, .. } => { e.complain("this folder can't be found: ${why(kind)}"); continue } }; e.say(here) }
+            // The main loop does these.
+            .RunShell { how, line } => files.run_wanted = .Some((how, line.clone()))
+            .StopShell => files.stop_wanted = true
             .BuildExtension => e.build_extension(mut plugins)
             .ReadSettings => {
                 let path = e.settings.path.clone()

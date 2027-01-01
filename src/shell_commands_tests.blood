@@ -1,0 +1,218 @@
+/// Shell commands, with a real shell.
+namespace goblin
+
+priv struct AtShell { e: Editor, files: Files, shells: Shells = Shells {} }
+
+priv fn AtShell.new(text: str, ranges: Vec<Range>, primary: u64) -> AtShell {
+    let e = Editor.new(std.bytes.of_str(text))
+    let files = Files {}
+    e.file = files.add_front()
+    e.select(ranges, primary)
+    AtShell { e: move e, files: move files }
+}
+
+/// Presses `keys`. What they ask for is passed on as the main loop does, but not waited for.
+priv fn AtShell.press(mut s: AtShell, keys: str) needs { std.sys.Process } {
+    for k in parse_keys(keys) {
+        s.e.key(k)
+        for r in std.mem.replace(mut s.e.requests, []) { match r { .RunShell { how, line } => s.files.run_wanted = .Some((how, line.clone())), .StopShell => s.files.stop_wanted = true, _ => {} } }
+        s.shells.step(mut s.e, mut s.files)
+    }
+}
+
+priv fn AtShell.wait(mut s: AtShell) needs { std.sys.Process } { s.shells.wait_until(mut s.e, mut s.files, std.perf.now_ns() + 20000000000) }
+
+/// The text after `keys`, the selections in it as `FROM-TO`, which is the main one, and what's said at the bottom.
+priv fn AtShell.after(mut s: AtShell, keys: str) -> str needs { std.sys.Process } {
+    s.press(keys)
+    s.wait()
+    let out = "${lossy(s.e.text()).replace("\r", "R").replace("\n", "|")}"
+    for r in s.e.selection.ranges { out.push(" ${r.anchor}-${r.head}") }
+    "$out #${s.e.selection.primary} ${if s.e.is_error { "!" } else { "" }}${s.e.status}"
+}
+
+priv fn in_shell(text: str, ranges: Vec<Range>, keys: str) -> str needs { std.sys.Process } {
+    let s = AtShell.new(text, ranges, 0)
+    let out = s.after(keys)
+    let AtShell { shells, .. } = move s
+    shells.stop()
+    out
+}
+
+test "piping selections through a command" {
+    provide { std.sys.SystemProcess } {
+        let two: Vec<Range> = [Range.new(0, 3), Range.new(7, 4)]
+        assert in_shell("one two\n", two, "|tr a-z A-Z<ret>") == "ONE TWO| 0-3 7-4 #0 "
+        assert in_shell("b\na\nc", [Range.new(0, 4)], "|sort<ret>") == "a|b|c 0-4 #0 "
+        // The line end that a command adds goes, unless there was one.
+        assert in_shell("one two\n", two, "|echo x<ret>") == "x x| 0-1 3-2 #0 " && in_shell("one\n", [Range.new(0, 4)], "|echo x<ret>") == "x| 0-2 #0 "
+        assert in_shell("one two\n", two, "!echo x<ret>") == "xone xtwo| 0-1 6-5 #0 " && in_shell("one two\n", two, "<A-!>echo x<ret>") == "onex twox| 3-4 9-8 #0 "
+        assert in_shell("one two\n", two, "<A-|>cat; echo no<ret>") == "one two| 0-3 7-4 #0 ran cat; echo no"
+        assert in_shell("one two\n", two, "$$grep -q w<ret>") == "one two| 7-4 #0 " && in_shell("one two\n", two, "$$grep -q z<ret>") == "one two| 0-3 7-4 #0 !no selections remaining"
+        for how in [":pipe rev<ret>", ":| rev<ret>", ":|rev<ret>"] { assert in_shell("one two\n", two, how) == "eno owt| 0-3 7-4 #0 " }
+        // Nothing left of it, the ends the file has, and characters of any length.
+        assert in_shell("one two\n", [Range.new(0, 4)], "|true<ret>") == "two| 0-1 #0 "
+        assert in_shell("a\r\nb\r\n", [Range.new(0, 6)], "|printf 'x\\ny\\r\\n'<ret>") == "xR|yR| 0-6 #0 " && in_shell("a\r\nb\r\n", [Range.new(0, 1)], "|printf 'x\\ny\\n'<ret>") == "xR|yR|bR| 0-4 #0 "
+        assert in_shell("é漢 x\n", [Range.new(0, 5), Range.new(6, 7)], "|cat; printf 漢<ret>") == "é漢漢 x漢| 0-8 9-13 #0 "
+        // An empty text, and nothing typed.
+        assert in_shell("", [Range.point(0)], "!echo x<ret>") == "x| 0-2 #0 " && in_shell("a\n", [Range.new(0, 1)], "|<ret>") == "a| 0-1 #0 " && in_shell("a\n", [Range.new(0, 1)], "|x<esc>") == "a| 0-1 #0 "
+    }
+}
+
+test "a command that fails changes nothing" {
+    provide { std.sys.SystemProcess } {
+        let two: Vec<Range> = [Range.new(0, 3), Range.new(4, 7)]
+        assert in_shell("one two\n", two, "|grep w<ret>") == "one two| 0-3 4-7 #0 !grep w: it ended with 1"
+        assert in_shell("one two\n", two, "|echo half; echo bad >&2; exit 3<ret>") == "one two| 0-3 4-7 #0 !echo half; echo bad >&2; exit 3: bad"
+        assert in_shell("one two\n", two, "!kill -9 $$$$<ret>") == "one two| 0-3 4-7 #0 !kill -9 $$$$: it was stopped by signal 9"
+        // What it warns about is told, but isn't put in the text, as it is in Helix.
+        assert in_shell("one two\n", two, "|echo careful >&2; cat<ret>") == "one two| 0-3 4-7 #0 careful"
+        let s = AtShell.new("a\n", [Range.new(0, 1)], 0)
+        s.e.settings.shell = ["/no/such/shell"]
+        let missing = s.after("|cat<ret>")
+        let AtShell { shells, .. } = move s
+        shells.stop()
+        assert missing == "a| 0-1 #0 !cat: couldn't start /no/such/shell: No such file or directory"
+    }
+}
+
+test "undoing a command, and what was selected after keeping some" {
+    provide { std.sys.SystemProcess } {
+        assert in_shell("one two\n", [Range.new(0, 3), Range.new(4, 7)], "|rev<ret>") == "eno owt| 0-3 4-7 #0 "
+        let s = AtShell.new("one two\n", [Range.new(0, 3), Range.new(4, 7)], 0)
+        let _ = s.after("|rev<ret>")
+        let back = s.after("u")
+        // Nothing to undo if it says the same.
+        let _ = s.after("|cat<ret>")
+        let same = s.e.is_modified()
+        let AtShell { shells, .. } = move s
+        shells.stop()
+        assert back.starts_with("one two| 0-3 4-7 #0") && !same
+        for (pattern, primary) in [("[ab]", 1u64), ("[bc]", 0), ("[ac]", 1), ("a", 0)] {
+            let s = AtShell.new("a b c\n", [Range.new(0, 1), Range.new(2, 3), Range.new(4, 5)], 1)
+            let _ = s.after("$$grep -q '$pattern'<ret>")
+            let now = s.e.selection.primary
+            let AtShell { shells, .. } = move s
+            shells.stop()
+            assert now == primary
+        }
+    }
+}
+
+test "many selections, and much text" {
+    provide { std.sys.SystemProcess } {
+        let ranges: Vec<Range> = []
+        for i in 0..100u64 { ranges.push(Range.new(i * 3, i * 3 + 2)) }
+        assert in_shell("ab\n".repeat(100), ranges, "|rev<ret>").starts_with("ba|".repeat(100))
+        // More than a pipe takes, read and not read, and only said at the end.
+        let big = "0123456789abcde\n".repeat(60000)
+        for (line, out) in [("cat", big.len()), ("sort -r", big.len()), ("head -n 1", 16), ("true", 0)] {
+            let s = AtShell.new(big, [Range.new(0, big.len())], 0)
+            let _ = s.after("|$line<ret>")
+            let (size, bad) = (s.e.store.len(s.e.root), s.e.is_error)
+            let AtShell { shells, .. } = move s
+            shells.stop()
+            assert size == out && !bad
+        }
+    }
+}
+
+test "stopping a command, and what it leaves running" {
+    provide { std.sys.SystemProcess } {
+        let s = AtShell.new("a\n", [Range.new(0, 1)], 0)
+        let start = std.perf.now_ns()
+        s.press("|sleep 30<ret>")
+        let (holds, said) = (s.shells.is_holding(), s.e.status.clone())
+        s.shells.stop_held(mut s.e)
+        let (now, after) = (s.shells.is_holding(), s.e.status.clone())
+        // A command is done when it ends, whatever it has started holds on to.
+        let left = s.after("|sleep 30.271828 & echo b<ret>")
+        // The text changed under it.
+        s.press("|sleep 0.2; echo c<ret>")
+        s.e.apply([Edit { from: 0, to: 0, text: b"x".to_vec() }], .None)
+        let late = s.after("")
+        let took = std.perf.now_ns() - start
+        let AtShell { shells, .. } = move s
+        shells.stop()
+        sh("pkill -f '^sleep 30[.]271828$$' || true")
+        assert holds && said == "running sleep 30; Ctrl-c stops it" && !now && after == "stopped sleep 30"
+        assert left.starts_with("b| ") && late.contains("!sleep 0.2; echo c: the text has changed since") && took < 10000000000
+    }
+}
+
+test "the selection changes while a command runs" {
+    provide { std.sys.SystemProcess } {
+        // An answer of a language server, say.
+        let s = AtShell.new("a b c\n", [Range.new(0, 1), Range.new(2, 3), Range.new(4, 5)], 2)
+        s.press("|sleep 0.1; tr a-z A-Z<ret>")
+        s.e.select([Range.new(2, 3), Range.new(4, 5)], 0)
+        let after = s.after("")
+        let back = s.after("u")
+        let AtShell { shells, .. } = move s
+        shells.stop()
+        assert after.starts_with("A B C| 0-1 2-3 4-5 #2") && back.starts_with("a b c| 0-1 2-3 4-5 #2")
+    }
+}
+
+/// Goes on until what runs beside is done.
+priv fn AtShell.wait_beside(mut s: AtShell) needs { std.sys.Process, std.sys.Clock } {
+    let until = std.perf.now_ns() + 10000000000
+    while s.shells.beside is .Some(_) && std.perf.now_ns() < until { s.shells.step(mut s.e, mut s.files); std.time.sleep(std.time.millis(2)) }
+    s.shells.step(mut s.e, mut s.files)
+}
+
+priv fn AtShell.boxed(s: AtShell) -> str { if s.e.popup is .Some(p) { p.text.replace("\n", "|") } else { "-" } }
+
+test "a command on its own" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = AtShell.new("a\n", [Range.new(0, 1)], 0)
+        let out: Vec<str> = []
+        s.press(":sh echo one; echo two >&2<ret>")
+        s.wait_beside()
+        out.push("${s.boxed()} ${s.e.status}")
+        // Keys go on meanwhile, and the box waits until you're done typing.
+        s.press("l:!sleep 0.1; echo late; exit 2<ret>ib")
+        out.push("${s.shells.is_holding()} ${s.boxed()}")
+        s.wait_beside()
+        out.push("${s.boxed()} ${s.e.status}")
+        s.press("<esc>")
+        out.push("${s.boxed()} ${lossy(s.e.text()).trim()}")
+        s.press("<esc>:sh true<ret>")
+        s.wait_beside()
+        out.push("${s.boxed()} ${s.e.status}")
+        // What was said last is still there.
+        s.press(":sh<ret>")
+        out.push(s.boxed())
+        s.press("<esc>:sh sleep 30<ret>:sh echo no<ret>")
+        out.push(s.e.status.clone())
+        s.press(":sh-stop<ret>")
+        out.push("${s.e.status} ${s.shells.beside is .Some(_)}")
+        s.press(":sh-stop<ret>")
+        out.push(s.e.status.clone())
+        let AtShell { shells, .. } = move s
+        shells.stop()
+        assert out == ["one|two ran echo one; echo two >&2", "false -", "- sleep 0.1; echo late; exit 2: it ended with 2", "late ab", "- ran true", "late", "still running sleep 30; :sh-stop stops it", "stopped sleep 30 false", "nothing is running"]
+    }
+}
+
+test "a command on its own that says a lot" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = AtShell.new("a\n", [Range.new(0, 1)], 0)
+        s.press(":sh echo first; yes | head -c 3000000; echo last<ret>")
+        s.wait_beside()
+        let (kept, said, text) = (s.shells.last.len(), s.e.status.clone(), s.boxed())
+        // What it has left running may go on saying things.
+        s.press("<esc>:sh yes 31.41592 & echo b<ret>")
+        s.wait_beside()
+        let is_done = s.shells.beside is .None
+        // In select mode too, as for what a language server says.
+        s.press("<esc>v:sh echo c<ret>")
+        s.wait_beside()
+        let boxed = s.boxed()
+        let AtShell { shells, .. } = move s
+        shells.stop()
+        sh("pkill -f '^yes 31[.]41592$$' || true")
+        assert said.starts_with("ran ") && kept <= 65536 && text.starts_with("first|y|y|") && text.contains("|y|...|y|") && text.ends_with("|y|last")
+        assert is_done && boxed == "c"
+    }
+}

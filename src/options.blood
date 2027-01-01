@@ -2,7 +2,7 @@
 namespace goblin
 
 /// The settings with one value, for these commands. Those for keys and languages are too much for a line.
-const OPTIONS: [str; 19] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable", "line-number", "scrolloff", "rulers", "insert-final-newline", "trim-trailing-whitespace", "trim-final-newlines", "editor-config"]
+const OPTIONS: [str; 20] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable", "line-number", "scrolloff", "rulers", "insert-final-newline", "trim-trailing-whitespace", "trim-final-newlines", "editor-config", "shell"]
 
 /// What a setting is now, as it's written in the file.
 fn Editor.option(e: Editor, name: str) -> Option<str> {
@@ -25,6 +25,7 @@ fn Editor.option(e: Editor, name: str) -> Option<str> {
         "trim-final-newlines" => "${s.trim_final_newlines}"
         "editor-config" => "${s.editor_config}"
         "auto-info" => "${s.auto_info}"
+        "shell" => { let out = ""; for x in s.shell { out.push("${if out == "" { "" } else { ", " }}${shown_word(x)}") }; "[$out]" }
         "lsp" | "lsp.enable" => "${s.has_servers}"
         "auto-pairs" => if s.auto_pairs is .Some(.These { all }) { if all.len() == 0 { "false" } else { shown_twins(all) } } else { "true" }
         _ => return .None
@@ -41,6 +42,9 @@ priv fn shown_twins(all: Vec<Twin>) -> str {
     }
     "{ $out }"
 }
+
+/// As it's written in the settings.
+priv fn shown_word(x: str) -> str { if x.contains("'") { "\"${x.replace("\\", "\\\\").replace("\"", "\\\"")}\"" } else { "'$x'" } }
 
 priv fn in_quotes(c: str) -> str { if c == "'" { "\"'\"" } else { "'$c'" } }
 

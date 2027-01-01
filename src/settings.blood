@@ -59,6 +59,8 @@ pub struct Settings {
     pub trim_final_newlines: bool = false
     pub insert_final_newline: bool = true
     pub editor_config: bool = true
+    /// What runs a command, which comes after these.
+    pub shell: Vec<str> = ["sh", "-c"]
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -111,6 +113,11 @@ fn read_more(mut s: Settings, text: str) {
                 "trim-final-newlines" => if x.value is .Bool { v } { s.trim_final_newlines = v } else { s.problems.push("trim-final-newlines: it has to be true or false") }
                 "insert-final-newline" => if x.value is .Bool { v } { s.insert_final_newline = v } else { s.problems.push("insert-final-newline: it has to be true or false") }
                 "editor-config" => if x.value is .Bool { v } { s.editor_config = v } else { s.problems.push("editor-config: it has to be true or false") }
+                "shell" => {
+                    let (out, good) = (Vec.new<str>(), false)
+                    if x.value is .Array { items } { good = items.len() > 0; for w in items { if w is .Str { v } && (v != "" || out.len() > 0) { out.push(v.clone()) } else { good = false } } }
+                    if good { s.shell = move out } else { s.problems.push("shell: it has to be a program and what comes before the command, such as [\"sh\", \"-c\"]") }
+                }
                 "auto-pairs" => s.auto_pairs = read_twins("auto-pairs", x.value, mut s.problems)
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
