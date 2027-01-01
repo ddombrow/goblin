@@ -1,0 +1,212 @@
+/// Formatting: what a language server makes of a text, put in as small changes so that cursors stay where they were.
+namespace goblin
+
+/// More lines than this that differ, blanks aside, and what's between the first and the last is changed as one.
+priv const MOST_DIFFERENT: u64 = 1000
+
+/// Whether the file is formatted when it's saved. Only the one in front has the settings.
+pub fn Editor.auto_format(e: Editor, s: Settings) -> bool {
+    let language = e.language_by(s)
+    let out = s.auto_format
+    for x in s.languages { if x.name == language && x.auto_format is .Some(v) { out = v } }
+    out
+}
+
+/// Makes the changes a server wants, whose places are in the text there is now, as one step to undo. Returns whether there
+/// was anything to change, or why it can't be done.
+pub fn Editor.format_with(mut e: Editor, changes: Vec<Change>) -> Result<bool, str> {
+    let old = e.text()
+    let sorted = changes.clone()
+    // Those at the same place stay in the order they came in.
+    sorted.sort_by { x, y => x.from.cmp(y.from) }
+    let new: Vec<u8> = Vec.with_capacity<u8>(old.len())
+    let last = 0u64
+    for x in sorted {
+        if x.from < last || x.to < x.from || x.to > old.len() { return .Err("the language server's changes don't fit together") }
+        new.push_bytes(old.view_of()[last..x.from])
+        new.push_bytes(std.bytes.of_str(x.text))
+        last = x.to
+    }
+    new.push_bytes(old.view_of()[last..old.len()])
+    let edits = differences(old, new, e.crlf)
+    if edits.len() == 0 { return .Ok(false) }
+    e.end_completion()
+    if e.mode != .Insert { e.commit() }
+    e.apply(edits, .None)
+    if e.mode != .Insert { e.commit() }
+    .Ok(true)
+}
+
+/// Where each line starts, and the end.
+priv fn starts_of(b: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    for i in 0..b.len() { if b[i] == '\n' && i + 1 < b.len() { out.push(i + 1) } }
+    if b.len() > 0 { out.push(b.len()) }
+    out
+}
+
+/// A number for each line, the same for those that differ only in blanks.
+priv fn numbered(b: [u8], starts: Vec<u64>, mut known: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 1..starts.len() {
+        let line: Vec<u8> = []
+        for c in b[starts[i - 1]..starts[i]] { if c > ' ' { line.push(c) } }
+        let key = lossy(line)
+        let n = known.lookup(key) ?? known.len()
+        known.insert(key, n)
+        out.push(n)
+    }
+    out
+}
+
+/// The lines of `a` and `b` that go together, in order, by the shortest way from one to the other (Myers). `None` if that's long.
+priv fn in_step(a: Vec<u64>, b: Vec<u64>) -> Option<Vec<(u64, u64)>> {
+    let (n, m) = (a.len().to_i64(), b.len().to_i64())
+    let most = std.num.min(a.len() + b.len(), MOST_DIFFERENT).to_i64()
+    // How far into `a` each diagonal got, `mid` being the one both start on, and the same before each round.
+    let mid = most + 1
+    let far: Vec<i64> = []
+    for _ in 0..2 * most + 3 { far.push(0) }
+    let rounds: Vec<Vec<i64>> = []
+    for d in 0..most + 1 {
+        rounds.push(far.view_of()[(mid - d - 1).to_u64()..(mid + d + 2).to_u64()].to_vec())
+        let k = -d
+        while k <= d {
+            let (left, right) = (far[(mid + k - 1).to_u64()], far[(mid + k + 1).to_u64()])
+            let x = if k == -d || (k != d && left < right) { right } else { left + 1 }
+            while x < n && x - k < m && a[x.to_u64()] == b[(x - k).to_u64()] { x += 1 }
+            far[(mid + k).to_u64()] = x
+            if x >= n && x - k >= m { return .Some(way_back(rounds, n, m)) }
+            k += 2
+        }
+    }
+    .None
+}
+
+priv fn way_back(rounds: Vec<Vec<i64>>, n: i64, m: i64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (x, y) = (n, m)
+    let d = rounds.len().to_i64() - 1
+    while d >= 0 {
+        let k = x - y
+        // The round has the diagonals from `-d - 1` on.
+        let (left, right) = (rounds[d.to_u64()][(k + d).to_u64()], rounds[d.to_u64()][(k + d + 2).to_u64()])
+        let is_down = k == -d || (k != d && left < right)
+        let (was_x, was_y) = if is_down { (right, right - k - 1) } else { (left, left - k + 1) }
+        while x > was_x && y > was_y && x > 0 && y > 0 { x -= 1; y -= 1; out.push((x.to_u64(), y.to_u64())) }
+        x = was_x
+        y = was_y
+        d -= 1
+    }
+    out.reverse()
+    out
+}
+
+/// The edits that make `new` of `old`: in lines that stay, only what's between their first and last difference. With `crlf`
+/// new lines end like that whatever the server sent, and those that stay end as they did.
+priv fn differences(old: [u8], new: [u8], crlf: bool) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    if old == new { return out }
+    let (a, b) = (starts_of(old), starts_of(new))
+    let known = Map.new<str, u64>()
+    let (x, y) = (numbered(old, a, mut known), numbered(new, b, mut known))
+    let most = std.num.min(x.len(), y.len())
+    let (head, tail) = (0u64, 0u64)
+    while head < most && x[head] == y[head] { head += 1 }
+    while tail < most - head && x[x.len() - tail - 1] == y[y.len() - tail - 1] { tail += 1 }
+    let pairs: Vec<(u64, u64)> = []
+    for i in 0..head { pairs.push((i, i)) }
+    let (p, q) = (x.view_of()[head..x.len() - tail].to_vec(), y.view_of()[head..y.len() - tail].to_vec())
+    if in_step(p, q) is .Some(list) { for (i, j) in list { pairs.push((head + i, head + j)) } }
+    for i in 0..tail { pairs.push((x.len() - tail + i, y.len() - tail + i)) }
+    // One past the end, for what comes after the last that stays.
+    pairs.push((x.len(), y.len()))
+    let (i, j) = (0u64, 0u64)
+    for (k, l) in pairs {
+        if k > i || l > j { add_edit(mut out, a[i], old[a[i]..a[k]], with_ends(new[b[j]..b[l]], crlf)) }
+        if k == x.len() { break }
+        let (was, now) = (old[a[k]..a[k + 1]], with_ends(new[b[l]..b[l + 1]], crlf))
+        // In a file with both kinds of line ends, one that stays keeps its own.
+        if !crlf || with_ends(was, true) != now { add_edit(mut out, a[k], was, now) }
+        i = k + 1
+        j = l + 1
+    }
+    out
+}
+
+/// `b` with `\r\n` at the end of each line, if that's how they end.
+priv fn with_ends(b: [u8], crlf: bool) -> Vec<u8> {
+    if !crlf { return b.to_vec() }
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        if b[i] == '\n' && (i == 0 || b[i - 1] != '\r') { out.push('\r') }
+        out.push(b[i])
+    }
+    out
+}
+
+/// Adds the change from `old`, which is at `at`, to `new`, if there is one. One that starts where the last ends is part of it.
+priv fn add_edit(mut out: Vec<Edit>, at: u64, old: [u8], new: Vec<u8>) {
+    let .Some(edit) = smallest_edit(at, lossy(old), lossy(new)) else { return }
+    if out.len() > 0 && out[out.len() - 1].to == edit.from {
+        out[out.len() - 1].to = edit.to
+        out[out.len() - 1].text.push_bytes(edit.text)
+        return
+    }
+    out.push(edit)
+}
+
+test "what formatting changes" {
+    // Each is the text, what it should be, and the edits for that.
+    for (old, new, edits) in [
+        ("a\nb\n", "a\nb\n", ""),
+        ("", "a\n", "0-0:a\n"),
+        ("a\n", "", "0-2:"),
+        ("  a\n b\nc\n", "a\n  b\nc\n", "0-2: 5-5: "),
+        // Lines that come and go leave the others alone.
+        ("a\nb\nc\n  d\n", "x\na\nc\nd\n", "0-0:x\n 2-4: 6-8:"),
+        ("a\n\n\n\nb", "a\n\nb\n", "3-5: 6-6:\n"),
+        ("f( a,b )\n", "f(a, b)\n", "2-7:a, b"),
+        ("é=1\n", "è=1\n", "0-2:è"),
+    ] {
+        let said = ""
+        let list = differences(std.bytes.of_str(old), std.bytes.of_str(new), false)
+        for x in list { said.push("${if said == "" { "" } else { " " }}${x.from}-${x.to}:${lossy(x.text)}") }
+        assert said == edits
+    }
+}
+
+test "formatting any text gives what was asked for" {
+    let seed = 7u64
+    let parts = ["a\n", "  a\n", "b\n", "\n", "\tb \n", "c d\n", "cd\n", "é", "\r\n", "x\r\n"]
+    for round in 0..400u64 {
+        let texts: Vec<str> = ["", ""]
+        for k in 0..2u64 { for _ in 0..round % 23 { seed = (seed * 1103515245 + 12345) % 2147483648; texts[k].push(parts[(seed >> 8) % parts.len()]) } }
+        let e = Editor.new(std.bytes.of_str(texts[0]))
+        e.crlf = false
+        let is_changed = e.format_with([Change { from: 0, to: texts[0].len(), text: texts[1].clone() }].to_vec())
+        assert lossy(e.text()) == texts[1] && is_changed == .Ok(texts[0] != texts[1])
+        if texts[0] != texts[1] { e.key(Key { name: "u", text: "u" }); assert lossy(e.text()) == texts[0] }
+    }
+}
+
+test "formatting a file with other line ends, or a lot that's different" {
+    let e = Editor.new(std.bytes.of_str("a\r\n b\r\nc\r\n"))
+    assert e.crlf && e.format_with([Change { from: 0, to: 10, text: "a\nb\nx\nc\n" }].to_vec()) == .Ok(true) && lossy(e.text()) == "a\r\nb\r\nx\r\nc\r\n"
+    // Only the line ends differ, which is no change.
+    assert e.format_with([Change { from: 0, to: 12, text: "a\nb\nx\nc\n" }].to_vec()) == .Ok(false)
+    let (old, new) = ("", "")
+    for i in 0..3000u64 { old.push("old $i\n"); new.push("new ${i * 2}\n") }
+    let e = Editor.new(std.bytes.of_str("first\n$old  last\n"))
+    assert e.format_with([Change { from: 0, to: e.text().len(), text: "first\n${new}last\n" }].to_vec()) == .Ok(true) && lossy(e.text()) == "first\n${new}last\n"
+}
+
+test "changes that can't be made" {
+    let e = Editor.new(std.bytes.of_str("abcdef\n"))
+    for (a, b, c, d) in [(0u64, 3u64, 2u64, 4u64), (3, 2, 5, 5), (0, 1, 2, 99)] {
+        assert e.format_with([Change { from: a, to: b, text: "x" }, Change { from: c, to: d, text: "y" }].to_vec()) is .Err(_) && lossy(e.text()) == "abcdef\n"
+    }
+    // Two at one place go in as they came.
+    assert e.format_with([Change { from: 3, to: 3, text: "x" }, Change { from: 0, to: 1, text: "" }, Change { from: 3, to: 3, text: "y" }].to_vec()) == .Ok(true)
+    assert lossy(e.text()) == "bcxydef\n"
+}

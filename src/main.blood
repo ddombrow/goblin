@@ -193,11 +193,26 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     if open { keep_recovery(mut e, mut d) } else { drop_recovery(e, mut d); files.drop_all() }
 }
 
-/// Asks what was asked for of the extension that keeps running.
+/// Asks what was asked for of the extension that keeps running, and has it format what's about to be saved.
 pub fn ask_live(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live) needs { std.sys.Fs, std.sys.Process } {
-    if !e.requests.any({ r => r is .AskServer { .. } }) { return }
+    if !e.requests.any({ r => r is .AskServer { .. } || r is .Save { .. } || r is .SaveAll { .. } }) { return }
     let rest: Vec<Request> = []
-    for r in std.mem.replace(mut e.requests, []) { if r is .AskServer { what } { live.ask(mut e, mut d, mut files, mut plugins, what) } else { rest.push(r.clone()) } }
+    for r in std.mem.replace(mut e.requests, []) {
+        match r {
+            .AskServer { what } => live.ask(mut e, mut d, mut files, mut plugins, what)
+            .Save { path, .. } => {
+                let why = if path == "" { "" } else { live.format_first(mut e, mut d, mut files, mut plugins, [e.file]) }
+                rest.push(r.clone())
+                if why != "" { rest.push(.Unformatted { why }) }
+            }
+            .SaveAll { .. } => {
+                let why = live.format_first(mut e, mut d, mut files, mut plugins, files.unsaved(e))
+                rest.push(r.clone())
+                if why != "" { rest.push(.Unformatted { why }) }
+            }
+            _ => rest.push(r.clone())
+        }
+    }
     for r in e.requests { rest.push(r.clone()) }
     e.requests = move rest
 }
@@ -224,6 +239,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .KeepTheme => e.keep_theme()
             // The main loop does this, as it has the servers.
             .AskServer { .. } => {}
+            // It was saved as it is.
+            .Unformatted { why } => { let said = e.status.clone(); e.complain("$said; not formatted: $why") }
             .BuildExtension => e.build_extension(mut plugins)
             .ReadSettings => {
                 let path = e.settings.path.clone()

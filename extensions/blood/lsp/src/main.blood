@@ -2,7 +2,7 @@
 namespace lsp
 
 /// What a question to the server was about.
-@derive(Copy, Eq) priv enum About { Initialize, Definition, Hover, Complete, Detail { item: u64 } }
+@derive(Copy, Eq) priv enum About { Initialize, Definition, Hover, Format, Complete, Detail { item: u64 } }
 
 /// `until` is how long it's asked again if the server is busy.
 priv struct Waiting { id: u64, about: About, ask: u64, method: str, params: str, until: u64, version: u64 }
@@ -38,6 +38,9 @@ priv struct Client {
     /// What the server can do: count columns in bytes, and take a change without the whole text.
     in_bytes: bool = false
     takes_changes: bool = false
+    /// Format a file, and a part of one.
+    can_format: bool = false
+    can_format_part: bool = false
     /// What came from the server and isn't whole yet, and how much of it there has to be to go on.
     got: Vec<u8> = []
     wanted: u64 = 0
@@ -52,7 +55,7 @@ priv struct Client {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemEnv } {
-        match goblin_api.live(["definition", "hover"]) {
+        match goblin_api.live(["definition", "hover", "format", "format-part"]) {
             .Ok(link) => { let c = Client { link }; c.run(); 0 }
             .Err(code) => code
         }
@@ -68,6 +71,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
                 if !c.is_started { c.is_started = true; c.link.start() }
             }
             .Change { n, from, to, text } => c.changed(n, from, to, text)
+            .Text { path, text } => if c.index(path) is .Some(i) { c.replace(i, text) }
             .Saved { path } => if c.is_ready && c.index(path) is .Some(_) { c.notify("textDocument/didSave", "{\"textDocument\":{\"uri\":${quoted(uri_of(path))}}}") }
             .Close { path } => {
                 if c.is_ready && c.index(path) is .Some(_) { c.close(path) }
@@ -86,6 +90,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             .Ask { id, name, at } => c.asked(id, name, at)
             .Complete { id, at, character } => c.complete(id, at, character)
             .Detail { id, item } => c.detail(id, item)
+            .Format { id, path, part, width, is_tabs } => c.format(id, path, part, width, is_tabs)
         }
     }
 }
@@ -113,11 +118,18 @@ priv fn Client.enter(mut c: Client, path: str, language: str, n: u64, text: Vec<
         if c.is_ready { c.open(i) }
     } else if c.files[i].doc.b != only_text(text) {
         // It was read again, say.
-        c.files[i].doc = Doc.new(text.clone())
-        c.files[i].problems = []
-        c.tell_change(i, "\"text\":${quoted(c.files[i].text())}")
+        c.replace(i, text)
     }
     c.show_problems()
+}
+
+/// The file has another text now.
+priv fn Client.replace(mut c: Client, i: u64, text: Vec<u8>) needs { std.sys.Stdio } {
+    let doc = Doc.new(text.clone())
+    if doc.b == c.files[i].doc.b { return }
+    c.files[i].doc = move doc
+    c.files[i].problems = []
+    c.tell_change(i, "\"text\":${quoted(c.files[i].text())}")
 }
 
 priv fn Client.show_problems(c: Client) needs { std.sys.Stdio } { if c.index(c.front) is .Some(i) { c.link.problems(c.files[i].n, c.files[i].problems) } }
@@ -153,7 +165,7 @@ priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
@@ -187,9 +199,23 @@ priv fn Client.position(c: Client, i: u64, at: u64) -> str {
 priv fn Client.asked(mut c: Client, id: u64, name: str, at: u64) needs { std.sys.Stdio } {
     let .Some(i) = c.index(c.front) else { return }
     c.forget(false)
-    if !c.is_ready { c.link.say(id, if c.has_run { "the language server isn't ready yet, or has stopped" } else { "there's no language server running" }); return }
+    if !c.is_ready { c.say_why_not(id); return }
     let params = "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)}}"
     if name == "definition" { c.request(.Definition, id, "textDocument/definition", params) } else { c.request(.Hover, id, "textDocument/hover", params) }
+}
+
+priv fn Client.say_why_not(c: Client, id: u64) needs { std.sys.Stdio } { c.link.say(id, if c.has_run { "the language server isn't ready yet, or has stopped" } else { "there's no language server running" }) }
+
+priv fn Client.format(mut c: Client, id: u64, path: str, part: Option<(u64, u64)>, width: u64, is_tabs: bool) needs { std.sys.Stdio } {
+    c.forget(false)
+    let .Some(i) = c.index(path) else { c.link.complain(id, "the language server doesn't have this file"); return }
+    if !c.is_ready { c.say_why_not(id); return }
+    if !(if part is .Some(_) { c.can_format_part } else { c.can_format }) {
+        c.link.complain(id, if part is .Some(_) && c.can_format { "this server only formats whole files: :format" } else { "this server doesn't format" })
+        return
+    }
+    let range = if part is .Some((a, z)) { ",\"range\":{\"start\":${c.position(i, a)},\"end\":${c.position(i, z)}}" } else { "" }
+    c.request(.Format, id, if part is .Some(_) { "textDocument/rangeFormatting" } else { "textDocument/formatting" }, "{\"textDocument\":{\"uri\":${quoted(uri_of(path))}}$range,\"options\":{\"tabSize\":$width,\"insertSpaces\":${!is_tabs}}}")
 }
 
 priv fn Client.complete(mut c: Client, id: u64, at: u64, character: str) needs { std.sys.Stdio } {
@@ -296,6 +322,8 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if r.get_view("capabilities") is .Some(can) {
                 c.in_bytes = text_at(can, "positionEncoding") == "utf-8"
                 if can.get_view("textDocumentSync") is .Some(sync) { c.takes_changes = (sync.as_u64() ?? number_at(sync, "change")) == 2 }
+                c.can_format = is_offered(can, "documentFormattingProvider")
+                c.can_format_part = is_offered(can, "documentRangeFormattingProvider")
                 if can.get_view("completionProvider") is .Some(how) {
                     c.can_detail = how.get_view("resolveProvider") is .Some(x) && x.as_bool() == .Some(true)
                     let (characters, i) = (Vec.new<str>(), 0u64)
@@ -306,7 +334,12 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             c.notify("initialized", "{}")
             c.is_ready = true
             for i in 0..c.files.len() { c.open(i) }
+            let able: Vec<str> = []
+            if c.can_format { able.push("format") }
+            if c.can_format_part { able.push("format-part") }
+            c.link.can(able)
         }
+        .Format => c.link.edits(ask, c.in_bytes, changes_in(r))
         .Complete => c.offer(ask, r)
         .Detail { item } => c.tell_detail(ask, item, r)
         .Definition => {
@@ -322,6 +355,18 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if said.trim() == "" { c.link.say(ask, "nothing to say about this") } else { c.link.show(ask, said) }
         }
     }
+}
+
+/// Whether the server says it can do something, which is `true` or more about how.
+priv fn is_offered(can: std.json.Value, what: str) -> bool { if can.get_view(what) is .Some(x) { x.as_bool() ?? x.encode() != "null" } else { false } }
+
+priv fn changes_in(list: std.json.Value) -> Vec<goblin_api.Change> {
+    let out: Vec<goblin_api.Change> = []
+    while list.at_view(out.len()) is .Some(x) {
+        let (from, to) = if x.get_view("range") is .Some(range) { ends_of(range) } else { ((0u64, 0u64), (0u64, 0u64)) }
+        out.push(goblin_api.Change { from, to, text: text_at(x, "newText") })
+    }
+    out
 }
 
 /// Offers what the server has, in the order it wants.
@@ -363,13 +408,7 @@ priv fn ends_of(range: std.json.Value) -> ((u64, u64), (u64, u64)) {
 priv fn Client.tell_detail(mut c: Client, ask: u64, item: u64, v: std.json.Value) needs { std.sys.Stdio } {
     let said = if v.get_view("documentation") is .Some(x) { without_fences(said_in(x)) } else { "" }
     let what = text_at(v, "detail")
-    let changes: Vec<goblin_api.Change> = []
-    if v.get_view("additionalTextEdits") is .Some(list) {
-        while list.at_view(changes.len()) is .Some(x) {
-            let (from, to) = if x.get_view("range") is .Some(range) { ends_of(range) } else { ((0u64, 0u64), (0u64, 0u64)) }
-            changes.push(goblin_api.Change { from, to, text: text_at(x, "newText") })
-        }
-    }
+    let changes = if v.get_view("additionalTextEdits") is .Some(list) { changes_in(list) } else { [] }
     c.link.detail(ask, item, "$what${if what != "" && said != "" { "\n\n" } else { "" }}$said", c.in_bytes, changes)
 }
 

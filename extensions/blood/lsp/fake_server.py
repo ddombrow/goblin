@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """A language server that knows nothing, to test the client with. `bad` in the text is an error and `TODO` a warning, a
-definition is `func NAME`, and hovering says the word.
+definition is `func NAME`, and hovering says the word. Formatting indents by the braces, takes blanks off the ends of lines
+and has one empty line where there were several, but not with UNFINISHED in the text. What it was asked is in --dump with
+`.format` after it.
 
 A definition may also be in another file of the project, open or not.
 
@@ -19,6 +21,8 @@ args.add_argument("--busy", type=int, default=0, help="have each question asked 
 args.add_argument("--markdown", action="store_true", help="hover in Markdown, whatever was asked for")
 args.add_argument("--parts", action="store_true", help="hover in several parts, as older servers do")
 args.add_argument("--part", action="store_true", help="complete with only what starts with what's typed, and say there's more")
+args.add_argument("--format", choices=["lines", "whole", "no"], default="lines", help="format with an edit for each line, one for it all, or not at all")
+args.add_argument("--no-part", action="store_true", help="format only whole files")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
 docs, versions, languages = {}, {}, {}
@@ -113,6 +117,25 @@ def word_at(uri, p):
     return next((m[0] for m in re.finditer(r"\w+", text) if m.start() <= at <= m.end()), "")
 
 
+def formatted(text, options, first, last):
+    """The edits for the lines from `first` to `last`."""
+    unit = " " * options["tabSize"] if options["insertSpaces"] else "\t"
+    depth, at, out, blank = 0, 0, [], False
+    for n, line in enumerate(text.split("\n")):
+        bare = line.strip()
+        end = at + len(line) + (at + len(line) < len(text))
+        depth -= bare.startswith("}")
+        new = unit * depth + bare if bare else ""
+        depth += bare.endswith("{")
+        if first <= n <= last:
+            if not bare and blank and end > at + len(line):
+                out.append((at, end, ""))
+            elif new != line:
+                out.append((at, at + len(line), new))
+        blank, at = not bare, end
+    return out
+
+
 while True:
     m = later.pop(0) if later else read()
     method, p = m.get("method"), m.get("params")
@@ -127,7 +150,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -179,6 +202,22 @@ while True:
     elif method == "textDocument/hover":
         said = "word: " + word_at(p["textDocument"]["uri"], p["position"])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [{"language": "go", "value": "  " + said}, "", "and more"] if o.parts else {"kind": "markdown", "value": f"\n```go\n{said}\n```\n\n\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})
+    elif method in ("textDocument/formatting", "textDocument/rangeFormatting"):
+        text, part = docs[p["textDocument"]["uri"]], p.get("range")
+        if o.dump:
+            with open(o.dump + ".format", "a") as f:
+                f.write("%d%s%s " % (p["options"]["tabSize"], "s" if p["options"]["insertSpaces"] else "t", ":%d-%d" % (offset(text, part["start"]), offset(text, part["end"])) if part else ""))
+        time.sleep(o.slow)
+        if "UNFINISHED" in text:
+            send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32603, "message": "it isn't\nfinished"}})
+            continue
+        edits = formatted(text, p["options"], *(part["start"]["line"], part["end"]["line"] - (part["end"]["character"] == 0)) if part else (0, 1 << 30))
+        if o.format == "whole" and edits:
+            new = text
+            for a, z, t in edits[::-1]:
+                new = new[:a] + t + new[z:]
+            edits = [(0, len(text), new)]
+        send({"jsonrpc": "2.0", "id": m["id"], "result": [{"range": {"start": place(text, a), "end": place(text, z)}, "newText": t} for a, z, t in edits[::-1]] or None})
     elif method == "textDocument/completion":
         uri, at = p["textDocument"]["uri"], p["position"]
         text = docs[uri]

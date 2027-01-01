@@ -20,7 +20,7 @@ pub enum Bound { Menu, Steps { steps: Vec<Step> } }
 pub struct Keys { priv bound: Map<str, Bound> = Map.new<str, Bound>() }
 
 /// What the settings say about a language.
-pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub keys: Keys = Keys {} }
+pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub auto_format: Option<bool> = .None, pub keys: Keys = Keys {} }
 
 pub struct Settings {
     /// Where they were read from.
@@ -32,6 +32,8 @@ pub struct Settings {
     pub continue_comments: bool = true
     /// Whether completions are offered without being asked for.
     pub auto_completion: bool = true
+    /// Whether files are formatted when they're saved, unless it says otherwise for their language.
+    pub auto_format: bool = false
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -49,6 +51,7 @@ pub fn read_settings(text: str) -> Settings {
                 } else { s.problems.push("theme: it has to be a name in quotes") }
                 "continue-comments" => if x.value is .Bool { v } { s.continue_comments = v } else { s.problems.push("continue-comments: it has to be true or false") }
                 "auto-completion" => if x.value is .Bool { v } { s.auto_completion = v } else { s.problems.push("auto-completion: it has to be true or false") }
+                "auto-format" => if x.value is .Bool { v } { s.auto_format = v } else { s.problems.push("auto-format: it has to be true or false") }
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
                     for l in entries { s.languages.push(read_language(l.key, l.value, mut s.problems)) }
@@ -87,6 +90,7 @@ priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> C
                 // An empty list is for none.
                 if good && (command.len() == 0 || command[0] != "") { out.server = .Some(move command) } else { problems.push("$place.server: it has to be a language server and its arguments, such as [\"gopls\"]") }
             }
+            "auto-format" => if x.value is .Bool { v } { out.auto_format = .Some(v) } else { problems.push("$place.auto-format: it has to be true or false") }
             // Helix has both names.
             "comment-token" | "comment-tokens" => {
                 out.marks.line = []
@@ -221,9 +225,12 @@ pub fn make_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// The open file's language, "" if goblin doesn't know.
-pub fn Editor.language(e: Editor) -> str {
+pub fn Editor.language(e: Editor) -> str { e.language_by(e.settings) }
+
+/// The same by other settings, as only the file in front has them.
+pub fn Editor.language_by(e: Editor, s: Settings) -> str {
     if e.chosen_language is .Some(name) { return name.clone() }
-    for l in e.settings.languages { if is_one_of(e.path, l.files) { return l.name.clone() } }
+    for l in s.languages { if is_one_of(e.path, l.files) { return l.name.clone() } }
     language_of(e.path)
 }
 

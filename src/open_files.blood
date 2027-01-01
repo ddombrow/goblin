@@ -187,7 +187,7 @@ pub fn Files.jump(mut f: Files, mut e: Editor, mut d: Disk, file: u64) needs { s
 }
 
 /// The files with unsaved changes, the one in front first.
-priv fn Files.unsaved(f: Files, e: Editor) -> Vec<u64> {
+pub fn Files.unsaved(f: Files, e: Editor) -> Vec<u64> {
     let out: Vec<u64> = []
     if e.is_modified() { out.push(e.file) }
     for x in f.in_order(e) { if f.index_of(x) is .Some(i) && f.others[i].e.is_modified() { out.push(x) } }

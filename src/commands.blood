@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 194] = [
+pub const NAMED: [Named; 195] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -68,6 +68,7 @@ pub const NAMED: [Named; 194] = [
     Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
     Named { name: "goto_definition", cmd: .Definition, extend: .None, doc: "Go to where this is defined (language server)" },
     Named { name: "hover", cmd: .Hover, extend: .None, doc: "Show what this is (language server)" },
+    Named { name: "format_selections", cmd: .Format, extend: .None, doc: "Format the selection (language server)" },
     Named { name: "completion", cmd: .Complete, extend: .None, doc: "Complete the word being typed (language server)" },
     Named { name: "goto_next_diag", cmd: .NextProblem, extend: .None, doc: "Go to the next problem (language server)" },
     Named { name: "goto_prev_diag", cmd: .PrevProblem, extend: .None, doc: "Go to the previous problem (language server)" },
@@ -206,7 +207,7 @@ pub const NAMED: [Named; 194] = [
 ]
 
 /// What `Editor.command` knows.
-pub const TYPED: [Typed; 28] = [
+pub const TYPED: [Typed; 29] = [
     Typed { names: "write w", needs: false, doc: "Save the file, under another name if one follows" },
     Typed { names: "write! w!", needs: false, doc: "Save the file, even if it has changed on disk" },
     Typed { names: "write-quit wq x", needs: false, doc: "Save the file and quit" },
@@ -228,6 +229,7 @@ pub const TYPED: [Typed; 28] = [
     Typed { names: "buffer-close-others! bcloseother! bco!", needs: false, doc: "Close all files but this one, and lose what isn't saved in them" },
     Typed { names: "buffer-close-all bcloseall bca", needs: false, doc: "Close all files" },
     Typed { names: "buffer-close-all! bcloseall! bca!", needs: false, doc: "Close all files, and lose what isn't saved" },
+    Typed { names: "format fmt", needs: false, doc: "Format the file (language server)" },
     Typed { names: "theme", needs: true, doc: "Change the theme" },
     Typed { names: "set-language lang", needs: true, doc: "Change the language of the file" },
     Typed { names: "config-open", needs: false, doc: "Open the settings" },

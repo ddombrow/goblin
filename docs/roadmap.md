@@ -72,7 +72,7 @@ who only use goblin should need neither Roc nor Blood.
       comment looks like by language, and `:extension-build` for the extension you're editing.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
-      pipes (`|` `!` `$`) and formatters (`=`).
+      pipes (`|` `!` `$`), and formatters for languages without a server that does it.
 - [ ] **Plugins in Goblish,** a small typed language without side effects, made to be embedded. A plugin is then a text file:
       no Roc, no building, and well under 0.1 ms to run on a few lines. They run in a plugin host (`src/sidecar.blood`),
       which is goblin started once more and confined like extensions, and on Linux more tightly, as it can't start any program. It
@@ -129,7 +129,8 @@ only running the server and drawing what comes back.
 - [x] Completion, with what it changes elsewhere, such as imports
 - [ ] Completion of words in open files and of paths, and entries with places to fill in (snippets)
 - [ ] Core: marks beside the text for git changes
-- [ ] Extension: `gr`, the lists of problems and symbols, rename, formatting
+- [ ] Extension: `gr`, the lists of problems and symbols, rename
+- [x] Formatting: `:format`, `=` where a server can do part of a file, and `auto-format` for when it's saved
 - [ ] Then the host for plugins in Goblish as an extension like that, written in Blood and using Goblish as it is. The core is left
       with one kind of thing outside it, and another language can be added without changing it.
 
