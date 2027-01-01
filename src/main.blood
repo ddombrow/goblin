@@ -89,7 +89,7 @@ priv fn start() -> u8
     }
     let clipboard = find_clipboard()
     let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/goblish" }
-    let live = Live {}
+    let live = Live { home: std.sys.Env.var_non_empty("HOME") ?? "" }
     let git = Git { env: git_env() }
     run(mut host, mut e, mut d, mut files, mut plugins, mut live, mut git, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
     live.stop()

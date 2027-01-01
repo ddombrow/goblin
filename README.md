@@ -87,6 +87,11 @@ While you type, a list of what can come next opens after a short pause, or at on
 `Enter` keeps it, and `Ctrl-c` takes it out again. If it needs an import, that's added too. `auto-completion = false` in
 the settings leaves only `Ctrl-x`.
 
+Without a server there's completion too, and with one these are in the same list. After a `/`, the names in that folder are
+offered, which is looked for from the file's own folder, or from `/` or `~/`. After seven letters, or with `Ctrl-x` after any,
+it's the words in your open files that start with the same letter, the nearest first. The settings `path-completion` and
+`word-completion` change that.
+
 While you type a function's arguments, what it takes is shown above the line, with the one you're at marked. `Alt-n` and `Alt-p`
 go through the ways to call it if there are several. `auto-signature-help = false` turns that off, and then the command
 `signature_help` still shows it if you give it a key.
@@ -236,7 +241,9 @@ is wrong, goblin says what and uses the rest. goblin never reads settings from a
 ```toml
 theme = "forest"
 continue-comments = true                            # Enter, `o` and `O` in a comment start another
-auto-completion = true                              # offer completions while you type, if there's a language server
+auto-completion = true                              # offer completions while you type
+path-completion = true                              # names of files among them
+word-completion = { enable = true, trigger-length = 7 }   # and words, after so many letters
 auto-signature-help = true                          # show what a function takes while you type its arguments
 display-signature-help-docs = true                  # and what's said about it
 auto-format = false                                 # format files when they're saved, if the language server can

@@ -1,0 +1,141 @@
+/// What can be completed without a server: the words in the open files, and the names of files where a path is typed. That's
+/// found when it's asked for, so typing doesn't pay for it, and what a server has for the same place is listed with it.
+namespace goblin
+
+/// How much of the open files is looked through for words, half of it around the cursor.
+priv const MOST_READ: u64 = 2097152
+/// Words that are offered have at least and at most so many letters, as in Helix.
+priv const SHORTEST: u64 = 3
+priv const LONGEST: u64 = 50
+/// How many there can be in the list, and how far back a path can start.
+priv const MOST_OFFERED: u64 = 5000
+priv const LONGEST_PATH: u64 = 1000
+
+/// A path that's being typed: how long it is, its folder with the slash, and what there is of the name after that.
+@derive(Eq, Show)
+pub struct PathTyped { pub len: u64, pub dir: str, pub name: str }
+
+/// The path that `line` ends with. There's none without a slash, and `//` is a comment or an address.
+pub fn path_at_end(line: str) -> Option<PathTyped> {
+    let at = line.len()
+    while at > 0 {
+        let before = std.text.prev_grapheme(line, at)
+        let c = decode(std.bytes.of_str(line[before..at])).code
+        if !is_word(c) && !(c < 128 && "/.-~+@#%&".contains(line[before..at])) { break }
+        at = before
+    }
+    let path = line[at..line.len()].clone()
+    // After a variable it's not known where that is.
+    if path.starts_with("//") || (at > 0 && "})$".contains(line[std.text.prev_grapheme(line, at)..at])) { return .None }
+    let slash = path.rfind("/") catch { std.NotFound { .. } => return .None }
+    .Some(PathTyped { len: path.len(), dir: path[0..slash + 1].clone(), name: path[slash + 1..path.len()].clone() })
+}
+
+/// The path that's typed at the cursor. Unless it's asked for by hand, a slash alone is more likely to divide something than to
+/// be the top folder. Helix lists that then.
+pub fn Editor.path_typed(e: Editor, at: u64, by_hand: bool) -> Option<PathTyped> {
+    if !e.settings.path_completion { return .None }
+    let from = std.num.max(e.store.line_start(e.root, e.store.line_of(e.root, at)), at - std.num.min(at, LONGEST_PATH))
+    let b = e.store.slice(e.root, from, at)
+    // Most of what's typed isn't one, and this is for every letter.
+    if std.bytes.count_byte(b, '/') == 0 { return .None }
+    let p = path_at_end(lossy(b)) ?? return .None
+    if p.len > b.len() || (p.dir == "/" && !by_hand) { .None } else { .Some(p) }
+}
+
+/// The names that can come next in the path before `at`, where a word starts at `start`. A path starts from the file's folder.
+/// `None` if there's no such folder, as when something is divided.
+priv fn Editor.names_for(e: Editor, p: PathTyped, start: u64, at: u64, home: str) -> Option<Vec<(Item, str)>> needs { std.sys.Fs } {
+    let out: Vec<(Item, str)> = []
+    let beside = try { e.path[0..e.path.rfind("/")? + 1].clone() } catch { std.NotFound { .. } => "./" }
+    let dir = if p.dir.starts_with("/") { p.dir.clone() } else if p.dir.starts_with("~/") && home != "" { "$home${p.dir[1..p.dir.len()]}" } else { "$beside${p.dir}" }
+    // The list is for a word, and a name can have a part before that.
+    let typed = at - start
+    if typed > p.name.len() { return .None }
+    let head = p.name[0..p.name.len() - typed].clone()
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return .None }
+    all.sort_by { a, b => (a.name.lower(), a.name.clone()).cmp((b.name.lower(), b.name.clone())) }
+    for x in all {
+        // Hidden ones only once there's a dot, as in a shell. Helix always lists them.
+        if !x.name.starts_with(head) || (x.name.starts_with(".") && !p.name.starts_with(".")) || !is_fit_to_type(x.name) { continue }
+        let kind = match x.kind { .Dir => "folder", .Symlink => "link", _ => "file" }
+        out.push((Item { label: x.name.clone(), kind, text: "${p.dir}${x.name}", change: .Some((at - p.len, at)), of: .Path }, x.name[head.len()..x.name.len()].clone()))
+        if out.len() >= MOST_OFFERED { break }
+    }
+    .Some(move out)
+}
+
+/// Whether a name can be put into a text as it is.
+priv fn is_fit_to_type(name: str) -> bool { for c in name.chars() { if c < 0x20 || c == 0x7F || c == 0xFFFD { return false } }; name != "" }
+
+priv fn folded(c: u32) -> u32 { if c >= 0x80 { std.text.lower_char(std.text.Char(c)) } else if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// What `is_word` says of plain ones, which is most of them and much quicker to find out.
+priv fn is_letter(c: u32) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= '0' && c <= '9') }
+
+/// Notes the words in `b` that start with the letter `first`, and how far each is from `at`, plus `more`. What's cut off at an
+/// end that isn't the text's isn't one.
+priv fn words_in(b: [u8], first: u32, at: u64, more: u64, is_start: bool, is_end: bool, skip: Option<u64>, mut out: Map<str, u64>) {
+    let i = 0u64
+    while i < b.len() {
+        // Where a word starts, and how many letters it has.
+        let start = i
+        let n = 0u64
+        let head = 0u32
+        while i < b.len() {
+            let c = if b[i] < 0x80 { Char { code: b[i].to_u32(), len: 1 } } else { decode(b[i..std.num.min(i + 4, b.len())]) }
+            if !(if c.code < 0x80 { is_letter(c.code) } else { is_word(c.code) }) { break }
+            if n == 0 { head = folded(c.code) }
+            n += 1
+            i += c.len
+        }
+        if n == 0 { i += if b[i] < 0x80 { 1 } else { decode(b[i..std.num.min(i + 4, b.len())]).len }; continue }
+        if head != first || n < SHORTEST || n > LONGEST || (start == 0 && !is_start) || (i == b.len() && !is_end) || skip == .Some(start) { continue }
+        let word = lossy(b[start..i])
+        let far = more + if start > at { start - at } else { at - start }
+        if (out.lookup(word) ?? std.u64.MAX) > far { out.insert(word, far) }
+    }
+}
+
+/// Words that start with the same letter as the one from `start` to `at`, whatever its case. The nearest come first, and those
+/// of other files last.
+pub fn Editor.words_for(e: Editor, files: Files, start: u64, at: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if start >= at { return out }
+    let typed = e.store.slice(e.root, start, at)
+    let first = folded(decode(typed).code)
+    let found = Map.new<str, u64>()
+    let (from, to) = (at - std.num.min(at, MOST_READ / 4), std.num.min(at + MOST_READ / 4, e.store.len(e.root)))
+    words_in(e.store.slice(e.root, from, to), first, at - from, 0, from == 0, to == e.store.len(e.root), if start >= from { .Some(start - from) } else { .None }, mut found)
+    let left = MOST_READ / 2
+    for o in files.others {
+        // Those further away wouldn't be listed.
+        if found.len() >= MOST_OFFERED { break }
+        let len = o.e.store.len(o.e.root)
+        let n = std.num.min(len, left)
+        if n == 0 { continue }
+        words_in(o.e.store.slice(o.e.root, 0, n), first, 0, MOST_READ * 2 - left, true, n == len, .None, mut found)
+        left -= n
+    }
+    found.remove(lossy(typed))
+    let all: Vec<(u64, str)> = []
+    for (word, far) in found.entries() { all.push((far, word.clone())) }
+    all.sort_by { a, b => a.cmp(b) }
+    for (_, word) in all { if out.len() < MOST_OFFERED { out.push(word.clone()) } }
+    out
+}
+
+/// Finds what there is for the question that has just been noted.
+pub fn Editor.look_nearby(mut e: Editor, files: Files, home: str) needs { std.sys.Fs } {
+    let .Some(q) = std.mem.replace(mut e.completing.question, .None) else { return }
+    let names: Option<Vec<(Item, str)>> = .None
+    if e.path_typed(q.at, q.by_hand) is .Some(p) { names = e.names_for(p, q.start, q.at, home) }
+    if move names is .Some(all) { q.own = move all }
+        else if e.settings.word_completion && (q.by_hand || e.letters(q.start, q.at) >= e.settings.word_completion_length) {
+            for w in e.words_for(files, q.start, q.at) { q.own.push((Item { label: w.clone(), kind: "word", text: w.clone(), of: .Word }, w.clone())) }
+        }
+    e.completing.question = .Some(move q)
+}
+
+/// How many letters there are between two places.
+pub fn Editor.letters(e: Editor, from: u64, to: u64) -> u64 { let n = 0u64; for _ in lossy(e.store.slice(e.root, from, to)).chars() { n += 1 }; n }

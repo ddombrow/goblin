@@ -1,0 +1,155 @@
+namespace goblin
+
+/// Has the list made for what's typed, as the main loop does once it's time. Returns whether that was wanted.
+priv fn Editor.complete_now(mut e: Editor, files: Files) -> bool needs { std.sys.Fs } {
+    if e.ask_completion(1) is .None { return false }
+    e.look_nearby(files, "/no/home")
+    e.offer(1, [], [], true)
+    true
+}
+
+priv fn inserting(text: str, keys: str) -> Editor { let e = Editor.new(std.bytes.of_str(text)); e.keys(keys); e }
+
+test "paths at the end of a line" {
+    for (line, found) in [
+        ("./a", "./ a"), ("see ../x/y-z.t", "../x/ y-z.t"), ("(src/", "src/ "), ("'~/é", "~/ é"), ("a=/etc/ho", "/etc/ ho"), ("x:/b", "/ b"), ("a@b/c", "a@b/ c")
+        ("word", ""), ("", ""), ("// note", ""), ("//note", ""), ("http://a.b/c", ""), ("${"$"}{HOME}/a", ""), ("f(x)/2", ""), ("a[1]/b", "/ b"), ("a/b c", "")
+    ] {
+        let got = if path_at_end(line) is .Some(p) { assert p.len == p.dir.len() + p.name.len(); "${p.dir} ${p.name}" } else { "" }
+        assert got == found
+    }
+}
+
+test "completing words without a server" {
+    provide { std.sys.SystemFs } {
+        // By itself after seven letters, and by hand after any.
+        let e = inserting("something somewhat Somehow other so soon_é\nsomewhere\n", "geosomewh")
+        assert !e.complete_now(Files {})
+        e.keys("e")
+        // The nearest are first, and the word itself isn't there.
+        assert e.complete_now(Files {}) && e.listed() == "somewhere"
+        e.keys("<esc>oso<C-x>")
+        assert e.complete_now(Files {})
+        // Those with the same capitals first. Two letters are too few to be worth it.
+        assert e.listed() == "somewhe somewhere soon_é somewhat something Somehow"
+        e.keys("on")
+        assert e.listed() == "soon_é"
+        e.keys("<backspace><backspace>")
+        assert e.listed().starts_with("somewhe somewhere soon_é")
+        e.keys("<C-c><esc>osoon<C-x>")
+        assert e.complete_now(Files {})
+        e.keys("<tab><ret><esc>")
+        assert lossy(e.text()).ends_with("\nsoon_é\n") && e.ask_detail() is .None
+        // `.` has the text that came of it.
+        e.keys(".")
+        assert lossy(e.text()).ends_with("soon_é\n") && e.completing.list is .None
+        // Nothing at all.
+        e.keys("oq<C-x>")
+        assert e.complete_now(Files {}) && e.listed() == "" && e.status == "nothing to complete here"
+        // In other open files, which come last.
+        let files = Files {}
+        let _ = files.add(Editor.new(std.bytes.of_str("farther far fa\n")), Disk {})
+        let e = inserting("x fast\n", "A fa<C-x>")
+        assert e.complete_now(files) && e.listed() == "fast farther far"
+        let e = inserting("fasten\n", "ofas<C-x>")
+        e.use_settings(read_settings("word-completion = { enable = false }"))
+        assert e.complete_now(files) && e.listed() == ""
+        let e = inserting("fasten\n", "o")
+        e.use_settings(read_settings("word-completion = { trigger-length = 2 }"))
+        e.keys("f")
+        assert !e.complete_now(files)
+        e.keys("a")
+        assert e.complete_now(files) && e.listed() == "fasten farther far"
+        // After something that's divided too, as that's no folder. And whatever the case, also of other letters.
+        let e = inserting("counter Éclair\n", "ototal/cou<C-x>")
+        assert e.complete_now(Files {}) && e.listed() == "counter"
+        let e = inserting("counter Éclair\n", "oé<C-x>")
+        assert e.complete_now(Files {}) && e.listed() == "Éclair"
+        assert read_settings("path-completion = 1\nword-completion = 2").problems.len() == 2 && read_settings("word-completion = { trigger-length = 0, enable = 1, x = 1 }").problems.len() == 3
+    }
+}
+
+test "words with those of a server" {
+    provide { std.sys.SystemFs } {
+        let e = inserting("printer printed\n", "opr<C-x>")
+        let _ = e.ask_completion(1)
+        e.look_nearby(Files {}, "")
+        e.offer(1, [Item { label: "print(a)", kind: "function", text: "print" }, Item { label: "printed", kind: "variable", text: "printed" }], ["print", "printed"], true)
+        // Each once, the server's first, and only those are asked about.
+        assert e.listed() == "print(a) printed printer"
+        e.keys("<tab>")
+        assert e.ask_detail() == .Some((1, 0))
+        e.keys("<tab><tab>")
+        assert e.listed() == "print(a) printed [printer]" && e.ask_detail() is .None
+    }
+}
+
+test "completing paths" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = "extensions/build/nearby-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$dir/sub/deep")?
+        for x in ["one.txt", "one-two.txt", "Other", ".hidden", "sub/a b", "é.md"] { std.sys.Fs.write("$dir/$x", [])? }
+        let seen: Vec<str> = []
+        let texts: Vec<str> = []
+        for keys in ["i./", "i./o", "i./one-", "i./one-t", "i./.", "i./sub/", "i(sub/de", "i./nothing/", "i/", "i/<C-x>", "ix/y", "iab/cd/e"] {
+            let e = inserting("\n", "")
+            e.path = "$dir/open.txt"
+            e.keys(keys)
+            let was_wanted = e.complete_now(Files {})
+            let listed = e.listed()
+            seen.push(if !was_wanted { "no" } else if keys == "i/<C-x>" { "${listed != ""}" } else { listed.clone() })
+            if listed != "" && keys != "i/<C-x>" { e.keys("<tab><ret>"); texts.push(lossy(e.text()).trim_end().clone()) }
+        }
+        // What's no letter doesn't close the list for a moment.
+        let e = inserting("\n", "")
+        e.path = "$dir/open.txt"
+        e.keys("i./one")
+        let _ = e.complete_now(Files {})
+        e.keys("-")
+        let is_soon = e.completing.wanted is .Some(w) && w.at == 0
+        // Another cursor gets it if it has the same path before it, and typing on narrows the list.
+        let e = inserting("./ ./ x/\n", "")
+        e.path = "$dir/open.txt"
+        e.select([Range.point(2), Range.point(5), Range.point(8)], 0)
+        e.keys("i")
+        e.select([Range.point(2), Range.point(5), Range.point(8)], 0)
+        e.keys("s")
+        let _ = e.complete_now(Files {})
+        e.keys("u<tab><esc>")
+        let many = lossy(e.text())
+        // From where goblin runs if the file has no name, and from home.
+        let e = inserting("\n", "i./$dir/su")
+        let _ = e.complete_now(Files {})
+        let here = e.listed()
+        let e = inserting("\n", "i~/s")
+        let _ = e.ask_completion(1)
+        e.look_nearby(Files {}, dir)
+        e.offer(1, [], [], true)
+        let home = e.listed()
+        let e = inserting("\n", "")
+        e.use_settings(read_settings("path-completion = false"))
+        e.keys("i./")
+        let is_off = e.completing.wanted is .None
+        std.sys.Fs.remove_tree(dir)?
+        assert seen == ["one-two.txt one.txt Other sub é.md", "one-two.txt one.txt Other", "one-two.txt", "one-two.txt", ".hidden", "a b deep", "deep", "", "no", "true", "", ""]
+        assert texts == ["./one-two.txt", "./one-two.txt", "./one-two.txt", "./one-two.txt", "./.hidden", "./sub/a b", "(sub/deep"]
+        assert is_soon && many == "./sub ./sub x/su\n" && here == "sub" && home == "sub" && is_off
+    }
+}
+
+test "words in a large file" {
+    provide { std.sys.SystemFs } {
+        // Only those around the cursor, and none that's cut off there.
+        let text = ""
+        for i in 0..400000u64 { text.push("word$i ") }
+        text.push("\n")
+        let e = Editor.new(std.bytes.of_str(text))
+        e.select([Range.point(2000000)], 0)
+        e.keys("i wor<C-x>")
+        let start = std.perf.now_ns()
+        assert e.complete_now(Files {})
+        let took = std.perf.now_ns() - start
+        let .Some(c) = e.completing.list else { assert false; return }
+        assert c.items.len() == 5000 && text.contains(" ${c.items[0].text} ") && took < 2000000000
+    }
+}
