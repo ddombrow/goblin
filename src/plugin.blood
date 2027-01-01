@@ -59,6 +59,8 @@ pub struct Plugins {
     pub to_build: Option<Job> = .None
     /// Where what plugins in Goblish can use is: `runtime/goblish`.
     pub api: str = ""
+    /// The file that `goblish.api` was last looked after for, and how often that had been saved.
+    outlined: Option<(u64, str, u64)> = .None
     /// What runs those. `Plugins.stop` ends it.
     pub hosted: Option<Sidecar> = .None
     /// Whether that couldn't be started the last time.

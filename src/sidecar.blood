@@ -67,18 +67,25 @@ priv fn framed(list: Vec<str>) -> Vec<u8> {
 
 priv fn has_message(b: [u8]) -> bool { b.len() >= 4 && b.len() - 4 >= std.bytes.load_u32_le(b, 0).to_u64() }
 
+/// A host with these modules, by name, and the driver, which has none.
+pub fn host_with(parts: Vec<(str, str)>) -> goblish.Host fails { PluginFault } {
+    let host = goblish.Host.new()
+    for (name, source) in parts {
+        if name == "" { host.expect("plugin", "List<Offer>") catch { d => fail PluginFault { why: d.message.clone() } } }
+        let wrong = if name == "" { host.driver(source) } else { host.module(name, source) }
+        if wrong.len() > 0 { fail PluginFault { why: "$name line ${wrong[0].span.line}: ${wrong[0].message}" } }
+    }
+    host
+}
+
 priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { goblish.Natives } fails { PluginFault } {
     if asked.len() < 2 { fail PluginFault { why: "it was asked nothing" } }
     match asked[0] {
         "start" => {
-            all.host = goblish.Host.new()
             all.programs = []
-            for i in 0..(asked.len() - 1) / 2 {
-                let (name, source) = (asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())
-                if name == "" { all.host.expect("plugin", "List<Offer>") catch { d => fail PluginFault { why: d.message.clone() } } }
-                let wrong = if name == "" { all.host.driver(source) } else { all.host.module(name, source) }
-                if wrong.len() > 0 { fail PluginFault { why: "$name line ${wrong[0].span.line}: ${wrong[0].message}" } }
-            }
+            let parts: Vec<(str, str)> = []
+            for i in 0..(asked.len() - 1) / 2 { parts.push((asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())) }
+            all.host = host_with(parts)?
             ["ok"]
         }
         "load" if asked.len() == 3 => {

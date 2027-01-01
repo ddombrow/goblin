@@ -151,13 +151,19 @@ pub fn Editor.ask_language(e: Editor, mut all: Plugins, i: u64, what: str, rest:
     answer
 }
 
+/// What plugins can use, from the folder `dir`: modules, and the driver without a name.
+pub fn read_modules(dir: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { PluginFault } {
+    let out: Vec<(str, str)> = []
+    for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] {
+        out.push((name.clone(), lossy(std.sys.Fs.read("$dir/$file.goblish") catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "$dir/$file.goblish: ${why(kind)}" } })))
+    }
+    out
+}
+
 /// Starts the host and gives it what plugins can use, from the folder `all.api`. Returns what's wrong, or nothing.
 priv fn Plugins.start_hosting(mut all: Plugins) -> str needs { std.sys.Process, std.sys.Fs } {
     let input: Vec<str> = ["start"]
-    for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] {
-        input.push("$name")
-        input.push(lossy(std.sys.Fs.read("${all.api}/$file.goblish") catch { std.sys.IoError { kind, .. } => return "${all.api}/$file.goblish: ${why(kind)}" }))
-    }
+    for (name, source) in read_modules(all.api) catch { PluginFault { why } => return why.clone() } { input.push(name.clone()); input.push(source.clone()) }
     let s = start_sidecar(all.helper) catch { std.sys.IoError { kind, .. } => return why(kind) }
     let trouble = try { let _ = s.ask(input, PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, .. } => if why == "" { "it said nothing" } else { why.clone() } }
     if trouble != "" { s.stop(); return trouble }
