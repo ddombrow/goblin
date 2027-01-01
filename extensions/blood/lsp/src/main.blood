@@ -124,7 +124,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
                 c.is_ready = false
                 c.acting = 0
                 // Nobody waits for the others.
-                for w in std.mem.replace(mut c.waiting, []) { if w.about is .Find { c.link.listed(w.ask, c.in_bytes, []) } else if w.about is .Signature { c.link.signatures(w.ask, 0, []) } }
+                for w in std.mem.replace(mut c.waiting, []) { if w.about is .Find { c.link.listed(w.ask, c.in_bytes, []) } else if w.about is .Signature { c.link.signatures(w.ask, 0, []) } else if w.about is .Complete { c.link.offer(w.ask, true, c.in_bytes, []) } }
                 for i in 0..c.files.len() { c.files[i].problems = [] }
                 c.elsewhere = []
                 c.show_problems()
@@ -408,9 +408,10 @@ priv fn Client.format(mut c: Client, id: u64, path: str, part: Option<(u64, u64)
 }
 
 priv fn Client.complete(mut c: Client, id: u64, at: u64, character: str) needs { std.sys.Stdio } {
-    let .Some(i) = c.index(c.front) else { return }
     c.forget(.Typing)
-    if !c.is_ready { return }
+    // goblin has something of its own to list, and waits for this.
+    let i = c.index(c.front) ?? c.files.len()
+    if !c.is_ready || i == c.files.len() { c.link.offer(id, true, c.in_bytes, []); return }
     let why = if character == "" { "{\"triggerKind\":1}" } else { "{\"triggerKind\":2,\"triggerCharacter\":${quoted(character)}}" }
     c.request(.Complete, id, "textDocument/completion", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}},\"position\":${c.position(i, at)},\"context\":$why}")
 }

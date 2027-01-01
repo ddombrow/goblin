@@ -1,4 +1,4 @@
-/// Completing what's being typed, with what a language server knows. A letter never waits for that: goblin asks after a short
+/// Completing what's being typed, with what a language server knows, and with words and paths (`src/nearby.blood`). A letter never waits for that: goblin asks after a short
 /// pause, and what's typed meanwhile only narrows the list. As in Helix, Tab puts an entry into the text to look at, anything
 /// typed after that keeps it, and `Ctrl-c` takes it out again. Unlike there, `Ctrl-u` and `Ctrl-d` don't scroll the list.
 ///
@@ -16,20 +16,25 @@ priv const MOST_WORD: u64 = 256
 priv const FEWEST_BESIDE: u64 = 24
 priv const MOST_BESIDE: u64 = 64
 
-/// When to ask, and the character it's for if that's one the server waits for.
-pub struct Wanted { at: u64, trigger: str = "", by_hand: bool = false }
+/// When to ask, and the character it's for if that's one the server waits for. With `only_path` there's nothing to ask the server:
+/// it would list all it knows, and in most code what comes before a slash is no folder.
+pub struct Wanted { at: u64, trigger: str = "", by_hand: bool = false, only_path: bool = false }
 
 /// The text at some point of an insert, to go back to.
 priv struct Kept { root: u32, selection: Selection, changed: Vec<Span>, pending: Option<(u32, Selection)> }
 
 /// What was asked: about the text then, with the cursor at `at` in a word that starts at `start`.
-pub struct Question { id: u64, start: u64, at: u64, by_hand: bool, kept: Kept }
+pub struct Question { id: u64, start: u64, at: u64, by_hand: bool, kept: Kept, own: Vec<(Item, str)> = [] }
 
 /// Replaces what's from one place up to another, as they were when it was asked.
 pub struct Change { from: u64, to: u64, text: str }
 
+/// Who knows an entry. Files come first and words last.
+@derive(Copy, Eq, Show)
+pub enum Source { Path, Server, Word }
+
 /// An entry. Without a `change` its text replaces the word.
-pub struct Item { label: str, kind: str, text: str, change: Option<(u64, u64)> = .None }
+pub struct Item { label: str, kind: str, text: str, change: Option<(u64, u64)> = .None, of: Source = .Server }
 
 /// What a server says about an entry once it's asked: some text, and changes elsewhere, such as an import.
 priv struct Detail { item: u64, text: str, more: Vec<Change> }
@@ -100,23 +105,22 @@ pub fn Editor.end_completion(mut e: Editor) {
 pub fn Editor.complete(mut e: Editor) {
     // In a macro and for `.` there's the text that came of it.
     if e.mode != .Insert || e.is_in_macro() { return }
-    if e.completing.triggers is .None { e.complain("there's no language server that completes here"); return }
     e.end_completion()
     e.completing.wanted = .Some(Wanted { at: 0, by_hand: true })
 }
 
 /// Asks soon if there's something to complete at the cursor, or at once after a character the server waits for.
 priv fn Editor.want_completion(mut e: Editor, only_triggers: bool) {
-    let .Some(triggers) = e.completing.triggers.clone() else { return }
     if !e.settings.auto_completion { return }
     let at = e.cursor_at()
     let before = lossy(e.store.slice(e.root, at - std.num.min(at, 8), at))
-    for t in triggers { if t != "" && before.ends_with(t) { e.completing.wanted = .Some(Wanted { at: 0, trigger: t.clone() }); return } }
+    for t in e.completing.triggers ?? [] { if t != "" && before.ends_with(t) { e.completing.wanted = .Some(Wanted { at: 0, trigger: t.clone() }); return } }
     if only_triggers { return }
-    let word = lossy(e.store.slice(e.root, e.word_start(at), at))
-    let n = 0u64
-    for _ in word.chars() { n += 1 }
-    if n >= ENOUGH { e.completing.wanted = .Some(Wanted { at: std.perf.now_ns() + PAUSE_NS }) }
+    let n = e.letters(e.word_start(at), at)
+    let is_word = (n >= ENOUGH && e.completing.triggers is .Some(_)) || (e.settings.word_completion && n >= e.settings.word_completion_length)
+    if !is_word && e.path_typed(at, false) is .None { return }
+    // At once after a slash, or a dot in a name.
+    e.completing.wanted = .Some(Wanted { at: if n == 0 { 0 } else { std.perf.now_ns() + PAUSE_NS }, only_path: !is_word })
 }
 
 /// Has the list take a key, if it's for that. One that isn't keeps what was put in.
@@ -139,7 +143,6 @@ pub fn Editor.completion_key(mut e: Editor, k: Key) -> bool {
 
 /// Sees to completion after `x` was done, if that was in insert mode.
 pub fn Editor.after_typing(mut e: Editor, x: Input, was_inserting: bool) {
-    if e.completing.triggers is .None { return }
     if e.mode != .Insert || e.is_waiting() || e.is_in_macro() { e.end_completion(); return }
     // It may be the start of a longer key.
     if e.prefix != "" || e.held.len() > 0 { return }
@@ -189,10 +192,14 @@ priv fn Editor.narrow(mut e: Editor) {
         for r in m.rank_lines(typed, c.names, 0, .Fuzzy) { if c.names[r.index].lower().starts_with(low) { first.push(r.index) } else { others.push(r.index) } }
         first.sort_by { x, y => (!c.names[x].starts_with(typed), x).cmp((!c.names[y].starts_with(typed), y)) }
         // Not a list of only what's there already.
-        if first.len() == 1 && others.len() == 0 && c.items[first[0]].text == typed && !c.question.by_hand { first = [] }
+        if first.len() == 1 && others.len() == 0 && (if c.items[first[0]].of == .Path { c.names[first[0]] == typed } else { c.items[first[0]].text == typed }) && !c.question.by_hand { first = [] }
         for i in first { c.found.push(i) }
         for i in others { c.found.push(i) }
     }
+    // What the server has keeps its number, which says what to ask it about.
+    let sorted: Vec<u64> = []
+    for what in [Source.Path, Source.Server, Source.Word] { for i in c.found { if c.items[i].of == what { sorted.push(i) } } }
+    c.found = move sorted
     e.completing.list = .Some(move c)
 }
 
@@ -205,14 +212,18 @@ pub fn Editor.ask_completion(mut e: Editor, id: u64) -> Option<(u64, str)> {
     .Some((at, w.trigger))
 }
 
-/// Shows what the server has for question `id`.
+/// Shows what the server has for question `id`, and what was found here.
 pub fn Editor.offer(mut e: Editor, id: u64, items: Vec<Item>, names: Vec<str>, is_whole: bool) {
     if e.completing.question is .None || (e.completing.question is .Some(q) && q.id != id) { return }
     let .Some(question) = std.mem.replace(mut e.completing.question, .None) else { return }
     if e.mode != .Insert { return }
     let (at, was_at, by_hand) = (e.cursor_at(), question.at, question.by_hand)
+    let (items, names) = (items.clone(), names.clone())
+    let known = Map.new<str, bool>()
+    for i in 0..items.len() { known.insert(items[i].text.clone(), true); known.insert(names[i].clone(), true) }
+    for (item, name) in question.own { if item.of == .Path || known.lookup(item.text) is .None { items.push(item.clone()); names.push(name.clone()) } }
     if items.len() > 0 {
-        e.completing.list = .Some(Completion { question: move question, items: items.clone(), names: names.clone(), is_whole })
+        e.completing.list = .Some(Completion { question: move question, items: move items, names: move names, is_whole })
         e.narrow()
         if e.completing.list is .Some(c) && c.found.len() > 0 {
             if !is_whole && at != was_at { e.completing.wanted = .Some(Wanted { at: 0 }) }
@@ -304,7 +315,7 @@ priv fn Editor.take_item(mut e: Editor) {
     let (root, age) = (e.root, e.age)
     e.put_in(c.question, item, extra)
     e.end_completion()
-    e.completing.late = .Some(Late { id: c.question.id, item: index, at: from, root, age, is_asked: c.asked_about == .Some(index) })
+    e.completing.late = .Some(Late { id: c.question.id, item: index, at: from, root, age, is_asked: item.of != .Server || c.asked_about == .Some(index) })
     if c.detail is .Some(d) && d.item == index { e.change_elsewhere(d.more) }
     e.want_completion(true)
 }
@@ -326,7 +337,7 @@ pub fn Editor.ask_detail(mut e: Editor) -> Option<(u64, u64)> {
     }
     let .Some(c) = std.mem.replace(mut e.completing.list, .None) else { return .None }
     let what: Option<(u64, u64)> = .None
-    if c.chosen is .Some(i) && c.asked_about != .Some(c.found[i]) { c.asked_about = .Some(c.found[i]); what = .Some((c.question.id, c.found[i])) }
+    if c.chosen is .Some(i) && c.items[c.found[i]].of == .Server && c.asked_about != .Some(c.found[i]) { c.asked_about = .Some(c.found[i]); what = .Some((c.question.id, c.found[i])) }
     e.completing.list = .Some(move c)
     what
 }

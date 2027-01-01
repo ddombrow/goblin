@@ -127,7 +127,8 @@ only running the server and drawing what comes back.
 - [x] Extension: problems (`]d`), `gd` and hover (`space k`), with a server for each project
 - [x] Core: a small popup, for hover
 - [x] Completion, with what it changes elsewhere, such as imports
-- [ ] Completion of words in open files and of paths, and entries with places to fill in (snippets)
+- [x] Completion of words in open files and of paths
+- [ ] Completion with places to fill in (snippets)
 - [x] Core: marks beside the text for what has changed since the last commit, `]g` and `[g`, and `:reset-diff-change`
 - [x] Selecting a change (`mig`), and a list of the files that have changed (`space g`)
 - [x] `gr`, `gi`, `gy` and `gD`, with a list to choose from if there are several places

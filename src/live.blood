@@ -134,6 +134,8 @@ pub struct Live {
     held: Option<(u64, Vec<Vec<u8>>)> = .None
     last_asked: u64 = 0
     lively_until: u64 = 0
+    /// What `~` stands for in a path.
+    pub home: str = ""
 }
 
 priv fn start_line(cmd: std.sys.Command) -> Line needs { std.sys.Process } fails { std.sys.IoError } {
@@ -188,7 +190,7 @@ pub fn Live.next_look(l: Live, e: Editor) -> u64 {
     let now = std.perf.now_ns()
     // At once if what's listed waits for one that has just gone.
     if e.picker is .Some(p) && p.finds is .Some(s) && l.index(s.session) is .None { return now }
-    if l.sessions.len() == 0 { return 0 }
+    if l.sessions.len() == 0 { return if e.completing.wanted is .Some(w) { std.num.max(w.at, now) } else { 0 } }
     let look = now + if now < l.lively_until { OFTEN_NS } else { SELDOM_NS }
     if e.picker is .Some(p) && p.finds is .Some(s) && s.asked != .Some(p.typed.clone()) { look = std.num.min(look, std.num.max(s.at, now)) }
     if e.helping.wanted is .Some(at) { look = std.num.min(look, std.num.max(at, now)) }
@@ -225,10 +227,11 @@ pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut 
     if is_other || e.file != l.file || e.path != l.path || command != l.command || e.language() != l.language { l.enter(mut e, mut all, command) }
     l.brought = 0
     l.ask_for_names(mut e)
+    l.complete_here(mut e, files)
     if l.sessions.len() == 0 { return }
     if l.front != 0 && l.seen != .Some((e.root, e.age)) { l.tell_change(mut e) }
     l.follow(e, files)
-    l.ask_for_typing(mut e)
+    l.ask_for_typing(mut e, files)
     if !e.is_waiting() && std.mem.replace(mut l.held, .None) is .Some((id, m)) && l.index(id) is .Some(i) { let _ = l.obey(i, mut e, mut d, mut files, m) }
     let i = 0u64
     while i < l.sessions.len() {
@@ -253,12 +256,23 @@ pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut 
     e.helping.triggers = if l.index(l.front) is .Some(k) { l.sessions[k].helps.clone() } else { .None }
 }
 
+/// Lists what can come next, if it's time for that and there's no server to ask, or it isn't ready yet, or it's only for a path.
+priv fn Live.complete_here(mut l: Live, mut e: Editor, files: Files) needs { std.sys.Fs } {
+    let .Some(w) = e.completing.wanted else { return }
+    if std.perf.now_ns() < w.at { return }
+    if !w.only_path && l.index(l.front) is .Some(i) && l.sessions[i].completes is .Some(_) { return }
+    l.last_asked += 1
+    if e.ask_completion(l.last_asked) is .None { return }
+    e.look_nearby(files, l.home)
+    e.offer(l.last_asked, [], [], true)
+}
+
 /// Asks what can come next if it's time for that, and about the entry that was picked. Nothing waits for the answers.
-priv fn Live.ask_for_typing(mut l: Live, mut e: Editor) needs { std.sys.Process } {
+priv fn Live.ask_for_typing(mut l: Live, mut e: Editor, files: Files) needs { std.sys.Process, std.sys.Fs } {
     if l.front == 0 { return }
     if e.completing.wanted is .Some(w) && std.perf.now_ns() >= w.at {
         l.last_asked += 1
-        if e.ask_completion(l.last_asked) is .Some((at, trigger)) { l.tell([b("complete"), b("${l.last_asked}"), b("$at"), b(trigger)]) }
+        if e.ask_completion(l.last_asked) is .Some((at, trigger)) { e.look_nearby(files, l.home); l.tell([b("complete"), b("${l.last_asked}"), b("$at"), b(trigger)]) }
     }
     if e.ask_help(l.last_asked + 1) is .Some(at) { l.last_asked += 1; l.tell([b("signature"), b("${l.last_asked}"), b("$at")]) }
     if e.ask_detail() is .Some((id, item)) { l.tell([b("detail"), b("$id"), b("$item")]) }
