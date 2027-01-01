@@ -217,6 +217,12 @@ A plugin can still change the file you use it on, as that's what most are for, s
 release. Each release has those as packages, so a plugin can be built from anywhere without goblin's source: its notes
 say how.
 
+## Changes since the last commit
+
+In a git repository there are marks beside the lines that are new, others than before, or where some were taken out. `]g` and
+`[g` go to the next change and the one before, and `]G` and `[G` to the last and the first. `:reset-diff-change`, or `:diffg`,
+puts the changes that are selected back to what was last committed. This needs `git` to be installed.
+
 ## Settings
 
 They're in `~/.config/goblin/config.toml`. `:config-open` opens it and `:config-reload` reads it again. If something in it

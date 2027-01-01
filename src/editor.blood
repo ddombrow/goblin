@@ -44,6 +44,9 @@ pub struct Editor {
     pub popup: Option<Popup> = .None
     pub completing: Completing = Completing {}
     pub helping: Helping = Helping {}
+    pub changes: Changes = Changes {}
+    /// When something was typed last.
+    pub typed_at: u64 = 0
     pub requests: Vec<Request> = []
     /// What a language server found wrong, in order.
     pub problems: Vec<Problem> = []
@@ -556,6 +559,10 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .Format => e.requests.push(.AskServer { what: FORMAT_PART })
         .Complete => e.complete()
         .SignatureHelp => e.ask_for_help()
+        .NextChange => e.go_to_change(n, false)
+        .PrevChange => e.go_to_change(n, true)
+        .FirstChange => e.go_to_end_change(false)
+        .FinalChange => e.go_to_end_change(true)
         .NextProblem => e.go_to_problem(n, false)
         .PrevProblem => e.go_to_problem(n, true)
         .PickCommand => e.requests.push(.PickCommand { count: e.count, register: e.register.clone() })
@@ -1379,6 +1386,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "o" | "open" | "e" | "edit" => if arg == "" { e.complain("open what?") } else { e.requests.push(.Open { path: move arg, force: false }) }
         "o!" | "open!" | "e!" | "edit!" => e.requests.push(.Open { path: move path, force: true })
         "format" | "fmt" => e.requests.push(.AskServer { what: FORMAT })
+        "reset-diff-change" | "diffget" | "diffg" => e.reset_changes()
         "theme" => e.pick_theme(arg)
         "lang" | "set-language" => e.pick_language(arg)
         "config-open" => e.requests.push(.OpenSettings)

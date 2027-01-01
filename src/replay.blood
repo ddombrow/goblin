@@ -24,6 +24,7 @@ priv const FOR_KEY: str = "the settings"
 /// Something typed.
 pub fn Editor.input(mut e: Editor, x: Input) {
     if x is .Key { key } { if e.help_key(key) { return } }
+    e.typed_at = std.perf.now_ns()
     let was_inserting = e.mode == .Insert
     // Otherwise it was about where the cursor was before this.
     if !was_inserting { e.end_help() }
