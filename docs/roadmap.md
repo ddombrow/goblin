@@ -129,7 +129,10 @@ only running the server and drawing what comes back.
 - [x] Completion, with what it changes elsewhere, such as imports
 - [ ] Completion of words in open files and of paths, and entries with places to fill in (snippets)
 - [ ] Core: marks beside the text for git changes
-- [ ] Extension: `gr`, the lists of problems and symbols, rename
+- [x] `gr`, `gi`, `gy` and `gD`, with a list to choose from if there are several places
+- [x] Rename (`space r`), in all files that use a name
+- [ ] Rename where files have to be renamed too, as for a module in Rust
+- [ ] Extension: the lists of problems and symbols
 - [x] Formatting: `:format`, `=` where a server can do part of a file, and `auto-format` for when it's saved
 - [ ] Then the host for plugins in Goblish as an extension like that, written in Blood and using Goblish as it is. The core is left
       with one kind of thing outside it, and another language can be added without changing it.

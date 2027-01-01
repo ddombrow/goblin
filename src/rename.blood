@@ -1,0 +1,120 @@
+/// Renaming with a language server, which can change any number of files. Those that weren't open are opened, and nothing is
+/// saved, as in Helix. Either all of it is done or nothing.
+namespace goblin
+
+pub const RENAME: str = "rename"
+
+/// What a file becomes: its number, and what changes in it.
+priv struct Renamed { file: u64, edits: Vec<Edit> }
+
+/// Starts asking for a name, with the one that's there to begin with.
+pub fn Editor.ask_for_name(mut e: Editor) {
+    let r = e.selection.main()
+    let (from, to) = (r.from(), r.to())
+    // What's selected if it's more than a character, or else the word.
+    if e.store.next_grapheme(e.root, from) >= to { let w = word_object(e.store, e.root, r, false, false); from = w.from(); to = w.to() }
+    // Also without one, as what's typed next is for this and not for commands. The server says if it can't be.
+    e.ask_for(.Rename)
+    e.prompt = .Some(one_line(e.store.string(e.root, from, to)))
+}
+
+/// Asks for what's at the main cursor to be called `to`.
+pub fn Live.rename(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, to: str) needs { std.sys.Process, std.sys.Fs } {
+    l.step(mut e, mut d, mut files, mut all)
+    let .Some(i) = l.front_for(mut e, RENAME) else { return }
+    // It answers with places in the texts it has, so it needs those that aren't saved.
+    if l.follow_changed(i, e, files) { l.step(mut e, mut d, mut files, mut all) }
+    let .Some(i) = l.front_for(mut e, RENAME) else { return }
+    l.ask_rename(i, e, files, to)
+    l.wait_if_playing(mut e, mut d, mut files, mut all)
+}
+
+/// What an answer about several files is for: each as it was when that was asked. Without those that have changes which the
+/// server hasn't been told of, as it only knows the files in `known`.
+pub fn Files.ages(f: Files, e: Editor, known: Vec<u64>) -> Vec<(u64, u32, u64)> {
+    let out = [(e.file, e.root, e.age)].to_vec()
+    for x in f.others { if known.contains(x.e.file) || !x.e.is_modified() { out.push((x.e.file, x.e.root, x.e.age)) } }
+    out
+}
+
+/// Does what the server wants for a name. `m` is its message, and `ages` what the files were when it was asked. Returns what
+/// to say, and the files besides the one in front that were changed, or why it can't be done.
+pub fn Files.take_rename(mut f: Files, mut e: Editor, ages: Vec<(u64, u32, u64)>, m: Vec<Vec<u8>>) -> Result<(str, Vec<u64>), str> needs { std.sys.Fs } {
+    let new: Vec<u64> = []
+    let all = match f.renamed(e, ages, m, mut new) {
+        .Ok(all) => all
+        .Err(why) => { f.others.retain { x => !new.contains(x.e.file) }; return .Err(why) }
+    }
+    // Nobody needs those open that it changes nothing in.
+    f.others.retain { x => !new.contains(x.e.file) || all.any({ r => r.file == x.e.file }) }
+    let (n, changed) = (0u64, Vec.new<u64>())
+    for x in all {
+        n += x.edits.len()
+        if x.file == e.file { e.make_edits(x.edits); continue }
+        let .Some(k) = f.index_of(x.file) else { continue }
+        f.others[k].e.make_edits(x.edits)
+        keep_recovery(mut f.others[k].e, mut f.others[k].d)
+        changed.push(x.file)
+    }
+    f.count(mut e)
+    if n == 0 { return .Ok(("nothing to rename", changed)) }
+    .Ok(("renamed in $n place${if n == 1 { "" } else { "s" }}${if all.len() > 1 { " in ${all.len()} files; :wa saves them" } else if all[0].file != e.file { " in another file; :wa saves it" } else { "" }}", changed))
+}
+
+/// What changes in which files. Opens those that aren't open yet, and adds them to `new`.
+priv fn Files.renamed(mut f: Files, e: Editor, ages: Vec<(u64, u32, u64)>, m: Vec<Vec<u8>>, mut new: Vec<u64>) -> Result<Vec<Renamed>, str> needs { std.sys.Fs } {
+    let in_bytes = lossy(m[2]) == "utf-8"
+    let (paths, changes) = (Vec.new<str>(), Vec.new<Vec<u64>>())
+    for k in 0..(m.len() - 3) / 6 {
+        let path = lossy(m[3 + k * 6])
+        let at = 0u64
+        while at < paths.len() && paths[at] != path { at += 1 }
+        if at == paths.len() { paths.push(path); changes.push([]) }
+        changes[at].push(3 + k * 6)
+    }
+    let out: Vec<Renamed> = []
+    for i in 0..paths.len() {
+        let real = real_path(paths[i])
+        let file = if e.path != "" && real_path(e.path) == real { e.file } else if f.with_path(real) is .Some(x) { x } else {
+            let path = short_path(paths[i])
+            // One that isn't there would be a new file.
+            if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return .Err("nothing was renamed: $path isn't there") }
+            let (o, disk) = open_file(path) catch { std.sys.IoError { kind, .. } => return .Err("nothing was renamed: couldn't open $path: ${why(kind)}") }
+            // That's for when it's shown, and then it has changed.
+            if disk.leftover { return .Err("nothing was renamed: $path has unsaved work from an earlier session") }
+            new.push(f.add(move o, move disk))
+            new[new.len() - 1]
+        }
+        let edits = if f.index_of(file) is .Some(k) { edits_at(f.others[k].e, ages, new, changes[i], m, in_bytes) } else { edits_at(e, ages, new, changes[i], m, in_bytes) }
+        match edits {
+            .Ok(edits) => {
+                // By links it can be one file with two names.
+                if out.any({ x => x.file == file }) { return .Err("nothing was renamed: the language server has ${paths[i]} by two names") }
+                if edits.len() > 0 { out.push(Renamed { file, edits }) }
+            }
+            .Err(why) => return .Err("nothing was renamed: $why")
+        }
+    }
+    .Ok(out)
+}
+
+/// The edits for `e` that start at `fields` of the message.
+priv fn edits_at(e: Editor, ages: Vec<(u64, u32, u64)>, new: Vec<u64>, fields: Vec<u64>, m: Vec<Vec<u8>>, in_bytes: bool) -> Result<Vec<Edit>, str> {
+    if !new.contains(e.file) && !ages.any({ x => x.0 == e.file }) { return .Err("the language server doesn't know what isn't saved in ${shown_name(e)}") }
+    if !new.contains(e.file) && !ages.contains((e.file, e.root, e.age)) { return .Err("${shown_name(e)} has changed since") }
+    if !is_all_text(e) { return .Err("there are bytes in ${shown_name(e)} that aren't text") }
+    let changes: Vec<Change> = []
+    for at in fields {
+        let (from, to) = (place_in(e, e.root, m[at + 1], m[at + 2], in_bytes), place_in(e, e.root, m[at + 3], m[at + 4], in_bytes))
+        if from is .Some(from) && to is .Some(to) { changes.push(Change { from, to, text: lossy(m[at + 5]) }) } else { return .Err("the language server's changes are no good") }
+    }
+    changes.sort_by { x, y => x.from.cmp(y.from).then(x.to.cmp(y.to)) }
+    let out: Vec<Edit> = []
+    let last = 0u64
+    for x in changes {
+        if x.from < last || x.to < x.from || x.to > e.store.len(e.root) { return .Err("the language server's changes don't fit together") }
+        last = x.to
+        add_edit(mut out, x.from, e.store.slice(e.root, x.from, x.to), with_ends(std.bytes.of_str(x.text), e.crlf))
+    }
+    .Ok(out)
+}

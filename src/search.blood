@@ -5,7 +5,7 @@ namespace goblin
 
 /// What is being typed at the bottom of the screen.
 @derive(Copy, Eq, Show)
-pub enum Ask { Command, Search { back: bool }, Select, Split, Keep, Remove }
+pub enum Ask { Command, Search { back: bool }, Select, Split, Keep, Remove, Rename }
 
 /// What comes before it there.
 pub fn Ask.label(a: Ask) -> str {
@@ -16,6 +16,8 @@ pub fn Ask.label(a: Ask) -> str {
         .Split => "split:"
         .Keep => "keep:"
         .Remove => "remove:"
+        // As Helix says it.
+        .Rename => "rename-to:"
     }
 }
 
@@ -138,7 +140,7 @@ priv fn Editor.sift(mut e: Editor, mut f: Finder, mut text: Vec<u8>, keep: bool)
 pub fn Editor.ask_for(mut e: Editor, what: Ask) {
     e.asking = what
     e.prompt = .Some("")
-    if what == .Command { return }
+    if what == .Command || what == .Rename { return }
     e.asked_register = e.search_register()
     e.asked_from = .Some((e.selection.clone(), e.top, e.left))
     e.asked_text = e.text()
@@ -153,7 +155,7 @@ pub fn Editor.go_back(mut e: Editor) {
 
 /// Shows what the pattern typed so far would do.
 pub fn Editor.preview(mut e: Editor) {
-    if e.asking == .Command { return }
+    if e.asking == .Command || e.asking == .Rename { return }
     let pattern = (e.prompt ?? return).clone()
     e.go_back()
     // It may well be half typed.
@@ -179,7 +181,7 @@ priv fn Editor.act(mut e: Editor, pattern: str, tell: bool) fails { regex.Refuse
     let from = e.selection.clone()
     let text = std.mem.take(mut e.asked_text)
     let is_found = match e.asking {
-        .Command => false
+        .Command | .Rename => false
         .Search { back } => e.seek(mut f, mut text, back, tell)
         .Select => e.pick(mut f, mut text, false)
         .Split => e.pick(mut f, mut text, true)

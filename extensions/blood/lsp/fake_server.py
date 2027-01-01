@@ -4,7 +4,9 @@ definition is `func NAME`, and hovering says the word. Formatting indents by the
 and has one empty line where there were several, but not with UNFINISHED in the text. What it was asked is in --dump with
 `.format` after it.
 
-A definition may also be in another file of the project, open or not.
+A definition may also be in another file of the project, open or not. What uses a word is wherever it is in those, and what
+implements it is each `impl NAME`, as links. It has no declarations. Renaming changes
+all of those, but a name has to be a word, and with the name `files` it wants to rename a file too.
 
 It keeps its own text from the changes it's told, and writes that to --dump, where it has to be what the editor has. Which
 files are open is in --dump with `.open` after it, and which were saved in `.saved`.
@@ -23,6 +25,9 @@ args.add_argument("--parts", action="store_true", help="hover in several parts, 
 args.add_argument("--part", action="store_true", help="complete with only what starts with what's typed, and say there's more")
 args.add_argument("--format", choices=["lines", "whole", "no"], default="lines", help="format with an edit for each line, one for it all, or not at all")
 args.add_argument("--no-part", action="store_true", help="format only whole files")
+args.add_argument("--by-file", action="store_true", help="rename with the older of the two shapes")
+args.add_argument("--one-link", action="store_true", help="give a single place as a link by itself")
+args.add_argument("--no-rename", action="store_true", help="don't rename")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
 docs, versions, languages = {}, {}, {}
@@ -45,7 +50,8 @@ def texts(first):
         yield uri, docs[uri]
     for name in sorted(os.listdir(root)):
         uri = "file://" + urllib.parse.quote(os.path.join(root, name))
-        if uri not in docs and os.path.isfile(os.path.join(root, name)):
+        # What it writes for --dump, and what goblin keeps for recovery, isn't part of the project.
+        if uri not in docs and not name.startswith(("dump", ".")) and os.path.isfile(os.path.join(root, name)):
             yield uri, open(os.path.join(root, name)).read()
 
 
@@ -150,7 +156,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "definitionProvider": True, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -199,6 +205,31 @@ while True:
                 break
         time.sleep(o.slow)
         send({"jsonrpc": "2.0", "id": m["id"], "result": found})
+    elif method == "textDocument/rename":
+        uri, name = p["textDocument"]["uri"], p["newName"]
+        word, by_file = re.escape(word_at(uri, p["position"])), {}
+        for other, text in texts(uri) if word else []:
+            edits = [{"range": {"start": place(text, x.start()), "end": place(text, x.end())}, "newText": name} for x in re.finditer(rf"\b{word}\b", text)]
+            if edits:
+                by_file[other] = edits
+        time.sleep(o.slow)
+        if not re.fullmatch(r"\w+", name):
+            send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32602, "message": f"{name} isn't a name"}})
+            continue
+        changes = [{"textDocument": {"uri": u, "version": versions.get(u)}, "edits": x} for u, x in by_file.items()]
+        if name == "files":
+            changes.append({"kind": "rename", "oldUri": uri, "newUri": uri + "x"})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"documentChanges": [], "changes": by_file} if o.by_file else {"documentChanges": changes}})
+    elif method in ("textDocument/references", "textDocument/implementation"):
+        uri = p["textDocument"]["uri"]
+        word, found = re.escape(word_at(uri, p["position"])), {}
+        before = "impl " if method.endswith("implementation") else ""
+        assert before or p["context"] == {"includeDeclaration": True}
+        for other, text in texts(uri) if word else []:
+            for at in re.finditer(rf"{before}\b({word})\b", text):
+                found[other, at.start(1)] = {"start": place(text, at.start(1)), "end": place(text, at.end(1))}
+        places = [{"targetUri": u, "targetRange": r, "targetSelectionRange": r} if before or o.one_link else {"uri": u, "range": r} for (u, _), r in found.items()]
+        send({"jsonrpc": "2.0", "id": m["id"], "result": places[0] if o.one_link and len(places) == 1 else places})
     elif method == "textDocument/hover":
         said = "word: " + word_at(p["textDocument"]["uri"], p["position"])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [{"language": "go", "value": "  " + said}, "", "and more"] if o.parts else {"kind": "markdown", "value": f"\n```go\n{said}\n```\n\n\nand more"} if o.markdown else {"kind": "plaintext", "value": said}}})

@@ -10,13 +10,14 @@
 ///     open PATH LANGUAGE ROOT N TEXT  the file you're in now, which may have been open before. N counts these and the changes.
 ///     change N FROM TO TEXT           what's from one byte up to another in it is now TEXT
 ///     saved PATH                      it's been written, also if you're in another
-///     text PATH TEXT                  the whole text of a file you're not in, which has changed
+///     text PATH LANGUAGE TEXT         the whole text of a file you're not in, which has changed or is open now
 ///     close PATH                      a file isn't open any more
 ///     started | stopped               about the server
 ///     bytes DATA                      what the server wrote
 ///     ask ID NAME AT                  a command, with the cursor at a byte. ID goes up.
 ///     complete ID AT CHARACTER        what can come at the cursor. CHARACTER is empty unless it was typed and is one it completes after.
 ///     detail ID ITEM                  more about one of what it offered for ID, by its place from 0
+///     rename ID AT NAME               call what's at a byte NAME
 ///     format ID PATH FROM TO WIDTH INDENT
 ///                                     format what's from one byte up to another in an open file, or all of it if they're
 ///                                     empty. WIDTH is how many columns a level takes, and INDENT is `tabs` or `spaces`.
@@ -26,18 +27,20 @@
 ///     start                           start the server
 ///     send DATA                       for the server
 ///     problems N (FROM TO KIND TEXT)...   all there are in the text as it was at N. KIND is `error` or something milder.
-///     go ID PATH LINE COLUMN UNITS       COLUMN in `utf-8` bytes or `utf-16` units, as only goblin can see that line
+///     places ID UNITS (PATH LINE COLUMN)...   to go to, or choose from if there are several. COLUMN is in `utf-8` bytes or
+///                                     `utf-16` units, as only goblin can see that line.
 ///     show ID TEXT                    in a box beside the cursor
 ///     completes CHARACTER...          the server can complete, by itself after these
 ///     offer ID IS_ALL UNITS (LABEL KIND NAME TEXT LINE COLUMN LINE COLUMN)...
 ///                                     for `complete`. TEXT replaces what's between two places, or the word if they're empty.
 ///                                     NAME is what typed letters are compared with. IS_ALL is `1` or `0`.
 ///     detail ID ITEM TEXT UNITS (LINE COLUMN LINE COLUMN TEXT)...   and what taking it changes elsewhere
-///     can NAME...                     once the server runs: `format`, and `format-part` if it can do that for a part of a file
+///     can NAME...                     once the server runs: `rename`, `format`, and `format-part` for a part of a file
+///     changes ID UNITS (PATH LINE COLUMN LINE COLUMN TEXT)...   for `rename`
 ///     edits ID UNITS (LINE COLUMN LINE COLUMN TEXT)...   for `format`
 ///     say ID TEXT | complain ID TEXT
 ///
-/// To each `ask` and `format` it answers once, with `go`, `show`, `edits`, `say` or `complain` and its ID, unless there was
+/// To each `ask`, `rename` and `format` it answers once, with `places`, `show`, `changes`, `edits`, `say` or `complain` and its ID, unless there was
 /// another since. What it complains about by itself has 0.
 namespace goblin
 
@@ -93,8 +96,9 @@ priv struct Service {
 }
 
 /// What a command was asked about. If that has changed, the answer comes too late to be of use.
-/// With `is_format` it changes the text, whatever is selected by then. With `is_saving` what's wrong is for who saves.
-priv struct Asked { id: u64, session: u64, file: u64, root: u32, age: u64, selection: Selection, is_format: bool = false, is_saving: bool = false }
+/// With `is_change` it changes the text, whatever is selected by then. With `is_saving` what's wrong is for who saves.
+/// `ages` is for what may change any file.
+priv struct Asked { id: u64, session: u64, file: u64, root: u32, age: u64, selection: Selection, is_change: bool = false, is_saving: bool = false, ages: Vec<(u64, u32, u64)> = [] }
 
 pub struct Live {
     sessions: Vec<Service> = []
@@ -241,7 +245,7 @@ priv fn Live.ask_for_typing(mut l: Live, mut e: Editor) needs { std.sys.Process 
 }
 
 /// Where a line and column of a text are. Past the end of a line is its end.
-priv fn place_in(e: Editor, root: u32, line: [u8], column: [u8], in_bytes: bool) -> Option<u64> {
+fn place_in(e: Editor, root: u32, line: [u8], column: [u8], in_bytes: bool) -> Option<u64> {
     let (on, col) = (number_in(line), number_in(column))
     if on == std.u64.MAX || col == std.u64.MAX { return .None }
     if on >= e.store.lines(root) { return .Some(e.store.len(root)) }
@@ -289,7 +293,7 @@ priv fn Live.follow(mut l: Live, e: Editor, files: Files) needs { std.sys.Proces
                     saves = files.others[k].e.saves
                     seen = .Some((files.others[k].e.root, files.others[k].e.age))
                     // It was formatted, say, or a macro has been there and gone.
-                    if seen != x.seen { l.sessions[i].tell([b("text"), b(x.full), files.others[k].e.text()]) }
+                    if seen != x.seen { l.sessions[i].tell([b("text"), b(x.full), b(files.others[k].e.language_by(e.settings)), files.others[k].e.text()]) }
                 }
                 if x.saves != saves { l.sessions[i].tell([b("saved"), b(x.full)]) }
                 keep.push(Followed { file: x.file, path: x.path.clone(), full: x.full.clone(), saves, seen })
@@ -345,6 +349,7 @@ priv fn Live.enter(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<st
     l.language = e.language()
     l.seen = .None
     l.front = 0
+    if l.asked is .Some(a) && a.is_change { e.complain("you went to another file before the language server answered, so nothing was changed") }
     l.asked = .None
     e.problems = []
     l.command = command.clone()
@@ -456,12 +461,8 @@ priv fn Live.tell_change(mut l: Live, mut e: Editor) needs { std.sys.Process } {
 pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, name: str) needs { std.sys.Process, std.sys.Fs } {
     // The file may have been opened since the last step.
     l.step(mut e, mut d, mut files, mut all)
-    let .Some(i) = l.index(l.front) else {
-        let language = e.language()
-        e.complain(if language == "" { "goblin doesn't know this file's language" } else if e.server().len() > 0 { "there's no extension running for the $language server" } else { "there's no server for $language in the settings" })
-        return
-    }
-    if !l.sessions[i].asks.contains(name) { e.complain("${l.sessions[i].name} doesn't know $name"); return }
+    let .Some(i) = l.front_for(mut e, name) else { return }
+    if name == RENAME { e.ask_for_name(); return }
     let r = e.selection.ranges[e.selection.primary]
     if name == FORMAT || name == FORMAT_PART {
         // As in Helix.
@@ -472,6 +473,30 @@ pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut a
         l.tell([b("ask"), b("${l.last_asked}"), b(name), b("${r.cursor(e.store, e.root)}")])
         l.asked = .Some(Asked { id: l.last_asked, session: l.front, file: e.file, root: e.root, age: e.age, selection: e.selection.clone() })
     }
+    l.wait_if_playing(mut e, mut d, mut files, mut all)
+}
+
+/// The session for the file in front, if it may know about `name`. Says why if there's none.
+fn Live.front_for(l: Live, mut e: Editor, name: str) -> Option<u64> {
+    let .Some(i) = l.index(l.front) else {
+        let language = e.language()
+        e.complain(if language == "" { "goblin doesn't know this file's language" } else if e.server().len() > 0 { "there's no extension running for the $language server" } else { "there's no server for $language in the settings" })
+        return .None
+    }
+    if !l.sessions[i].asks.contains(name) { e.complain("${l.sessions[i].name} doesn't know $name"); return .None }
+    if name == RENAME && l.sessions[i].can is .Some(list) && !list.contains(RENAME) { e.complain("this server doesn't rename"); return .None }
+    .Some(i)
+}
+
+fn Live.ask_rename(mut l: Live, i: u64, e: Editor, files: Files, to: str) needs { std.sys.Process } {
+    l.last_asked += 1
+    let known: Vec<u64> = []
+    for x in l.sessions[i].files { known.push(x.file) }
+    l.tell([b("rename"), b("${l.last_asked}"), b("${e.selection.main().cursor(e.store, e.root)}"), b(to)])
+    l.asked = .Some(Asked { id: l.last_asked, session: l.sessions[i].id, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_change: true, ages: files.ages(e, known) })
+}
+
+fn Live.wait_if_playing(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     if !e.is_playing() { return }
     // What comes next in a macro, or after this in the settings, is for where this takes you.
     let until = std.perf.now_ns() + ANSWER_NS
@@ -485,14 +510,13 @@ pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut a
 /// Asks the session at `i` to format a file it has, or `part` of it. Returns why not, if it can't be.
 priv fn Live.ask_format(mut l: Live, i: u64, e: Editor, part: Option<(u64, u64)>, is_saving: bool) -> Option<str> needs { std.sys.Process } {
     let .Some(x) = l.sessions[i].files.find({ x => x.file == e.file }) else { return .Some("the language server doesn't have this file") }
-    // The server has something else in place of such bytes, and would send that back.
-    let _ = e.text().to_str() catch { std.Malformed { .. } => return .Some("there are bytes in it that aren't text") }
+    if !is_all_text(e) { return .Some("there are bytes in it that aren't text") }
     let (from, to) = if part is .Some((a, z)) { ("$a", "$z") } else { ("", "") }
     l.last_asked += 1
     // The width of a level rather than of a tab, which Helix sends: with spaces, servers indent by this many.
     l.sessions[i].tell([b("format"), b("${l.last_asked}"), b(x.full), b(from), b(to), b("${e.indent_width()}"), b(if e.indent == "\t" { "tabs" } else { "spaces" })])
     l.lively_until = std.perf.now_ns() + LIVELY_NS
-    l.asked = .Some(Asked { id: l.last_asked, session: l.sessions[i].id, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_format: true, is_saving })
+    l.asked = .Some(Asked { id: l.last_asked, session: l.sessions[i].id, file: e.file, root: e.root, age: e.age, selection: e.selection.clone(), is_change: true, is_saving })
     .None
 }
 
@@ -541,7 +565,7 @@ priv fn Live.having(l: Live, file: u64) -> Option<u64> {
 /// Takes the changes that were asked for, if this is the answer to that.
 priv fn Live.take_edits(mut l: Live, session: u64, mut e: Editor, mut files: Files, m: Vec<Vec<u8>>) {
     let .Some(a) = l.asked else { return }
-    if a.session != session || a.id != number_in(m[1]) || !a.is_format { return }
+    if a.session != session || a.id != number_in(m[1]) || !a.is_change || a.ages.len() > 0 { return }
     // What's typed at the bottom may go back to places in the text as it is.
     if !a.is_saving && e.is_waiting() { l.held = .Some((session, m.clone())); return }
     let (file, root, age, is_saving) = (a.file, a.root, a.age, a.is_saving)
@@ -549,6 +573,40 @@ priv fn Live.take_edits(mut l: Live, session: u64, mut e: Editor, mut files: Fil
     let done = if file == e.file { e.take_format(root, age, m) } else if files.index_of(file) is .Some(k) { files.others[k].e.take_format(root, age, m) } else { return }
     if is_saving { l.formatted = .Some(match done { .Ok(_) => "", .Err(why) => why }); return }
     match done { .Ok(is_changed) => e.say(if is_changed { "formatted" } else { "nothing to format" }), .Err(why) => e.complain(why) }
+}
+
+/// A file that the extension is yet to be told of, which `follow` does.
+priv fn followed(e: Editor) -> Followed needs { std.sys.Fs } { Followed { file: e.file, path: e.path.clone(), full: full_path(e.path), saves: e.saves, seen: .None } }
+
+/// Has the session at `i` follow the open files of its project that have changes and that no session knows, as when a macro
+/// has been there and gone. True if there were any.
+fn Live.follow_changed(mut l: Live, i: u64, e: Editor, files: Files) -> bool needs { std.sys.Fs } {
+    let is_any = false
+    for x in files.others {
+        if !x.e.is_modified() || x.e.path == "" || l.having(x.e.file) is .Some(_) || x.e.server_by(e.settings) != l.sessions[i].command { continue }
+        if root_of(full_path(x.e.path), x.e.language_by(e.settings)) != l.sessions[i].root { continue }
+        l.sessions[i].files.push(followed(x.e))
+        is_any = true
+    }
+    is_any
+}
+
+/// The same for a name, which can change any file.
+priv fn Live.take_changes(mut l: Live, session: u64, mut e: Editor, mut files: Files, m: Vec<Vec<u8>>) needs { std.sys.Fs } {
+    let .Some(a) = l.asked else { return }
+    if a.session != session || a.id != number_in(m[1]) || a.ages.len() == 0 { return }
+    if e.is_waiting() { l.held = .Some((session, m.clone())); return }
+    let ages = a.ages.clone()
+    l.asked = .None
+    match files.take_rename(mut e, ages, m) {
+        .Ok((said, changed)) => {
+            e.say(said)
+            // The server has to know them as they are now, and the next step tells it.
+            let .Some(i) = l.index(session) else { return }
+            for x in changed { if l.having(x) is .None && files.index_of(x) is .Some(k) { l.sessions[i].files.push(followed(files.others[k].e)) } }
+        }
+        .Err(why) => e.complain(why)
+    }
 }
 
 priv fn Editor.take_format(mut e: Editor, root: u32, age: u64, m: Vec<Vec<u8>>) -> Result<bool, str> {
@@ -588,7 +646,7 @@ priv fn Service.wait(mut s: Service) needs { std.sys.Process } {
 priv fn Live.is_answer(mut l: Live, session: u64, id: [u8], e: Editor) -> bool {
     let .Some(a) = l.asked else { return false }
     if a.session != session || a.id != number_in(id) { return false }
-    let is_same = a.file == e.file && a.root == e.root && a.age == e.age && (a.is_format || a.selection == e.selection) && !e.is_waiting()
+    let is_same = a.file == e.file && a.root == e.root && a.age == e.age && (a.is_change || a.selection == e.selection) && !e.is_waiting()
     l.asked = .None
     is_same
 }
@@ -620,26 +678,25 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
             out.sort_by { x, y => x.from.cmp(y.from) }
             e.problems = move out
         }
-        "go" if m.len() == 6 => {
-            let (path, line, column, units) = (lossy(m[2]), number_in(m[3]), number_in(m[4]), lossy(m[5]))
-            if line == std.u64.MAX || column == std.u64.MAX || (units != "utf-8" && units != "utf-16") { return false }
+        "places" if m.len() >= 6 && (m.len() - 3) % 3 == 0 => {
+            let in_bytes = lossy(m[2]) == "utf-8"
+            let (places, raw, real) = (Vec.new<SourcePlace>(), "", "")
+            for k in 0..(m.len() - 3) / 3 {
+                let (path, line, column) = (lossy(m[3 + k * 3]), number_in(m[4 + k * 3]), number_in(m[5 + k * 3]))
+                if line == std.u64.MAX || column == std.u64.MAX { return false }
+                // A server may go by a link to it.
+                if path != raw { raw = path.clone(); real = real_path(path) }
+                places.push(SourcePlace { path, full: real.clone(), line, column, in_bytes, session: id })
+            }
             if !l.is_answer(id, m[1], e) { return true }
-            if real_path(path) != real_path(e.path) {
-                // As short as it can be, as that's what the screen shows.
-                let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "" }
-                files.open(mut e, mut d, if here != "" && here != "/" && path.starts_with("$here/") { path[here.len() + 1..path.len()].clone() } else { path.clone() }, false)
-                // If it couldn't be opened, it says so.
-                if real_path(e.path) != real_path(path) { return true }
-                l.brought = id
-            } else { let _ = e.save_jump() }
-            let last = e.store.lines(e.root) - 1
-            let on = std.num.min(line, last)
-            let row = e.store.slice(e.root, e.store.line_start(e.root, on), e.store.line_end(e.root, on))
-            e.go_to(line, if units == "utf-8" { std.num.min(column, row.len()) } else { bytes_of_units(row, column) })
+            places = in_order(places, real_path(e.path))
+            for k in 0..places.len() { places[k].path = if k > 0 && places[k].full == places[k - 1].full { places[k - 1].path.clone() } else { short_path(places[k].path) } }
+            if places.len() == 1 { l.go_to(mut e, mut d, mut files, places[0].clone()) } else { e.picker = .Some(files.list_places(e, places)) }
         }
         "show" if m.len() == 3 => if l.is_answer(id, m[1], e) { e.pop_up(lossy(m[2])) }
         "completes" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].completes = .Some(move all) }
         "can" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].can = .Some(move all) }
+        "changes" if m.len() >= 3 && (m.len() - 3) % 6 == 0 => l.take_changes(id, mut e, mut files, m)
         "edits" if m.len() >= 3 && (m.len() - 3) % 5 == 0 => l.take_edits(id, mut e, mut files, m)
         "offer" if m.len() >= 4 && (m.len() - 4) % 8 == 0 => {
             if id != l.front || e.file != l.file { return true }
