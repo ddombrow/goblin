@@ -73,7 +73,7 @@ priv fn lists_in(mut x: Syntax) -> str fails { tree_sitter.BadQuery } {
     let out = ""
     tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .None)
     let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
-    tree_sitter.query_cursor_exec_root(mut x.cursor, x.pieces[0].tree)
+    tree_sitter.query_cursor_exec(mut x.cursor, x.pieces[0].tree)
     while tree_sitter.query_cursor_next_match(mut x.cursor, q, x.pieces[0].tree, x.lang) is .Some(m) {
         for c in tree_sitter.query_cursor_captures(x.cursor, m) { out.push("${if out == "" { "" } else { ", " }}list ${c.node.start_byte}-${c.node.end_byte}") }
     }

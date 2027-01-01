@@ -75,7 +75,7 @@ pub fn Syntax.known(mut x: Syntax, e: Editor) -> Known {
     for i in 0..x.pieces.len() {
         let p = x.pieces[i]
         let src = x.text.view_of()[p.from..x.text.len()]
-        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        tree_sitter.query_cursor_exec(mut x.cursor, p.tree)
         while tree_sitter.query_cursor_next_match(mut x.cursor, x.objects, p.tree, x.lang) is .Some(m) {
             let captures = tree_sitter.query_cursor_captures(x.cursor, m)
             if !tree_sitter.query_eval_text_predicates(x.objects, m.pattern, captures, src, mut x.object_patterns) { continue }

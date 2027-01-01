@@ -21,7 +21,7 @@ pub fn Syntax.names(mut x: Syntax, e: Editor, q: tree_sitter.Query) -> Vec<NameA
     let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
     for p in x.pieces {
         let src = x.text.view_of()[p.from..x.text.len()]
-        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        tree_sitter.query_cursor_exec(mut x.cursor, p.tree)
         while tree_sitter.query_cursor_next_match(mut x.cursor, q, p.tree, x.lang) is .Some(m) {
             let captures = tree_sitter.query_cursor_captures(x.cursor, m)
             if !tree_sitter.query_eval_text_predicates(q, m.pattern, captures, src, mut patterns) { continue }
@@ -69,7 +69,7 @@ pub fn Grammar.list_names(mut g: Grammar, mut e: Editor, why_not: str) needs { s
     if e.store.len(e.root) > SYNTAX_MAX { e.complain("the file is too big to look for names in it"); return }
     let path = "${g.dir}/${grammar_of(e.language())}.names.scm"
     if g.found.len() == 0 || !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { e.complain(if why_not != "" { why_not.clone() } else { "there's no language server or grammar that knows the names in this file" }); return }
-    let all = try { g.found[0].names(e, tree_sitter.query_new_bytes_with_key(g.found[0].lang, std.sys.Fs.read(path)?, key())?) } catch {
+    let all = try { g.found[0].names(e, tree_sitter.query_new_with_key(g.found[0].lang, std.sys.Fs.read(path)?, key())?) } catch {
         std.sys.IoError { kind, .. } => { e.complain("couldn't read $path: ${why(kind)}"); return }
         tree_sitter.BadQuery { .. } => { e.complain("bad query in $path"); return }
     }

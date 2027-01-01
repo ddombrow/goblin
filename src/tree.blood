@@ -69,7 +69,7 @@ priv fn Syntax.parts_of(mut x: Syntax, piece: u64, node: Option<tree_sitter.Quer
     let from = x.pieces[piece].from
     tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .Some(1))
     let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
-    if node is .Some(n) { tree_sitter.query_cursor_exec_at(mut x.cursor, x.pieces[piece].tree, n) } else { tree_sitter.query_cursor_exec_root(mut x.cursor, x.pieces[piece].tree) }
+    if node is .Some(n) { tree_sitter.query_cursor_exec_at(mut x.cursor, x.pieces[piece].tree, n) } else { tree_sitter.query_cursor_exec(mut x.cursor, x.pieces[piece].tree) }
     // It comes first itself.
     let is_first = true
     while tree_sitter.query_cursor_next_match(mut x.cursor, x.every, x.pieces[piece].tree, x.lang) is .Some(m) {
