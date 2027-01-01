@@ -1195,3 +1195,62 @@ test "a server that's installed while a file is open" {
         assert before == 0 && after == wanted
     }
 }
+
+test "all uses of a name, the far problems, and starting a server again" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-uses", "", ["a one é one\nbad one\nbad\n"])?
+        assert s.until { s => s.found() != "" }
+        // The cursor is in the second one.
+        s.keys("2fn<space>h")
+        let _ = s.until { s => s.e.selection.ranges.len() == 3 }
+        let uses = ""
+        for r in s.e.selection.ranges { uses.push("${r.anchor}-${r.head} ") }
+        let main = s.e.selection.primary
+        s.keys(",]D")
+        let last = s.e.selection.main().from()
+        s.keys("[D")
+        let first = s.e.selection.main().from()
+        let before = s.live.front
+        s.keys(":lsp-restart<ret>")
+        let (is_other, said) = (s.live.front != before && s.live.front != 0, s.e.status.clone())
+        let is_back = s.until { s => s.found() != "" }
+        s.keys(":lsp-stop<ret>")
+        let stopped = s.e.status.clone()
+        let is_gone = s.live.front == 0 && s.live.sessions.len() == 0 && s.found() == ""
+        s.keys(":lsp-stop<ret>")
+        let none = s.e.status.clone()
+        s.keys(":lsp-restart<ret>")
+        let is_there = s.until { s => s.found() != "" }
+        s.end()
+        assert uses == "2-5 9-12 17-20 " && main == 1 && first == 13 && last == 21
+        assert is_other && said == "started python3 again" && is_back && stopped == "stopped python3" && is_gone && none == "there's no language server running" && is_there
+    }
+}
+
+test "places to select that come too late, or are in the middle of a character" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-late", "", ["éa bad\n"])?
+        let _ = s.until { s => s.found() != "" }
+        let size = s.e.text().len()
+        // The text was longer when it was asked.
+        let late = s.live.obey(0, mut s.e, mut s.d, mut s.files, [b"ranges".to_vec(), b"9999".to_vec(), b"0".to_vec(), std.bytes.of_str("${size + 5}")])
+        s.live.asked = .Some(Asked { session: s.live.front, id: 77, file: s.e.file, root: s.e.root, age: s.e.age, selection: s.e.selection.clone() })
+        let fits = s.live.obey(0, mut s.e, mut s.d, mut s.files, [b"ranges".to_vec(), b"77".to_vec(), b"1".to_vec(), b"3".to_vec(), b"2".to_vec(), b"3".to_vec()])
+        let r = s.e.selection.main()
+        let n = s.e.selection.ranges.len()
+        s.end()
+        assert late && fits && n == 1 && r.from() == 2 && r.to() == 3
+    }
+}
+
+test "nothing is left of a server that was stopped" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-stopped", "", ["one\n"])?
+        let was = s.until { s => s.e.completing.triggers is .Some(_) && s.e.helping.triggers is .Some(_) }
+        s.keys(":lsp-stop<ret>")
+        s.live.step(mut s.e, mut s.d, mut s.files, mut s.plugins)
+        let is_gone = s.e.completing.triggers is .None && s.e.helping.triggers is .None
+        s.end()
+        assert was && is_gone
+    }
+}

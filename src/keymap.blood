@@ -11,7 +11,8 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, GoFile, PickFile, PickFileHere, PickFileBeside, PickChanged, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, SignatureHelp, NextProblem, PrevProblem, NextChange, PrevChange, FirstChange, FinalChange, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, GoFile, PickFile, PickFileHere, PickFileBeside, PickChanged, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, SignatureHelp, NextProblem, PrevProblem, FirstProblem, FinalProblem,
+    GoWord, SelectUses, PickJump, Shell, NextChange, PrevChange, FirstChange, FinalChange, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
@@ -140,6 +141,7 @@ priv fn normal_key(mode: Mode, key: str) -> Cmd {
         "C-u" => .HalfUp
         "C-d" => .HalfDown
         "C-s" => .SaveJump
+        "C-z" => .Shell
         "C-o" => .JumpBack
         // Most terminals send the same for both.
         "C-i" | "tab" => .JumpForward
@@ -163,6 +165,7 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "|" => .Column
             "." => .LastChange
             "f" => .GoFile
+            "w" => .GoWord
             "n" => .NextFile
             "p" => .PrevFile
             "a" => .LastFile
@@ -202,6 +205,8 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             "f" => .PickFile
             "F" => .PickFileHere
             "b" => .PickOpen
+            "j" => .PickJump
+            "h" => .SelectUses
             "g" => .PickChanged
             "/" => .PickText
             "?" => .PickCommand
@@ -222,8 +227,8 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
             _ => .Nothing
         }
         "]" | "[" if is_kind(key) => .GoThing { kind: key.byte(0), back: prefix == "[" }
-        "]" => match key { "d" => .NextProblem, "g" => .NextChange, "G" => .FinalChange, "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
-        "[" => match key { "d" => .PrevProblem, "g" => .PrevChange, "G" => .FirstChange, "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
+        "]" => match key { "d" => .NextProblem, "D" => .FinalProblem, "g" => .NextChange, "G" => .FinalChange, "p" => .NextParagraph, "space" => .NewlineBelow, _ => .Nothing }
+        "[" => match key { "d" => .PrevProblem, "D" => .FirstProblem, "g" => .PrevChange, "G" => .FirstChange, "p" => .PrevParagraph, "space" => .NewlineAbove, _ => .Nothing }
         _ => .Nothing
     }
 }

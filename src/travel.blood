@@ -1,0 +1,62 @@
+/// `:earlier` and `:later`: goes through all there ever was of a text, by so many steps or by time, as in `:earlier 5m`.
+namespace goblin
+
+/// How far to go.
+@derive(Copy, Eq, Show)
+pub enum Away { Steps { n: u64 }, Time { ns: u64 } }
+
+/// What was typed after the command, as in Helix: nothing, a number, or times such as `1h 30m`. Or what's wrong with it.
+pub fn read_away(text: str) -> Result<Away, str> {
+    let rest = text.trim()
+    if rest == "" { return .Ok(.Steps { n: 1 }) }
+    let (at, ns) = (0u64, 0u64)
+    let used: Vec<u64> = []
+    while at < rest.len() {
+        let from = at
+        while at < rest.len() && rest.byte(at) >= '0' && rest.byte(at) <= '9' { at += 1 }
+        if at == from { return .Err("say how far as in 5, 30s, 10m or 1h 30m") }
+        let n = std.num.parse_u64(rest[from..at]) catch { _ => return .Err("that's too far") }
+        if at == rest.len() && from == 0 { return .Ok(.Steps { n }) }
+        while at < rest.len() && rest.byte(at) == ' ' { at += 1 }
+        let start = at
+        while at < rest.len() && rest.byte(at) >= 'a' && rest.byte(at) <= 'z' { at += 1 }
+        let size: u64 = match rest[start..at] {
+            "s" | "sec" | "second" | "seconds" => 1
+            "m" | "min" | "minute" | "minutes" => 60
+            "h" | "hr" | "hour" | "hours" => 3600
+            "d" | "day" | "days" => 86400
+            _ => return .Err("say how far as in 5, 30s, 10m or 1h 30m")
+        }
+        if used.contains(size) { return .Err("there's one kind of time in there twice") }
+        used.push(size)
+        // A century is enough.
+        if n > 3153600000 / size { return .Err("that's too far") }
+        ns += n * size * 1000000000
+        while at < rest.len() && rest.byte(at) == ' ' { at += 1 }
+    }
+    .Ok(.Time { ns })
+}
+
+/// Goes there, back or forward from when the text was as it is now.
+pub fn Editor.go_in_time(mut e: Editor, text: str, back: bool) {
+    let away = match read_away(text) { .Ok(x) => x, .Err(said) => { e.complain(said); return } }
+    e.commit()
+    let last = e.history.len() - 1
+    if e.at == (if back { 0 } else { last }) { e.say(if back { "Already at oldest change" } else { "Already at newest change" }); return }
+    let to = match away {
+        .Steps { n } => if back { e.at - std.num.min(n, e.at) } else { e.at + std.num.min(n, last - e.at) }
+        .Time { ns } => {
+            let now = e.history[e.at].made
+            e.step_at(if back { now - std.num.min(ns, now) } else { now + ns })
+        }
+    }
+    if to != e.at { e.go_to_step(to) }
+}
+
+/// The step that was made nearest to a time.
+priv fn Editor.step_at(e: Editor, when: u64) -> u64 {
+    let (low, high) = (0u64, e.history.len())
+    while low < high { let half = (low + high) / 2; if e.history[half].made < when { low = half + 1 } else { high = half } }
+    if low == e.history.len() { return low - 1 }
+    if low > 0 && when - e.history[low - 1].made < e.history[low].made - when { low - 1 } else { low }
+}

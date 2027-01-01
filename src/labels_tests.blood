@@ -1,0 +1,59 @@
+/// Going to words by two letters.
+namespace goblin
+
+priv fn labelling(text: str, at: u64, keys: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.fit(12)
+    e.fit_columns(40)
+    e.select([Range.point(at)], 0)
+    e.fit_columns(40)
+    e.keys(keys)
+    e
+}
+
+priv fn chosen(text: str, at: u64, keys: str) -> str {
+    let e = labelling(text, at, keys)
+    "${e.selection.main().anchor}-${e.selection.main().head}"
+}
+
+test "going to a word" {
+    // The one after, the one before, and so on. Not what's shorter, or the one the cursor is in.
+    let text = "one two a three_3 == four\nfive é éé\n"
+    assert chosen(text, 5, "gwaa") == "10-17" && chosen(text, 5, "gwab") == "0-3" && chosen(text, 5, "gwac") == "21-25" && chosen(text, 5, "gwad") == "26-30"
+    assert chosen(text, 5, "gwae") == "34-38" && chosen(text, 5, "gwaf") == "5-6" && chosen(text, 5, "gwb") == "5-6"
+    // Anything else ends it, and the next key is what it always is.
+    assert chosen(text, 5, "gw<esc>l") == "6-7" && chosen(text, 5, "gwa<esc>l") == "6-7" && chosen(text, 5, "gwAl") == "6-7" && chosen(text, 5, "gwal") == "5-6"
+    // In select mode it's from the far end of what's selected.
+    assert chosen(text, 5, "vgwaa") == "5-17" && chosen(text, 5, "vgwab") == "6-0"
+    // Also to a word within it: back from the cursor is back.
+    assert chosen(text, 0, "vgegwaa") == "0-38" && chosen(text, 0, "vgegwab") == "27-21" && chosen(text, 0, "vgegwac") == "27-10"
+    assert chosen(text, 5, "gwaa<C-o>") == "5-6"
+    assert labelling("a b\n", 0, "gw").status == "there are no words to go to" && labelling("", 0, "gw").wait == .None
+}
+
+test "drawing the letters" {
+    let e = labelling("one two\n\tthree 漢字 four\n", 0, "gw")
+    let g = terminal.new_grid(40, 12)
+    draw(mut g, e, [], sixteen())
+    draw_labels(mut g, e, sixteen())
+    assert row_of(g, 0).contains("one aao") && row_of(g, 1).contains("abree ac") && row_of(g, 1).contains("adur")
+    e.keys("b")
+    draw(mut g, e, [], sixteen())
+    draw_labels(mut g, e, sixteen())
+    assert row_of(g, 0).contains("one two")
+    // Small screens, long lines, and more words than there are letters for.
+    for (cols, rows) in [(4u64, 2u64), (5, 3), (12, 60), (200, 60), (1, 1)] {
+        let e = Editor.new(std.bytes.of_str("aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr\n".repeat(60)))
+        e.fit(rows)
+        e.fit_columns(cols)
+        e.keys("gw")
+        assert e.labels.words.len() <= 676
+        let g = terminal.new_grid(cols, rows)
+        draw(mut g, e, [], sixteen())
+        draw_labels(mut g, e, sixteen())
+    }
+    // Only what's on the screen sideways.
+    let e = labelling("${"word ".repeat(40)}\n", 150, "gw")
+    for x in e.labels.words { assert x.col >= e.left && x.col < e.left + e.width }
+    assert e.left > 0 && e.labels.words.len() > 3
+}

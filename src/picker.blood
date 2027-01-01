@@ -6,7 +6,7 @@ namespace goblin
 /// What to choose from. `Project` is the nearest folder above this one that's under version control, or else this one, and
 /// `Beside` the folder of the open file. `Changed` is what has changed since the last commit. `Text` is what's in the files of `dir`. `Again` goes on with the last list.
 @derive(Eq, Show)
-pub enum Picking { Project, Here, Beside, Changed, In { dir: str }, Open, Text { dir: str, register: str }, Again }
+pub enum Picking { Project, Here, Beside, Changed, In { dir: str }, Open, Text { dir: str, register: str }, Again, Jumps }
 
 /// How long to look for files before the list is shown, and between keys after that.
 priv const FIRST_NS: u64 = 30000000
@@ -242,6 +242,7 @@ pub fn Files.pick(f: Files, mut e: Editor, what: Picking) needs { std.sys.Fs } {
     let p = match what {
         .Open => Picker.new()
         .Again => { let .Some(last) = std.mem.replace(mut e.last_picker, .None) else { e.complain("nothing was picked from yet"); return }; move last }
+        .Jumps => { let places = f.jump_places(e); if places.len() == 0 { e.complain("there's nowhere you jumped from yet"); return }; f.list_places(e, places) }
         .Project => Picker.of_files(project_dir(), f.ignore)
         .Here => Picker.of_files(".", f.ignore)
         .Changed => { let .Some(p) = Picker.of_changes(e) else { e.complain("there's no git repository here"); return }; move p }

@@ -34,8 +34,8 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
       - [x] `gf`, which opens the file whose name the cursor is on
       - [x] What can follow a key such as `space` or `g`, shown while it's waited for
       - [x] The usual language server for each language, without naming it in the settings
-      - [ ] Keys: `gw`, `space j`, `space h`, `[D` and `]D`, `Ctrl-z`
-      - [ ] Commands: `:reload-all`, `:cd`, `:update`, `:move`, `:earlier`, `:later`, `:lsp-restart`, `:set`
+      - [x] Keys: `gw`, `space j`, `space h`, `[D` and `]D`, `Ctrl-z`
+      - [x] Commands: `:reload-all`, `:cd`, `:update`, `:move`, `:earlier`, `:later`, `:lsp-restart`, `:set`
       - [ ] Settings: relative line numbers, the margin when scrolling, rulers, blanks at the ends of lines and the last line's
             end when saving, `.editorconfig`
 - [ ] **Shell commands:** `|` `!` `$` and `:sh`, with what step 4 says about asking for things

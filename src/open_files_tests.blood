@@ -239,3 +239,148 @@ test "random keys in several files" {
         }
     }
 }
+
+test "reading files again" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Session.new()?
+        let _ = s.keys("iold<esc>:o /b<ret>:o /c<ret>")
+        for x in ["a", "b"] { std.sys.Fs.write("/$x", std.bytes.of_str("new $x\n"))? }
+        assert s.keys(":reload<ret>") == "/c c| 0-1" && s.e.status == "nothing was different"
+        let _ = s.keys(":reload-all<ret>")
+        assert s.e.status == "read 2 files again"
+        assert s.keys(":o /b<ret>").starts_with("/b new b| ") && !s.e.is_modified()
+        // What wasn't saved is there to go back to.
+        assert s.keys(":o /a<ret>").starts_with("/a new a| ") && !s.e.is_modified()
+        assert s.keys("u").starts_with("/a olda| ") && s.e.is_modified()
+        // Saving it doesn't say that it has changed.
+        assert s.keys("U:w<ret>").starts_with("/a new a| ") && !s.e.is_error
+        std.sys.Fs.remove("/a")?
+        let _ = s.keys(":rl<ret>")
+        assert s.e.is_error && s.e.status == "/a isn't there any more"
+        // Cursors in the middle of what's gone stay between characters.
+        std.sys.Fs.write("/b", std.bytes.of_str("éé\n"))?
+        let _ = s.keys(":o /b<ret>wl:rl<ret>")
+        for r in s.e.selection.ranges { for at in [r.from(), r.to()] { assert at == 0 || at == 2 || at == 4 || at == 5 } }
+        // Those two differ in their last byte only, and the next two in the first.
+        for (was, now) in [("é", "è"), ("aéa", "aèa"), ("Ã©", "é"), ("é", "ĩ"), ("ab", "é")] {
+            std.sys.Fs.write("/b", std.bytes.of_str("$was\n"))?
+            let _ = s.keys(":rl<ret>%")
+            std.sys.Fs.write("/b", std.bytes.of_str("$now\n"))?
+            assert s.keys("<A-;>:rl<ret>").starts_with("/b $now| ")
+            let whole = s.e.text()
+            for r in s.e.selection.ranges { for at in [r.from(), r.to()] { assert at == whole.len() || whole[at] & 0xC0 != 0x80 } }
+            assert s.keys("u").starts_with("/b $was| ")
+            let _ = s.keys("U")
+        }
+    }
+}
+
+test "moving a file" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Session.new()?
+        assert s.keys("ix<esc>:move /d.c<ret>") == "/d.c xa| 1-2" && s.e.status == "now /d.c" && s.e.language() == "c" && s.e.is_modified()
+        assert is_there("/d.c") && !is_there("/a")
+        assert s.keys(":w<ret>") == "/d.c xa| 1-2" && !s.e.is_error && std.sys.Fs.read("/d.c")? == b"xa\n".to_vec()
+        for (line, why) in [(":mv /b", "/b already exists; use :move! to replace it"), (":mv /d.c", "that's the same file"), (":mv", "move it where?")] {
+            let _ = s.keys("$line<ret>")
+            assert s.e.is_error && s.e.status == why && s.e.path == "/d.c"
+        }
+        let _ = s.keys(":o /c<ret>:mv! /b<ret>")
+        assert s.e.path == "/b" && std.sys.Fs.read("/b")? == b"c\n".to_vec() && !is_there("/c")
+        let _ = s.keys(":mv! /d.c<ret>")
+        assert s.e.status == "/d.c is open too; close it first, with :bc /d.c"
+        // Into a folder, and to one that isn't there yet.
+        let _ = s.keys(":mv /new/er/<ret>")
+        assert s.e.is_error && is_there("/b")
+        let _ = s.keys(":mv! /new/er/<ret>")
+        assert s.e.path == "/new/er/b" && is_there("/new/er/b")
+        let _ = s.keys(":n<ret>:mv /z<ret>")
+        assert s.e.status == "this has no file yet; use :w <name>"
+    }
+}
+
+test "saving only what has changed" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Session.new()?
+        let _ = s.keys(":update<ret>")
+        assert s.e.saves == 0
+        let _ = s.keys("ix<esc>:u<ret>")
+        assert s.e.saves == 1 && std.sys.Fs.read("/a")? == b"xa\n".to_vec()
+    }
+}
+
+test "the list of jumps" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Session.new()?
+        let _ = s.keys("<space>j")
+        assert s.e.status == "there's nowhere you jumped from yet"
+        let _ = s.keys(":o /b<ret>iyy<ret>zz<esc><C-s>gg:o /c<ret><space>j")
+        let names = if s.e.picker is .Some(p) { p.names.clone() } else { [] }
+        assert names.len() >= 2 && names.any({ x => x.starts_with("/a:1  a") }) && names.any({ x => x.starts_with("/b:2  zz") })
+        // By its name, and then its place.
+        let _ = s.keys("zz")
+        for k in parse_keys("<ret>") { s.e.key(k) }
+        let plugins = Plugins.new("/nothing", "")
+        let live = Live {}
+        ask_live(mut s.e, mut s.d, mut s.files, mut plugins, mut live)
+        live.stop()
+        plugins.stop()
+        assert s.keys("") == "/b yy|zzb| 5-6"
+    }
+}
+
+test "the names of open files from another folder" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let here = std.sys.Fs.resolve(".")?
+        let (e, d) = open_file("src/main.blood")?
+        let s = Session { e: move e, d: move d }
+        s.e.file = s.files.add_front()
+        let _ = s.keys(":o tools/../README.md<ret>:n<ret>")
+        let names = s.files.full_names(s.e)
+        assert names.len() == 2 && names.any({ x => x.1 == "$here/src/main.blood" }) && names.any({ x => x.1 == "$here/README.md" })
+        // As if goblin had come here from somewhere else.
+        for i in 0..s.files.others.len() { s.files.others[i].e.path = "../old/${s.files.others[i].e.path}" }
+        let live = Live {}
+        s.files.take_names(mut s.e, mut live, names)
+        for o in s.files.others { assert o.e.path == "src/main.blood" || o.e.path == "README.md" }
+        assert s.e.path == ""
+        live.stop()
+    }
+}
+
+test "jumps in a text without a name" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Session.new()?
+        let _ = s.keys(":n<ret>ifirst<ret>second<esc><C-s>gg<C-s>:o /b<ret><space>j")
+        let names = if s.e.picker is .Some(p) { p.names.clone() } else { [] }
+        assert names.any({ x => x.starts_with("[scratch]:2  second") }) && names.any({ x => x.starts_with("[scratch]:1  first") }) && names.any({ x => x.starts_with("/a:1  a") })
+    }
+}
+
+test "a move that fails keeps the recovery file" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = Session.new()?
+        let _ = s.keys("ix<esc>")
+        keep_recovery(mut s.e, mut s.d)
+        let kept = recovery_path("/a")
+        assert is_there(kept)
+        let _ = s.keys(":mv /no/such/a<ret>")
+        assert s.e.is_error && is_there(kept)
+        let _ = s.keys(":mv /z<ret>")
+        assert !s.e.is_error && !is_there(kept) && is_there("/z")
+    }
+}
+
+test "a folder of your own without one" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, Shell } {
+        let e = Editor.new([])
+        let files = Files {}
+        let live = Live {}
+        for dir in ["~", "", "~/", "~/tmp"] {
+            e.say("")
+            e.change_folder(mut files, mut live, dir)
+            assert e.is_error && e.status == "there's no home folder"
+        }
+        live.stop()
+    }
+}

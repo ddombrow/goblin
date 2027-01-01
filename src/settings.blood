@@ -56,7 +56,13 @@ priv fn Keys.find(k: Keys, mode: Mode, path: str) -> Option<Bound> { k.bound.loo
 
 pub fn read_settings(text: str) -> Settings {
     let s = Settings {}
-    let doc = toml.parse(text) catch { toml.Error { line, col, msg, .. } => { s.problems.push("line $line, column $col: $msg"); return s } }
+    read_more(mut s, text)
+    s
+}
+
+/// Changes those that are in `text`.
+fn read_more(mut s: Settings, text: str) {
+    let doc = toml.parse(text) catch { toml.Error { line, col, msg, .. } => { s.problems.push("line $line, column $col: $msg"); return } }
     if doc is .Table { entries } {
         for x in entries {
             match x.key {
@@ -93,7 +99,6 @@ pub fn read_settings(text: str) -> Settings {
             }
         }
     }
-    s
 }
 
 priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> Customised {

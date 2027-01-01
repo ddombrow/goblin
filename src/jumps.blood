@@ -111,7 +111,7 @@ pub fn follow(s: Store, old: u32, new: u32, spans: Vec<Span>, mut places: Vec<(u
 
 /// What `place` selects in the text of undo step `to`. It goes there through the steps between, so that a place in text
 /// that was deleted is back when that's undone.
-priv fn Editor.placed(e: Editor, place: Jump, to: u64) -> Selection {
+fn Editor.placed(e: Editor, place: Jump, to: u64) -> Selection {
     if place.step == to { return place.selection.clone() }
     let anchors: Vec<(u64, bool)> = []
     let heads: Vec<(u64, bool)> = []
@@ -161,6 +161,25 @@ pub fn Editor.save_jump(mut e: Editor) -> bool {
     e.jumps.places.push(Jump { file: e.file, selection: e.selection.clone(), step: e.at })
     e.jumps.at = e.jumps.places.len()
     is_full
+}
+
+/// The places to go back to, the latest first. They go by the line and column of the main cursor, where Helix also selects what
+/// was selected.
+pub fn Files.jump_places(f: Files, e: Editor) -> Vec<SourcePlace> needs { std.sys.Fs } {
+    let out: Vec<SourcePlace> = []
+    for i in 0..e.jumps.places.len() {
+        let x = e.jumps.places[e.jumps.places.len() - 1 - i]
+        let place = if x.file == e.file { jump_place(e, x) } else if f.index_of(x.file) is .Some(k) { jump_place(f.others[k].e, x) } else { continue }
+        if !out.any({ y => y.file == place.file && y.line == place.line && y.column == place.column }) { out.push(place) }
+    }
+    out
+}
+
+/// Where `x` is in `e`, the file it's in.
+priv fn jump_place(e: Editor, x: Jump) -> SourcePlace needs { std.sys.Fs } {
+    let at = e.placed(x, e.at).main().cursor(e.store, e.root)
+    let line = e.store.line_of(e.root, at)
+    SourcePlace { path: e.path.clone(), full: if e.path == "" { "" } else { real_path(e.path) }, line, column: at - e.store.line_start(e.root, line), in_bytes: true, session: 0, file: e.file }
 }
 
 /// Leaves out the places in a file that's closed.

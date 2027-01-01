@@ -231,7 +231,12 @@ pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut 
     l.brought = 0
     l.ask_for_names(mut e)
     l.complete_here(mut e, files)
-    if l.sessions.len() == 0 { return }
+    if l.sessions.len() == 0 {
+        // There may have been one until now.
+        e.completing.triggers = .None
+        e.helping.triggers = .None
+        return
+    }
     if l.front != 0 && l.seen != .Some((e.root, e.age)) { l.tell_change(mut e) }
     l.follow(e, files)
     l.ask_for_typing(mut e, files)
@@ -464,6 +469,30 @@ priv fn Live.enter(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<st
     l.note_seen()
 }
 
+/// The same file has another name from now on.
+fn Live.call_it(mut l: Live, file: u64, was: str, now: str) {
+    if l.file == file && l.path == was { l.path = now.clone() }
+    for i in 0..l.sessions.len() { for k in 0..l.sessions[i].files.len() { if l.sessions[i].files[k].file == file && l.sessions[i].files[k].path == was { l.sessions[i].files[k].path = now.clone() } } }
+}
+
+/// Starts the server for the file in front again, or only stops it. It then stays so until you go to another file and back.
+priv fn Live.restart(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, is_stop: bool) needs { std.sys.Process, std.sys.Fs } {
+    let name = if l.index(l.front) is .Some(i) { file_name(l.sessions[i].command[0]) } else { "" }
+    if is_stop && name == "" { e.complain("there's no language server running"); return }
+    if l.index(l.front) is .Some(i) { l.drop_at(i) }
+    l.front = 0
+    l.asked = .None
+    l.held = .None
+    e.problems = []
+    e.end_completion()
+    e.end_help()
+    if is_stop { e.say("stopped $name"); return }
+    // As if you had just come here.
+    l.file = 0
+    l.step(mut e, mut d, mut files, mut all)
+    if l.front_for(mut e, PROBLEMS) is .Some(i) { e.say("started ${file_name(l.sessions[i].command[0])} again") }
+}
+
 /// Starts the extension that keeps running, if there is one. Returns the new session, or 0.
 priv fn Live.start(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<str>, root: str) -> u64 needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
@@ -499,7 +528,7 @@ priv fn root_of(path: str, language: str) -> str needs { std.sys.Fs } {
 }
 
 /// The file itself may not be there yet, but its folder is.
-priv fn full_path(path: str) -> str needs { std.sys.Fs } {
+fn full_path(path: str) -> str needs { std.sys.Fs } {
     let dir = if path.contains("/") { path[0..path.rfind("/") ?? 0].clone() } else { "." }
     if dir == "" { dir = "/" }
     let there = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => dir.clone() }
@@ -539,10 +568,17 @@ priv fn Live.tell_change(mut l: Live, mut e: Editor) needs { std.sys.Process } {
     l.tell([b("change"), b("${l.n}"), b("$head"), b("$old_end"), move new])
 }
 
+/// These are about the server itself.
+const RESTART: str = "restart"
+const STOP: str = "stop"
+/// Every place with what's at the cursor, in this file.
+const USES_HERE: str = "uses here"
+
 /// Asks the extension for the file in front about what's at the main cursor.
 pub fn Live.ask(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins, name: str) needs { std.sys.Process, std.sys.Fs } {
     // The file may have been opened since the last step.
     l.step(mut e, mut d, mut files, mut all)
+    if name == RESTART || name == STOP { l.restart(mut e, mut d, mut files, mut all, name == STOP); return }
     // As in Helix. That's also of use until the server is ready.
     if name == SYMBOLS && l.cannot_list() is .Some(why) { e.requests.push(.ListNames { why }); return }
     let .Some(i) = l.front_for(mut e, if name == PROBLEMS_HERE { PROBLEMS } else { name }) else { return }
@@ -765,7 +801,7 @@ fn Live.is_answer(mut l: Live, session: u64, id: [u8], e: Editor) -> bool {
 }
 
 /// Does what the extension of the session at `i` said. False if it can't mean that.
-priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Files, m: Vec<Vec<u8>>) -> bool needs { std.sys.Process, std.sys.Fs } {
+fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Files, m: Vec<Vec<u8>>) -> bool needs { std.sys.Process, std.sys.Fs } {
     let id = l.sessions[i].id
     match lossy(m[0]) {
         "start" if m.len() == 1 && l.sessions[i].server is .None => {
@@ -790,6 +826,23 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
             }
             out.sort_by { x, y => x.from.cmp(y.from) }
             e.problems = move out
+        }
+        "ranges" if m.len() >= 2 && m.len() % 2 == 0 => {
+            // First, as it may be about a longer text than there is now.
+            if !l.is_answer(id, m[1], e) { return true }
+            let out: Vec<Range> = []
+            for k in 0..(m.len() - 2) / 2 {
+                let (from, to) = (number_in(m[2 + k * 2]), number_in(m[3 + k * 2]))
+                if from > to || to > l.text.len() { return false }
+                // A server can be wrong about where characters are.
+                if from < to && !goes_on(l.text, from) && !goes_on(l.text, to) { out.push(Range.new(from, to)) }
+            }
+            if out.len() == 0 { e.say("the language server finds nothing here"); return true }
+            out.sort_by { x, y => x.from().cmp(y.from()) }
+            // The cursor stays at the one it's on.
+            let (at, main) = (e.selection.main().cursor(e.store, e.root), 0u64)
+            for k in 0..out.len() { if out[k].from() <= at { main = k } }
+            e.select(out, main)
         }
         "places" if m.len() >= 6 && (m.len() - 3) % 3 == 0 => {
             let in_bytes = lossy(m[2]) == "utf-8"
@@ -902,6 +955,15 @@ pub fn Editor.problem_here(e: Editor) -> Option<Problem> {
 }
 
 /// Goes to the `n`th problem after the cursor, or before it, or as far as there are any.
+/// Goes to the first or the last one.
+pub fn Editor.go_to_far_problem(mut e: Editor, is_last: bool) {
+    if e.problems.len() == 0 { e.say("no problems"); return }
+    let to = e.problems[if is_last { e.problems.len() - 1 } else { 0 }].from
+    let _ = e.save_jump()
+    let line = e.store.line_of(e.root, to)
+    e.go_to(line, to - e.store.line_start(e.root, line))
+}
+
 pub fn Editor.go_to_problem(mut e: Editor, n: u64, back: bool) {
     let at = e.selection.ranges[e.selection.primary].cursor(e.store, e.root)
     let there: Vec<u64> = []

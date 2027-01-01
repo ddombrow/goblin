@@ -1,0 +1,85 @@
+/// `:set`, `:toggle` and `:get`: changes a setting until goblin quits, without the settings file.
+namespace goblin
+
+/// The settings with one value, for these commands. Those for keys and languages are too much for a line.
+const OPTIONS: [str; 12] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable"]
+
+/// What a setting is now, as it's written in the file.
+fn Editor.option(e: Editor, name: str) -> Option<str> {
+    let s = e.settings
+    .Some(match name {
+        "theme" => e.theme.clone()
+        "continue-comments" => "${s.continue_comments}"
+        "auto-completion" => "${s.auto_completion}"
+        "path-completion" => "${s.path_completion}"
+        "word-completion" | "word-completion.enable" => "${s.word_completion}"
+        "word-completion.trigger-length" => "${s.word_completion_length}"
+        "auto-signature-help" => "${s.auto_signature_help}"
+        "display-signature-help-docs" => "${s.display_signature_help_docs}"
+        "auto-format" => "${s.auto_format}"
+        "auto-info" => "${s.auto_info}"
+        "lsp" | "lsp.enable" => "${s.has_servers}"
+        "auto-pairs" => if s.auto_pairs is .Some(.These { all }) { if all.len() == 0 { "false" } else { shown_twins(all) } } else { "true" }
+        _ => return .None
+    })
+}
+
+priv fn shown_twins(all: Vec<Twin>) -> str {
+    let out = ""
+    for x in all {
+        let (a, b) = ("", "")
+        a.push_char(std.text.Char(x.open))
+        b.push_char(std.text.Char(x.close))
+        out.push("${if out == "" { "" } else { ", " }}${in_quotes(a)} = ${in_quotes(b)}")
+    }
+    "{ $out }"
+}
+
+priv fn in_quotes(c: str) -> str { if c == "'" { "\"'\"" } else { "'$c'" } }
+
+pub fn Editor.get_option(mut e: Editor, name: str) {
+    if e.option(name) is .Some(x) { e.say("$name = $x") } else { e.complain(no_option(name)) }
+}
+
+priv fn no_option(name: str) -> str {
+    if name == "" { return "which setting? There's ${listed_options()}" }
+    let first = name[0..name.find(".") ?? name.len()].clone()
+    if first == "keys" || first == "language" { "$first can only be in the settings file; :config-open opens it" } else { "there's no setting '$name'; there's ${listed_options()}" }
+}
+
+priv fn listed_options() -> str {
+    let out = ""
+    for x in OPTIONS { out.push("${if out == "" { "" } else { ", " }}$x") }
+    out
+}
+
+/// Changes one setting, as `name value` in which a text doesn't need quotes.
+pub fn Editor.set_option(mut e: Editor, line: str) {
+    let cut = std.num.min(line.find(" ") ?? line.len(), line.find("=") ?? line.len())
+    let (name, value) = (line[0..cut].clone(), line[cut..line.len()].trim().clone())
+    if value.starts_with("=") { value = value[1..value.len()].trim().clone() }
+    if e.option(name) is .None { e.complain(no_option(name)); return }
+    if value == "" { e.get_option(name); return }
+    let key = if name == "word-completion" || name == "lsp" { "$name.enable" } else { name.clone() }
+    // As it is, and else as a text.
+    let text = "$key = $value"
+    let is_toml = true
+    let _ = toml.parse(text) catch { toml.Error { .. } => { is_toml = false; toml.Value.Bool { v: false } } }
+    if !is_toml { text = "$key = '$value'" }
+    // It's tried out first, so that nothing changes if it's wrong.
+    let tried = read_settings(text)
+    if tried.problems.len() > 0 { e.complain(tried.problems[0].clone()); return }
+    read_more(mut e.settings, text)
+    if name == "theme" { e.theme = e.settings.theme.clone() }
+    e.get_option(name)
+}
+
+/// Turns a setting on or off.
+pub fn Editor.toggle_option(mut e: Editor, name: str) {
+    match e.option(name) {
+        .Some("true") => e.set_option("$name false")
+        .Some("false") => e.set_option("$name true")
+        .Some(_) => e.complain("$name isn't something that's on or off")
+        .None => e.complain(no_option(name))
+    }
+}

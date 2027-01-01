@@ -14,13 +14,20 @@ priv const SLICE_NS: u64 = 50000000
 /// together, so this only has to cover them being split on the way, as ssh might.
 priv const ESC_NS: u64 = 5000000
 
-priv fn config_dir() -> str needs { std.sys.Env } {
-    "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/goblin"
+/// The whole name of a folder, as `:cd` goes to another one.
+priv fn from_here(dir: str) -> str needs { std.sys.Fs } {
+    if dir.starts_with("/") { return dir.clone() }
+    let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "." }
+    "$here/$dir"
+}
+
+priv fn config_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    from_here("${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/goblin")
 }
 
 /// Yours, and then the ones that came with goblin. Each may have both kinds in it.
-priv fn plugin_dirs() -> Vec<str> needs { std.sys.Env, std.os.Libc } {
-    if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return [d] }
+priv fn plugin_dirs() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if std.sys.Env.var_non_empty("GOBLIN_PLUGINS") is .Some(d) { return [from_here(d)] }
     ["${config_dir()}/plugins", "${config_dir()}/extensions", "${program_dir()}/plugins", "${program_dir()}/extensions/build"]
 }
 
@@ -36,19 +43,19 @@ priv fn own_program() -> str needs { std.os.Libc } {
 }
 
 /// Where the grammars and what plugins in Goblish can use are: next to the program unless told otherwise.
-priv fn runtime_dir() -> str needs { std.sys.Env, std.os.Libc } { std.sys.Env.var_non_empty("GOBLIN_RUNTIME") ?? "${program_dir()}/runtime" }
+priv fn runtime_dir() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } { from_here(std.sys.Env.var_non_empty("GOBLIN_RUNTIME") ?? "${program_dir()}/runtime") }
 
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, goblish.Natives.None,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, Shell, goblish.Natives.None,
     } {
         try { start()? } catch { std.sys.IoError { .. } => 1 }
     }
 }
 
 priv fn start() -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, goblish.Natives }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, Shell, goblish.Natives }
     fails { std.sys.IoError }
 {
     let args = std.os.args()
@@ -81,7 +88,7 @@ priv fn start() -> u8
     if is_dir { files.pick(mut e, .In { dir: path.clone() }) }
     // Before it's opened, as that's also how signals are left when it fails, and a shell that ends sends this one twice.
     outlive_terminal()
-    let host = terminal.Host.open_options(terminal.HostOptions { mouse: false })
+    let host = open_host()
     if !host.is_tty() {
         let _ = terminal.Host.close(move host)
         std.sys.Stdio.write_err_bytes("goblin: needs a terminal\n")?
@@ -100,12 +107,19 @@ priv fn start() -> u8
     0
 }
 
-priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live, mut git: Git, mut clipboard: Clipboard, move grammar: Grammar)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup }
-{
+priv fn new_screen(host: terminal.Host) -> terminal.Screen needs { std.sys.Env, terminal.HostSys, std.os.Libc } {
     let size = host.size()
     let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
     screen.keys.options.esc_timeout_ns = ESC_NS
+    screen
+}
+
+priv fn open_host() -> terminal.Host needs { std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } { terminal.Host.open_options(terminal.HostOptions { mouse: false }) }
+
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live, mut git: Git, mut clipboard: Clipboard, move grammar: Grammar)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Shell }
+{
+    let screen = new_screen(host)
     let input: Vec<u8> = Vec.filled<u8>(65536, 0)
     let shape: Option<Mode> = .None
     let rev = 0u64
@@ -127,6 +141,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
         }
+        e.go_folder(mut files, mut live)
         let git_look = git.step(mut e, mut files)
         let list_look = git.list_on(mut e, 0)
         let compare_at = e.compare()
@@ -146,6 +161,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         }
         let theme = theme_for(e.theme, screen.caps.color)
         draw(mut screen.grid, e, tones, theme)
+        draw_labels(mut screen.grid, e, theme)
         draw_popup(mut screen.grid, mut e, theme)
         draw_help(mut screen.grid, e, theme)
         draw_hints(mut screen.grid, e, theme)
@@ -159,7 +175,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         rev += 1
         let frame = screen.present(rev)
         if !host.show(mut screen, frame) { break }
-        let due = if e.is_playing() { std.perf.now_ns() } else { screen.wait_deadline(idle) }
+        // Some may be left from before you went to the shell.
+        let due = if e.is_playing() || ahead.len() > 0 { std.perf.now_ns() } else { screen.wait_deadline(idle) }
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
@@ -188,10 +205,22 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
             } else { break }
             ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
+            e.go_folder(mut files, mut live)
+            if e.wants_shell { break }
             if e.is_in_macro() { git.finish_listing(mut e) }
             e.go_on_hosting(mut plugins)
             if clipboard.to_terminal != "" { let _ = host.write(std.bytes.of_str(clipboard.to_terminal)); clipboard.to_terminal = "" }
             if e.is_playing() && std.perf.now_ns() >= until { break }
+        }
+        if std.mem.replace(mut e.wants_shell, false) {
+            if has_shell() {
+                keep_recovery(mut e, mut d)
+                let _ = terminal.Host.close(std.mem.replace(mut host, terminal.Host.from_fds(-1, -1)))
+                wait_for_shell()
+                let _ = terminal.Host.close(std.mem.replace(mut host, open_host()))
+                screen = new_screen(host)
+                shape = .None
+            } else { e.say("there's no shell to go back to") }
         }
         e.go_on_building(mut plugins, mut building)
         e.go_on_hosting(mut plugins)
@@ -259,6 +288,12 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .AskServer { .. } | .GoPlace { .. } | .Rename { .. } | .Act { .. } => {}
             // It was saved as it is.
             .Unformatted { why } => { let said = e.status.clone(); e.complain("$said; not formatted: $why") }
+            .Reload => match reload(mut e, mut d) { .Ok(is_new) => e.say(if is_new { "read ${shown_name(e)} again" } else { "nothing was different" }), .Err(said) => e.complain(said) }
+            .ReloadAll => files.reload_all(mut e, mut d)
+            .Move { path, force } => files.move_to(mut e, mut d, path, force)
+            // The main loop does this.
+            .GoFolder { dir } => files.folder_wanted = .Some(dir.clone())
+            .SayFolder => { let here = std.sys.Fs.resolve(".") catch { std.sys.IoError { kind, .. } => { e.complain("this folder can't be found: ${why(kind)}"); continue } }; e.say(here) }
             .BuildExtension => e.build_extension(mut plugins)
             .ReadSettings => {
                 let path = e.settings.path.clone()

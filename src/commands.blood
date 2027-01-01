@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 215] = [
+pub const NAMED: [Named; 222] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -67,6 +67,13 @@ pub const NAMED: [Named; 215] = [
     Named { name: "goto_next_entry", cmd: .GoThing { kind: 'e', back: false }, extend: .None, doc: "Go to the next entry of a list or the like" },
     Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
     Named { name: "goto_file", cmd: .GoFile, extend: .None, doc: "Open the file whose name is at the cursor or selected" },
+    Named { name: "goto_word", cmd: .GoWord, extend: .Some(false), doc: "Go to a word on the screen by two letters" },
+    Named { name: "extend_to_word", cmd: .GoWord, extend: .Some(true), doc: "Extend to a word on the screen by two letters" },
+    Named { name: "goto_first_diag", cmd: .FirstProblem, extend: .None, doc: "Go to the first problem in the file (language server)" },
+    Named { name: "goto_last_diag", cmd: .FinalProblem, extend: .None, doc: "Go to the last problem in the file (language server)" },
+    Named { name: "select_references_to_symbol_under_cursor", cmd: .SelectUses, extend: .None, doc: "Select this name wherever it's used in the file (language server)" },
+    Named { name: "jumplist_picker", cmd: .PickJump, extend: .None, doc: "List the places you jumped from" },
+    Named { name: "suspend", cmd: .Shell, extend: .None, doc: "Go back to the shell, where fg brings goblin back" },
     Named { name: "goto_definition", cmd: .Definition, extend: .None, doc: "Go to where this is defined (language server)" },
     Named { name: "goto_declaration", cmd: .Declaration, extend: .None, doc: "Go to where this is declared (language server)" },
     Named { name: "goto_type_definition", cmd: .TypeDefinition, extend: .None, doc: "Go to where the type of this is defined (language server)" },
@@ -227,7 +234,7 @@ pub const NAMED: [Named; 215] = [
 ]
 
 /// What `Editor.command` knows.
-pub const TYPED: [Typed; 30] = [
+pub const TYPED: [Typed; 44] = [
     Typed { names: "write w", needs: false, doc: "Save the file, under another name if one follows" },
     Typed { names: "write! w!", needs: false, doc: "Save the file, even if it has changed on disk" },
     Typed { names: "write-quit wq x", needs: false, doc: "Save the file and quit" },
@@ -251,6 +258,20 @@ pub const TYPED: [Typed; 30] = [
     Typed { names: "buffer-close-all! bcloseall! bca!", needs: false, doc: "Close all files, and lose what isn't saved" },
     Typed { names: "format fmt", needs: false, doc: "Format the file (language server)" },
     Typed { names: "reset-diff-change diffget diffg", needs: false, doc: "Put the changes that are selected back to what was last committed" },
+    Typed { names: "reload rl", needs: false, doc: "Read the file again, as a change that can be undone" },
+    Typed { names: "reload-all rla", needs: false, doc: "Read all open files again, as changes that can be undone" },
+    Typed { names: "update u", needs: false, doc: "Save the file if it has changed" },
+    Typed { names: "move mv", needs: true, doc: "Move the file to another name or folder" },
+    Typed { names: "move! mv!", needs: true, doc: "Move the file, making folders and replacing what's there" },
+    Typed { names: "earlier ear", needs: true, doc: "Go back by so many changes, or by time as in 5m" },
+    Typed { names: "later lat", needs: true, doc: "Go forward by so many changes, or by time as in 5m" },
+    Typed { names: "change-current-directory cd", needs: true, doc: "Go to another folder" },
+    Typed { names: "show-directory pwd", needs: false, doc: "Say which folder goblin is in" },
+    Typed { names: "lsp-restart", needs: false, doc: "Start the language server again" },
+    Typed { names: "lsp-stop", needs: false, doc: "Stop the language server" },
+    Typed { names: "set-option set", needs: true, doc: "Change a setting until you quit" },
+    Typed { names: "toggle-option toggle", needs: true, doc: "Turn a setting on or off until you quit" },
+    Typed { names: "get-option get", needs: true, doc: "Say what a setting is" },
     Typed { names: "theme", needs: true, doc: "Change the theme" },
     Typed { names: "set-language lang", needs: true, doc: "Change the language of the file" },
     Typed { names: "config-open", needs: false, doc: "Open the settings" },

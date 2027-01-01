@@ -1,0 +1,90 @@
+/// `gw`: puts two letters on each word on the screen, and goes to the one whose letters are typed, as in Helix.
+namespace goblin
+
+/// How far into a line words are looked for.
+priv const MOST_OF_A_LINE: u64 = 65536
+
+/// A word, and the column it's drawn at.
+@derive(Copy, Eq, Show)
+pub struct Labelled { from: u64, to: u64, line: u64, col: u64 }
+
+/// The words that have letters, the nearest first, the first letter once it's typed, and whether the selection grows.
+pub struct Labels { words: Vec<Labelled> = [], first: Option<u64> = .None, extends: bool = false }
+
+priv fn label_letter(n: u64) -> u8 { 'a' + n.to_u8() }
+
+/// The words on the screen with at least two characters, but for the one the cursor is in: first the next one, then the one
+/// before, and so on, so that the nearest ones are there if there are too many.
+fn Editor.words_shown(e: Editor) -> Vec<Labelled> {
+    let at = e.selection.main().cursor(e.store, e.root)
+    let (before, after) = (Vec.new<Labelled>(), Vec.new<Labelled>())
+    let wide = e.width
+    for line in e.top..std.num.min(e.top + e.height, e.store.lines(e.root)) {
+        let start = e.store.line_start(e.root, line)
+        let text = e.store.slice(e.root, start, std.num.min(e.store.line_end(e.root, line), start + MOST_OF_A_LINE))
+        let (i, col) = (0u64, 0u64)
+        while i < text.len() && col < e.left + wide {
+            let (from, from_col, n) = (i, col, 0u64)
+            while i < text.len() && is_word(decode(text.view_of()[i..text.len()]).code) {
+                let next = std.text.next_grapheme_bytes(text, i)
+                col += cell_width(text.view_of()[i..next], col, e.tab)
+                i = next
+                n += 1
+            }
+            if n == 0 { let next = std.text.next_grapheme_bytes(text, i); col += cell_width(text.view_of()[i..next], col, e.tab); i = next; continue }
+            if n < 2 || from_col < e.left || from_col + 2 > e.left + wide { continue }
+            let x = Labelled { from: start + from, to: start + i, line, col: from_col }
+            if x.from > at { after.push(x) } else if x.to <= at { before.push(x) }
+        }
+    }
+    let out: Vec<Labelled> = []
+    for k in 0..std.num.max(before.len(), after.len()) {
+        if k < after.len() { out.push(after[k]) }
+        if k < before.len() { out.push(before[before.len() - 1 - k]) }
+    }
+    out.truncate(26 * 26)
+    out
+}
+
+/// Starts waiting for the letters of a word.
+fn Editor.label_words(mut e: Editor, extends: bool) {
+    e.labels = Labels { words: e.words_shown(), extends }
+    if e.labels.words.len() > 0 { e.wait = .Label } else { e.say("there are no words to go to") }
+}
+
+/// Takes one of the two letters.
+fn Editor.label_key(mut e: Editor, typed: str) {
+    let c = if typed.len() == 1 { typed.byte(0) } else { 0 }
+    if c < 'a' || c > 'z' { e.labels = Labels {}; return }
+    let n = (c - 'a').to_u64()
+    let .Some(first) = e.labels.first else {
+        // Nothing has that letter.
+        if n * 26 >= e.labels.words.len() { e.labels = Labels {}; return }
+        e.labels.first = .Some(n)
+        e.wait = .Label
+        return
+    }
+    let labels = std.mem.replace(mut e.labels, Labels {})
+    if first * 26 + n >= labels.words.len() { return }
+    let x = labels.words[first * 26 + n]
+    let was = e.selection.main()
+    let to = if !labels.extends { Range.new(x.from, x.to) } else if x.from > was.cursor(e.store, e.root) { Range.new(was.from(), x.to) } else { Range.new(was.to(), x.from) }
+    let _ = e.save_jump()
+    e.select([to], 0)
+}
+
+/// Draws the letters over the words. Once the first is typed, only words whose letters start with it keep theirs.
+pub fn draw_labels(mut g: terminal.Grid, e: Editor, theme: Theme) {
+    if e.wait != .Label { return }
+    let look = terminal.style_full(theme.special, theme.text.bg, terminal.ATTR_BOLD)
+    let gutter = e.gutter()
+    for i in 0..e.labels.words.len() {
+        let x = e.labels.words[i]
+        if x.line < e.top || x.col < e.left || x.line - e.top + 1 >= g.rows || (e.labels.first is .Some(n) && n != i / 26) { continue }
+        let (row, col) = (x.line - e.top, gutter + x.col - e.left)
+        let text = ""
+        text.push_char(std.text.Char(label_letter(i / 26).to_u32()))
+        text.push_char(std.text.Char(label_letter(i % 26).to_u32()))
+        if col + 2 <= g.cols { let _ = terminal.put_str(mut g, col, row, text, look) }
+    }
+}
