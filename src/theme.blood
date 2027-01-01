@@ -17,6 +17,8 @@ pub struct Theme {
     pub special: terminal.Color
     /// Behind what is selected.
     pub selected: terminal.Color
+    /// Columns that are marked.
+    pub ruler: terminal.Color
     /// A cursor besides the main one, which the terminal draws.
     pub cursor: terminal.Style
     pub bar: terminal.Style
@@ -50,6 +52,7 @@ pub fn forest() -> Theme {
         attribute: terminal.hex_color(0xDCCB9B)
         special: terminal.hex_color(0xE88B8B)
         selected: terminal.hex_color(0x1F4134)
+        ruler: bar
         cursor: terminal.style_fg_bg(back, mint)
         bar: terminal.style_fg_bg(terminal.hex_color(0xB4C4B9), bar)
         error: terminal.style_full(terminal.hex_color(0xF0927F), bar, terminal.ATTR_BOLD)
@@ -76,6 +79,7 @@ pub fn sixteen() -> Theme {
         attribute: terminal.ansi(13)
         special: terminal.ansi(1)
         selected: terminal.ansi(8)
+        ruler: terminal.ansi(0)
         cursor: bar
         bar
         error: terminal.style_full(terminal.ansi(1), .Default, terminal.attr_with(terminal.ATTR_REVERSE, terminal.ATTR_BOLD))

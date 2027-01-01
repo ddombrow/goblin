@@ -1,0 +1,61 @@
+/// What's done to a text as it's saved: blanks at the ends of lines go, and the last line gets its end.
+namespace goblin
+
+/// What the settings say about saving, as only the file in front has those.
+@derive(Copy, Eq, Show)
+pub struct Tidying { pub trims: bool = false, pub cuts_end: bool = false, pub ends_line: bool = true, pub by_project: bool = true }
+
+pub fn Settings.tidying(s: Settings) -> Tidying { Tidying { trims: s.trim_trailing_whitespace, cuts_end: s.trim_final_newlines, ends_line: s.insert_final_newline, by_project: s.editor_config } }
+
+/// The edits that make the text as it's to be saved, each list for the text after the one before, and that text. Nothing is
+/// changed yet, as it may not be possible to save it. `own` is what the project says, which comes first, as in Helix.
+pub fn Editor.tidied(mut e: Editor, how: Tidying, own: ProjectStyle) -> (Vec<Vec<Edit>>, Vec<u8>) {
+    let (trims, ends_line, crlf) = (how.trims, how.ends_line, e.crlf)
+    if how.by_project {
+        trims = own.trims ?? trims
+        ends_line = own.ends_line ?? ends_line
+        if own.crlf is .Some(is) && e.store.lines(e.root) < 2 { crlf = is }
+    }
+    let out: Vec<Vec<Edit>> = []
+    let root = e.root
+    if trims {
+        let edits = blanks_at_ends(e.store.slice(root, 0, e.store.len(root)))
+        if edits.len() > 0 { root = e.store.edit(root, edits); out.push(move edits) }
+    }
+    if how.cuts_end {
+        let len = e.store.len(root)
+        // Up to where the first of the ends goes, which stays.
+        let (from, first) = (len, len)
+        while from > 0 && e.store.byte(root, from - 1) == '\n' { first = from; from -= if from > 1 && e.store.byte(root, from - 2) == '\r' { 2 } else { 1 } }
+        if first < len { let edits: Vec<Edit> = [Edit { from: first, to: len, text: [] }]; root = e.store.edit(root, edits); out.push(move edits) }
+    }
+    let len = e.store.len(root)
+    if ends_line && len > 0 && e.store.byte(root, len - 1) != '\n' {
+        let edits: Vec<Edit> = [Edit { from: len, to: len, text: std.bytes.of_str(if crlf { "\r\n" } else { "\n" }) }]
+        root = e.store.edit(root, edits)
+        out.push(move edits)
+    }
+    let text = e.store.slice(root, 0, e.store.len(root))
+    (out, text)
+}
+
+/// Makes those edits, as one step to undo. Unlike in Helix this is after formatting, so it also holds for what that made.
+pub fn Editor.take_tidied(mut e: Editor, all: Vec<Vec<Edit>>) {
+    e.commit()
+    for edits in all { e.apply(edits, .None) }
+    e.commit()
+}
+
+priv fn blanks_at_ends(b: [u8]) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    // Where the blanks begin that there's nothing after yet.
+    let from = 0u64
+    for i in 0..b.len() + 1 {
+        if i == b.len() || b[i] == '\n' {
+            let to = if i < b.len() && i > from && b[i - 1] == '\r' { i - 1 } else { i }
+            if from < to { out.push(Edit { from, to, text: [] }) }
+            from = i + 1
+        } else if b[i] != ' ' && b[i] != '\t' && b[i] != '\r' && b[i] != 0x0B && b[i] != 0x0C { from = i + 1 }
+    }
+    out
+}

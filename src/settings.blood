@@ -20,7 +20,7 @@ pub enum Bound { Menu, Steps { steps: Vec<Step> } }
 pub struct Keys { priv bound: Map<str, Bound> = Map.new<str, Bound>() }
 
 /// What the settings say about a language.
-pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub auto_format: Option<bool> = .None, pub auto_pairs: Option<Pairing> = .None, pub keys: Keys = Keys {} }
+pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub auto_format: Option<bool> = .None, pub auto_pairs: Option<Pairing> = .None, pub rulers: Option<Vec<u64>> = .None, pub keys: Keys = Keys {} }
 
 pub struct Settings {
     /// Where they were read from.
@@ -48,6 +48,17 @@ pub struct Settings {
     pub auto_format: bool = false
     /// Brackets and quotes that are typed in twos.
     pub auto_pairs: Option<Pairing> = .None
+    /// Whether line numbers count from the line you're on, but for when you type.
+    pub relative_numbers: bool = false
+    /// How many lines and columns to keep on screen around the cursor.
+    pub scrolloff: u64 = 5
+    /// The columns to mark, counting from 1.
+    pub rulers: Vec<u64> = []
+    /// What's done when a file is saved, and whether the project's `.editorconfig` is used, for that and for indentation.
+    pub trim_trailing_whitespace: bool = false
+    pub trim_final_newlines: bool = false
+    pub insert_final_newline: bool = true
+    pub editor_config: bool = true
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -90,6 +101,16 @@ fn read_more(mut s: Settings, text: str) {
                 "auto-signature-help" => if x.value is .Bool { v } { s.auto_signature_help = v } else { s.problems.push("auto-signature-help: it has to be true or false") }
                 "display-signature-help-docs" => if x.value is .Bool { v } { s.display_signature_help_docs = v } else { s.problems.push("display-signature-help-docs: it has to be true or false") }
                 "auto-format" => if x.value is .Bool { v } { s.auto_format = v } else { s.problems.push("auto-format: it has to be true or false") }
+                "line-number" => match x.value {
+                    .Str { v } if v == "relative" || v == "absolute" => s.relative_numbers = v == "relative"
+                    _ => s.problems.push("line-number: it has to be \"absolute\" or \"relative\"")
+                }
+                "scrolloff" => if x.value is .Int { v } && v >= 0 && v <= 1000 { s.scrolloff = v.to_u64() } else { s.problems.push("scrolloff: it has to be a number from 0 to 1000") }
+                "rulers" => s.rulers = read_rulers("rulers", x.value, mut s.problems) ?? []
+                "trim-trailing-whitespace" => if x.value is .Bool { v } { s.trim_trailing_whitespace = v } else { s.problems.push("trim-trailing-whitespace: it has to be true or false") }
+                "trim-final-newlines" => if x.value is .Bool { v } { s.trim_final_newlines = v } else { s.problems.push("trim-final-newlines: it has to be true or false") }
+                "insert-final-newline" => if x.value is .Bool { v } { s.insert_final_newline = v } else { s.problems.push("insert-final-newline: it has to be true or false") }
+                "editor-config" => if x.value is .Bool { v } { s.editor_config = v } else { s.problems.push("editor-config: it has to be true or false") }
                 "auto-pairs" => s.auto_pairs = read_twins("auto-pairs", x.value, mut s.problems)
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
@@ -99,6 +120,22 @@ fn read_more(mut s: Settings, text: str) {
             }
         }
     }
+}
+
+/// A list of columns.
+priv fn read_rulers(place: str, value: toml.Value, mut problems: Vec<str>) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    let good = false
+    if value is .Array { items } { good = true; for x in items { if x is .Int { v } && v > 0 && v <= 10000 { out.push(v.to_u64()) } else { good = false } } }
+    if good { .Some(move out) } else { problems.push("$place: it has to be a list of columns, such as [80, 100]"); .None }
+}
+
+/// The columns to mark in this file.
+pub fn Editor.rulers(e: Editor) -> Vec<u64> {
+    if e.settings.rulers.len() == 0 && !e.settings.languages.any({ l => l.rulers is .Some(_) }) { return [] }
+    let name = e.language()
+    for l in e.settings.languages { if l.name == name && l.rulers is .Some(all) { return all.clone() } }
+    e.settings.rulers.clone()
 }
 
 priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> Customised {
@@ -129,6 +166,7 @@ priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> C
                 if good && (command.len() == 0 || command[0] != "") { out.server = .Some(move command) } else { problems.push("$place.server: it has to be a language server and its arguments, such as [\"gopls\"]") }
             }
             "auto-format" => if x.value is .Bool { v } { out.auto_format = .Some(v) } else { problems.push("$place.auto-format: it has to be true or false") }
+            "rulers" => out.rulers = read_rulers("$place.rulers", x.value, mut problems)
             "auto-pairs" => out.auto_pairs = read_twins("$place.auto-pairs", x.value, mut problems)
             // Helix has both names.
             "comment-token" | "comment-tokens" => {
@@ -305,7 +343,7 @@ pub fn Editor.ending_for(e: Editor, endings: Vec<str>) -> Option<str> {
     .None
 }
 
-/// Sets what goes by the language. Indentation goes by the text if that has any.
+/// Sets what goes by the language. Indentation goes by the project's `.editorconfig`, or else by the text if that has any.
 pub fn Editor.fit_language(mut e: Editor) {
     let name = e.language()
     let known = language_named(name) ?? Language { name: move name, indent: "\t", tab: 4 }
@@ -314,8 +352,11 @@ pub fn Editor.fit_language(mut e: Editor) {
         if l.indent != "" { known.indent = l.indent.clone() }
         if l.tab > 0 { known.tab = l.tab }
     }
-    e.tab = known.tab
-    e.indent = detect_indent(e.store.slice(e.root, 0, std.num.min(e.store.len(e.root), 200000))) ?? known.indent
+    let own = if e.settings.editor_config { e.project.clone() } else { ProjectStyle {} }
+    // Helix also has new lines end so in a text that has other ends, which leaves it with both.
+    if own.crlf is .Some(is) && e.store.lines(e.root) < 2 { e.crlf = is }
+    e.tab = own.tab ?? known.tab
+    e.indent = own.indent ?? detect_indent(e.store.slice(e.root, 0, std.num.min(e.store.len(e.root), 200000))) ?? known.indent
 }
 
 /// What comments look like in the open file.

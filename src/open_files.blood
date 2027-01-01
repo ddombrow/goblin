@@ -248,20 +248,21 @@ pub fn Files.may_quit(mut f: Files, mut e: Editor, mut d: Disk) -> bool needs { 
 /// Saves every file that needs it. Those without a name can't be. If one wasn't it's shown, as what
 /// there's to do about it is for the file in front. True if all were.
 pub fn Files.save_all(mut f: Files, mut e: Editor, mut d: Disk, force: bool) -> bool needs { std.sys.Fs } {
+    let how = e.settings.tidying()
     let saved = 0u64
     let trouble = ""
     let failed = e.file
     for x in f.unsaved(e) {
         let (is_fine, said) = if f.index_of(x) is .Some(i) {
             let path = f.others[i].e.path.clone()
-            let ok = save_file(mut f.others[i].e, mut f.others[i].d, path, force)
+            let ok = save_file(mut f.others[i].e, mut f.others[i].d, path, force, how)
             let said = f.others[i].e.status.clone()
             f.others[i].e.status = ""
             f.others[i].e.is_error = false
             (ok, move said)
         } else {
             let path = e.path.clone()
-            let ok = save_file(mut e, mut d, path, force)
+            let ok = save_file(mut e, mut d, path, force, how)
             (ok, e.status.clone())
         }
         if is_fine { saved += 1 } else if trouble == "" { trouble = said; failed = x }

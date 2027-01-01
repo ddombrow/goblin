@@ -1,0 +1,247 @@
+/// `.editorconfig`: how a project wants its files indented and saved. It's only ever that, as goblin doesn't take settings from a
+/// project that could do any harm.
+namespace goblin
+
+/// What the files say about one file, as far as they do. goblin knows nothing of their other settings, such as `charset`.
+@derive(Eq, Show)
+pub struct ProjectStyle { pub indent: Option<str> = .None, pub tab: Option<u64> = .None, pub crlf: Option<bool> = .None, pub trims: Option<bool> = .None, pub ends_line: Option<bool> = .None }
+
+priv const LARGEST: u64 = 1048576
+/// How many steps a pattern may take. It comes from the project, and could be made to take forever.
+priv const PATIENCE: u64 = 100000
+/// And how long it may be, which is as long as the format asks for.
+priv const LONGEST_GLOB: u64 = 1024
+
+/// What holds for `path`, from the files in its folder and those above, the nearer ones first, up to one that says `root = true`.
+pub fn style_of(path: str) -> ProjectStyle needs { std.sys.Fs } {
+    if path == "" { return ProjectStyle {} }
+    let full = full_path(path)
+    let files: Vec<(str, str)> = []
+    let dir = full.clone()
+    while dir.starts_with("/") {
+        dir = dir[0..dir.rfind("/") ?? 0].clone()
+        let raw = std.sys.Fs.read_regular_bounded("$dir/.editorconfig", LARGEST) catch { std.sys.IoError { .. } => { if dir == "" { break }; continue } }
+        let text = lossy(raw.into_vec())
+        let is_root = says_root(text)
+        files.push((dir.clone(), text))
+        if is_root || dir == "" { break }
+    }
+    let found: Vec<(str, str)> = []
+    for i in 0..files.len() {
+        let (dir, text) = files[files.len() - 1 - i]
+        for x in pairs_for(text, full[dir.len() + 1..full.len()]) { found.push(x.clone()) }
+    }
+    as_style(found)
+}
+
+/// A line without blanks around it, or nothing if it's a comment.
+priv fn plain(line: str) -> str {
+    let out = line.trim().clone()
+    if out.starts_with("#") || out.starts_with(";") { "" } else { out }
+}
+
+/// The two sides of `key = value`, in small letters.
+priv fn pair_in(line: str) -> Option<(str, str)> {
+    let at = line.find("=") ?? return .None
+    .Some((line[0..at].trim().lower(), line[at + 1..line.len()].trim().lower()))
+}
+
+priv fn without_mark(text: str) -> str { if text.starts_with("\u{FEFF}") { text[3..text.len()].clone() } else { text.clone() } }
+
+priv fn says_root(text: str) -> bool {
+    let out = false
+    for raw in without_mark(text).split("\n") {
+        let line = plain(raw)
+        if line.starts_with("[") { break }
+        if pair_in(line) is .Some((key, value)) && key == "root" { out = value == "true" }
+    }
+    out
+}
+
+/// What the sections that `name` fits in say, the later ones last. `name` starts from the folder of the file.
+fn pairs_for(text: str, name: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let fits = false
+    for raw in without_mark(text).split("\n") {
+        let line = plain(raw)
+        if line.starts_with("[") && line.ends_with("]") { fits = fits_glob(line[1..line.len() - 1], name); continue }
+        if fits && pair_in(line) is .Some(x) { out.push(x) }
+    }
+    out
+}
+
+fn as_style(pairs: Vec<(str, str)>) -> ProjectStyle {
+    let (style, size, tab) = ("", "", "")
+    let out = ProjectStyle {}
+    for (key, value) in pairs {
+        // `unset` is no value any of these has.
+        match key {
+            "indent_style" => style = value.clone()
+            "indent_size" => size = value.clone()
+            "tab_width" => tab = value.clone()
+            // Files with lone carriage returns are long gone.
+            "end_of_line" => out.crlf = if value == "crlf" { .Some(true) } else if value == "lf" { .Some(false) } else { .None }
+            "trim_trailing_whitespace" => out.trims = as_bool(value)
+            "insert_final_newline" => out.ends_line = as_bool(value)
+            _ => {}
+        }
+    }
+    out.tab = if as_width(tab) is .Some(n) { .Some(n) } else { as_width(size) }
+    // As in Helix, `indent_size` alone isn't enough to know what to indent with.
+    if style == "tab" { out.indent = .Some("\t") }
+    if style == "space" { out.indent = .Some(" ".repeat(as_width(size) ?? (if size == "tab" { out.tab ?? 4 } else { 4 }))) }
+    out
+}
+
+priv fn as_bool(value: str) -> Option<bool> { if value == "true" { .Some(true) } else if value == "false" { .Some(false) } else { .None } }
+
+/// As much as the settings take.
+priv fn as_width(value: str) -> Option<u64> {
+    let n = std.num.parse_u64(value) catch { _ => return .None }
+    if n == 0 { .None } else { .Some(std.num.min(n, 16)) }
+}
+
+/// Whether `name` is one that `pattern` is for. Without a `/` in it that goes by the last part of the name.
+pub fn fits_glob(pattern: str, name: str) -> bool {
+    if pattern.len() > LONGEST_GLOB { return false }
+    let p = std.bytes.of_str(pattern)
+    let n = std.bytes.of_str(if has_slash(p) { name } else { file_name(name) })
+    let steps = PATIENCE
+    if p.len() > 0 && p[0] == '/' { let _ = p.remove(0) catch { _ => return false } }
+    fits_from(p, 0, n, 0, mut steps)
+}
+
+/// Whether there's a `/` outside `[…]`.
+priv fn has_slash(p: [u8]) -> bool {
+    let i = 0u64
+    while i < p.len() {
+        if p[i] == '/' { return true }
+        if p[i] == '\\' { i += 2; continue }
+        if p[i] == '[' { if end_of_set(p, i) is .Some(end) { i = end } }
+        i += 1
+    }
+    false
+}
+
+/// Where the `]` of the `[` at `at` is.
+priv fn end_of_set(p: [u8], at: u64) -> Option<u64> {
+    let i = at + 1
+    if i < p.len() && p[i] == '!' { i += 1 }
+    // Right at the start it's one of the characters.
+    if i < p.len() && p[i] == ']' { i += 1 }
+    while i < p.len() && p[i] != ']' { i += if p[i] == '\\' { 2 } else { 1 } }
+    if i < p.len() { .Some(i) } else { .None }
+}
+
+/// Whether `p` from `i` on fits all of `n` from `j` on.
+priv fn fits_from(p: [u8], i: u64, n: [u8], j: u64, mut steps: u64) -> bool {
+    let (a, b) = (i, j)
+    while a < p.len() {
+        if steps == 0 { return false }
+        steps -= 1
+        match p[a] {
+            '*' => {
+                let deep = a + 1 < p.len() && p[a + 1] == '*'
+                let rest = a + if deep { 2 } else { 1 }
+                // Between two slashes it can also be for nothing, and one of them.
+                if deep && rest < p.len() && p[rest] == '/' && (a == 0 || p[a - 1] == '/') && fits_from(p, rest + 1, n, b, mut steps) { return true }
+                while true {
+                    if fits_from(p, rest, n, b, mut steps) { return true }
+                    if b >= n.len() || (!deep && n[b] == '/') || steps == 0 { return false }
+                    b += decode(n[b..n.len()]).len
+                }
+            }
+            '?' => {
+                if b >= n.len() || n[b] == '/' { return false }
+                b += decode(n[b..n.len()]).len
+                a += 1
+                continue
+            }
+            '[' => if end_of_set(p, a) is .Some(end) {
+                if b >= n.len() || n[b] == '/' { return false }
+                let c = decode(n[b..n.len()])
+                if !is_in_set(p[a + 1..end], c.code) { return false }
+                b += c.len
+                a = end + 1
+                continue
+            }
+            '{' => if choices_at(p, a) is .Some((choices, end)) {
+                let rest = p[end + 1..p.len()]
+                if choices.len() == 1 {
+                    // For one thing in braces they're only characters, but for two numbers.
+                    let .Some((low, high)) = numbers_in(choices[0]) else {
+                        let whole = std.bytes.of_str("\\{")
+                        for c in choices[0] { whole.push(c) }
+                        for c in std.bytes.of_str("\\}") { whole.push(c) }
+                        for c in rest { whole.push(c) }
+                        steps -= std.num.min(steps, whole.len() / 8)
+                        return fits_from(whole, 0, n, b, mut steps)
+                    }
+                    let to = b
+                    if to < n.len() && n[to] == '-' { to += 1 }
+                    // What's after it may start with digits too.
+                    while to < n.len() && n[to] >= '0' && n[to] <= '9' {
+                        to += 1
+                        let x = std.num.parse_i64(lossy(n[b..to])) catch { _ => return false }
+                        if x >= low && x <= high && fits_from(p, end + 1, n, to, mut steps) { return true }
+                    }
+                    return false
+                }
+                for x in choices {
+                    let whole = x.clone()
+                    for c in rest { whole.push(c) }
+                    // Writing it out takes time too.
+                    steps -= std.num.min(steps, whole.len() / 8)
+                    if fits_from(whole, 0, n, b, mut steps) { return true }
+                }
+                return false
+            }
+            '\\' => if a + 1 < p.len() { a += 1 }
+            _ => {}
+        }
+        if b >= n.len() || n[b] != p[a] { return false }
+        a += 1
+        b += 1
+    }
+    b == n.len()
+}
+
+/// Whether `c` is among what's between `[` and `]`.
+priv fn is_in_set(set: [u8], c: u32) -> bool {
+    let (i, found, is_not) = (0u64, false, set.len() > 0 && set[0] == '!')
+    if is_not { i = 1 }
+    while i < set.len() {
+        if set[i] == '\\' && i + 1 < set.len() { i += 1 }
+        let low = decode(set[i..set.len()])
+        i += low.len
+        let high = low.code
+        if i + 1 < set.len() && set[i] == '-' { let x = decode(set[i + 1..set.len()]); high = x.code; i += 1 + x.len }
+        if c >= low.code && c <= high { found = true }
+    }
+    found != is_not
+}
+
+/// What's between the commas of the `{` at `at`, and where its `}` is.
+priv fn choices_at(p: [u8], at: u64) -> Option<(Vec<Vec<u8>>, u64)> {
+    let out: Vec<Vec<u8>> = []
+    let (i, from, depth) = (at + 1, at + 1, 0u64)
+    while i < p.len() {
+        match p[i] {
+            '\\' => i += 1
+            '{' => depth += 1
+            '}' => { if depth == 0 { out.push(p[from..i].to_vec()); return .Some((out, i)) }; depth -= 1 }
+            ',' if depth == 0 => { out.push(p[from..i].to_vec()); from = i + 1 }
+            _ => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The two of `1..20`.
+priv fn numbers_in(text: [u8]) -> Option<(i64, i64)> {
+    let all = lossy(text)
+    let at = all.find("..") ?? return .None
+    let (a, b) = (std.num.parse_i64(all[0..at]) catch { _ => return .None }, std.num.parse_i64(all[at + 2..all.len()]) catch { _ => return .None })
+    .Some((std.num.min(a, b), std.num.max(a, b)))
+}

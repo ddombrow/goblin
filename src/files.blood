@@ -35,6 +35,7 @@ pub fn open_file(path: str) -> (Editor, Disk) needs { std.sys.Fs } fails { std.s
     let bytes: Vec<u8> = if seen is .Some(_) { std.sys.Fs.read(path)? } else { [] }
     let e = Editor.new(bytes)
     e.path = path.clone()
+    e.project = style_of(path)
     let d = Disk { seen, leftover: std.sys.Fs.exists(recovery_path(path))? }
     if d.leftover { e.say("unsaved work from an earlier session: :recover to load it, :recover! to delete it") }
         else if seen is .None { e.say("new file") }
@@ -46,6 +47,7 @@ fn Editor.take_name(mut e: Editor, mut d: Disk, path: str) needs { std.sys.Fs } 
     e.path = path.clone()
     e.changes = Changes {}
     e.chosen_language = .None
+    e.project = style_of(path)
     e.fit_language()
     // The new name may have unsaved work of its own, and the old one's stays with it.
     d.leftover = std.sys.Fs.exists(recovery_path(path)) catch { std.sys.IoError { .. } => false }
@@ -76,14 +78,16 @@ pub fn reload(mut e: Editor, mut d: Disk) -> Result<bool, str> needs { std.sys.F
 }
 
 /// Saves to `path`, which becomes the file being edited. Without `force` it won't replace a file
-/// that something else has changed, or one that isn't the one being edited. True if it saved.
-pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool needs { std.sys.Fs } {
+/// that something else has changed, or one that isn't the one being edited. What `how` and the project ask for is done
+/// to the text only if that works. True if it saved.
+pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool, how: Tidying) -> bool needs { std.sys.Fs } {
     if path == "" { e.complain("no file name; use :w <name>"); return false }
     try {
         let now = seen_now(path)?
         if !force && path != e.path && now is .Some(_) { e.complain("$path already exists; use :w! to replace it"); return false }
         if !force && path == e.path && now != d.seen && now is .Some(_) { e.complain("$path has changed on disk; use :w! to replace it"); return false }
-        let text = e.text()
+        let own = if path == e.path { e.project.clone() } else { style_of(path) }
+        let (edits, text) = e.tidied(how, own)
         let size = text.len()
         if now is .None {
             let fd = std.sys.Fs.open(path, .CreateNew)?
@@ -100,6 +104,7 @@ pub fn save_file(mut e: Editor, mut d: Disk, path: str, force: bool) -> bool nee
                 }
             }
         }
+        e.take_tidied(edits)
         drop_recovery(e, mut d)
         if path != e.path {
             e.take_name(mut d, path)

@@ -213,3 +213,65 @@ test "long lines slide, and zm puts the cursor in the middle" {
     e.keys("<esc>")
     assert e.left == was
 }
+
+test "line numbers from the line you're on" {
+    let e = Editor.new(std.bytes.of_str("a\nb\nc\nd\ne\n"))
+    e.use_settings(read_settings("line-number = 'relative'"))
+    e.keys("2j")
+    let g = terminal.new_grid(20, 7)
+    let numbers = ""
+    for keys in ["", "i", "<esc>v"] {
+        e.keys(keys)
+        e.fit(7)
+        e.fit_columns(20)
+        draw(mut g, e, [], sixteen())
+        for row in 0..5u64 { numbers.push(row_of(g, row).trim()[0..1]) }
+        numbers.push(" ")
+    }
+    assert numbers == "21312 12345 21312 "
+}
+
+test "how close to the edge the cursor gets" {
+    for (setting, down, across) in [("0", 11u64, 31u64), ("2", 13, 33), ("999", 15, 50)] {
+        let e = Editor.new(std.bytes.of_str("${"x".repeat(100)}\n".repeat(60)))
+        e.use_settings(read_settings("scrolloff = $setting"))
+        e.keys("20j")
+        e.fit(11)
+        e.keys("30l")
+        e.fit_columns(25)
+        // The cursor is on line 20 from 0, with so many lines below it on a screen of ten.
+        assert e.top == down && e.left + e.width >= 31 && e.main_column() == 30
+        assert e.margin() == if setting == "999" { 4 } else { down - 11 }
+    }
+}
+
+test "marked columns" {
+    let e = Editor.new(std.bytes.of_str("abcdef\n\tx\n漢字\n"))
+    e.use_settings(read_settings("rulers = [3, 6, 500]\n[language.c]\nrulers = []\n"))
+    let g = terminal.new_grid(20, 7)
+    let marked = ""
+    e.keys("ge")
+    e.fit(7)
+    e.fit_columns(20)
+    draw(mut g, e, [], forest())
+    // Beside the numbers, also where there's no text.
+    for row in 0..6u64 { for x in 0..8u64 { marked.push(if terminal.cell_style(g, 5 + x, row).bg == forest().ruler { "#" } else { "." }) }; marked.push(" ") }
+    assert marked == "..#..#.. ..#..#.. ..##.#.. ..#..#.. ..#..#.. ..#..#.. "
+    assert row_of(g, 0).contains("abcdef") && row_of(g, 2).contains("漢字")
+    // Scrolled sideways, they go along.
+    e.keys("gg")
+    e.left = 2
+    draw(mut g, e, [], forest())
+    assert terminal.cell_style(g, 5, 1).bg == forest().ruler && terminal.cell_style(g, 8, 1).bg == forest().ruler
+    // What's selected stays so, and a language can have its own.
+    e.left = 0
+    e.keys("%")
+    draw(mut g, e, [], forest())
+    assert terminal.cell_style(g, 7, 0).bg == forest().selected
+    e.keys(":lang c<ret>")
+    assert e.rulers().len() == 0
+}
+
+test "what's wrong in these settings" {
+    for bad in ["line-number = 3", "line-number = 'x'", "scrolloff = -1", "rulers = 80", "rulers = [0]", "rulers = ['a']", "trim-trailing-whitespace = 1", "trim-final-newlines = 'x'", "insert-final-newline = 0", "editor-config = []", "[language.c]\nrulers = 3"] { assert read_settings(bad).problems.len() == 1 }
+}

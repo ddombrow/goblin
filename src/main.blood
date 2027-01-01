@@ -270,7 +270,8 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
         match r {
             .Save { path, force } => {
                 if path != e.path && files.with_path(path) is .Some(_) { e.complain("$path is open too; close it first, with :bc $path"); return true }
-                if !save_file(mut e, mut d, path, force) { return true }
+                let how = e.settings.tidying()
+                if !save_file(mut e, mut d, path, force, how) { return true }
             }
             .SaveAll { force } => if !files.save_all(mut e, mut d, force) { return true }
             .Quit { force } => return !force && !files.may_quit(mut e, mut d)
@@ -298,6 +299,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .ReadSettings => {
                 let path = e.settings.path.clone()
                 e.say("read the settings again")
+                e.project = style_of(e.path)
                 e.use_settings(load_settings(path))
             }
             .OpenSettings => {
