@@ -87,6 +87,10 @@ While you type, a list of what can come next opens after a short pause, or at on
 `Enter` keeps it, and `Ctrl-c` takes it out again. If it needs an import, that's added too. `auto-completion = false` in
 the settings leaves only `Ctrl-x`.
 
+While you type a function's arguments, what it takes is shown above the line, with the one you're at marked. `Alt-n` and `Alt-p`
+go through the ways to call it if there are several. `auto-signature-help = false` turns that off, and then the command
+`signature_help` still shows it if you give it a key.
+
 `space r` renames what the cursor is on, wherever it's used. Files that weren't open are opened for it, and nothing is saved
 until you say so, with `:wa`. Undoing is for each file by itself. If some of it can't be done, nothing is.
 
@@ -222,6 +226,8 @@ is wrong, goblin says what and uses the rest. goblin never reads settings from a
 theme = "forest"
 continue-comments = true                            # Enter, `o` and `O` in a comment start another
 auto-completion = true                              # offer completions while you type, if there's a language server
+auto-signature-help = true                          # show what a function takes while you type its arguments
+display-signature-help-docs = true                  # and what's said about it
 auto-format = false                                 # format files when they're saved, if the language server can
 
 [keys.normal]

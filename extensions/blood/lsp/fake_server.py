@@ -11,7 +11,8 @@ are those after `func` and `type`, and a `func` with blanks before it is in the 
 files of the project once the first is open.
 
 It offers to mend each `bad` that it's told is at the place, to put a word in capitals everywhere, and for `swap` and `odd`
-to run commands, of which it has only some.
+to run commands, of which it has only some. What a function takes is what's in brackets after `func NAME`, once for each
+of those, and the one with as many arguments is the likeliest.
 
 It keeps its own text from the changes it's told, and writes that to --dump, where it has to be what the editor has. Which
 files are open is in --dump with `.open` after it, and which were saved in `.saved`.
@@ -180,7 +181,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "codeActionProvider": not o.no_actions and {"resolveProvider": True}, "executeCommandProvider": {"commands": ["top", "nothing", "refuse", "browse", "tell"]}, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "codeActionProvider": not o.no_actions and {"resolveProvider": True}, "executeCommandProvider": {"commands": ["top", "nothing", "refuse", "browse", "tell"]}, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -243,6 +244,22 @@ while True:
             sys.exit(1)
         found = [x for u in dict(texts(next(iter(docs)))) for x in flat(u) if p["query"] in x["name"] and (p["query"] or not o.flat)]
         send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -1, "message": "no"}} if p["query"] == "fail" else {"jsonrpc": "2.0", "id": m["id"], "result": found})
+    elif method == "textDocument/signatureHelp":
+        uri = p["textDocument"]["uri"]
+        before = docs[uri][:offset(docs[uri], p["position"])].split("\n")[-1]
+        call, ways = re.search(r"(?<!func )\b(\w+)\(([^()]*)$", before), []
+        for _, text in dict(texts(uri)).items() if call else []:
+            for at in re.finditer(rf"func {call[1]}\(([^()]*)\)", text):
+                params, start, out = at[1].split(", "), len(f"func {call[1]}("), []
+                for x in params:
+                    units = [len(at[0][:k].encode("utf-16-le")) // 2 for k in (start, start + len(x))]
+                    out.append({"label": units if o.utf16 else x})
+                    start += len(x) + 2
+                ways.append({"label": at[0], "parameters": out, "documentation": {"kind": "plaintext", "value": f"Does {call[1]}."}})
+        time.sleep(o.slow)
+        nth = call[2].count(",") if call else 0
+        fits = [n for n, x in enumerate(ways) if len(x["parameters"]) > nth]
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"signatures": ways, "activeSignature": fits[0] if fits else 0, "activeParameter": nth} if ways else None})
     elif method == "textDocument/codeAction":
         uri, r = p["textDocument"]["uri"], p["range"]
         word, out = word_at(uri, r["start"]), []

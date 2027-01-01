@@ -1,0 +1,173 @@
+/// Help with a function's arguments: what it takes, above the line while you type them, with the one you're at marked. The
+/// language server is asked when you start inserting, after a `(` and the like, and then after each change for as long as it
+/// has something to say. As in Helix, except that the box is never so high that it covers most of the screen.
+namespace goblin
+
+/// How long to wait for another letter before asking, as in Helix.
+priv const HELP_PAUSE_NS: u64 = 120000000
+priv const MOST_HELP_ROWS: u64 = 12
+
+/// How a function can be called. The argument you're at is from one byte of `label` up to another, and nowhere if they're the
+/// same.
+pub struct Signature { pub label: str, pub from: u64, pub to: u64, pub text: str }
+
+/// What's shown: all the ways to call it, which of them, and which the server meant. It stays where it was at first, for as long
+/// as you're on that line.
+pub struct Signatures { pub all: Vec<Signature>, pub at: u64, meant: u64, line: u64, col: u64 }
+
+pub struct Helping {
+    /// What the server for this file wants to be asked after, if there is one that helps.
+    pub triggers: Option<Vec<str>> = .None
+    /// When to ask, and the number of the last question until it's answered. `by_hand` is whether you asked for it.
+    pub wanted: Option<u64> = .None
+    asked: Option<u64> = .None
+    by_hand: bool = false
+    pub shown: Option<Signatures> = .None
+}
+
+pub fn Editor.end_help(mut e: Editor) {
+    e.helping.wanted = .None
+    e.helping.asked = .None
+    e.helping.by_hand = false
+    e.helping.shown = .None
+}
+
+/// For `signature_help`, which like in Helix has no key until you give it one.
+pub fn Editor.ask_for_help(mut e: Editor) {
+    if e.is_playing() { return }
+    if e.helping.triggers is .None { e.complain("there's no language server that helps with arguments here"); return }
+    e.helping.wanted = .Some(0)
+    e.helping.by_hand = true
+}
+
+/// Goes to another way to call it. False if the key isn't for that.
+pub fn Editor.help_key(mut e: Editor, k: Key) -> bool {
+    if k.name != "A-n" && k.name != "A-p" { return false }
+    let .Some(s) = std.mem.replace(mut e.helping.shown, .None) else { return false }
+    let n = s.all.len()
+    if n > 1 { s.at = (s.at + if k.name == "A-n" { 1 } else { n - 1 }) % n }
+    e.helping.shown = .Some(move s)
+    n > 1
+}
+
+/// Sees to the help after `x`, with the text and the cursor as they were before it.
+pub fn Editor.after_typing_help(mut e: Editor, x: Input, was_inserting: bool, before: (u32, u64)) {
+    if e.mode != .Insert { if was_inserting { e.end_help() }; return }
+    let .Some(triggers) = e.helping.triggers.clone() else { return }
+    // It may be the start of a longer key.
+    if e.prefix != "" || e.held.len() > 0 || e.is_waiting() { return }
+    let soon = Option<u64>.Some(std.perf.now_ns() + HELP_PAUSE_NS)
+    if !was_inserting { if e.settings.auto_signature_help { e.helping.wanted = soon }; return }
+    let at = e.selection.main().cursor(e.store, e.root)
+    if before == (e.root, at) { return }
+    if e.helping.shown is .Some(_) || e.helping.asked is .Some(_) || e.helping.wanted is .Some(_) { e.helping.wanted = soon; return }
+    if !e.settings.auto_signature_help { return }
+    let is_typed = if x is .Key { key } { key.text != "" } else { false }
+    if !is_typed { return }
+    let end = lossy(e.store.slice(e.root, at - std.num.min(at, 8), at))
+    for t in triggers { if t != "" && end.ends_with(t) { e.helping.wanted = soon; return } }
+}
+
+/// Notes what is about to be asked, as number `id`. Returns where the cursor is, if it's time.
+pub fn Editor.ask_help(mut e: Editor, id: u64) -> Option<u64> {
+    if !(e.helping.wanted is .Some(at) && std.perf.now_ns() >= at) { return .None }
+    e.helping.wanted = .None
+    e.helping.asked = .Some(id)
+    .Some(e.selection.main().cursor(e.store, e.root))
+}
+
+/// Takes the answer to question `id`. `meant` is which of them the server thinks it is.
+pub fn Editor.take_help(mut e: Editor, id: u64, meant: u64, all: Vec<Signature>) {
+    if e.helping.asked != .Some(id) { return }
+    e.helping.asked = .None
+    let by_hand = std.mem.replace(mut e.helping.by_hand, false)
+    let old = std.mem.replace(mut e.helping.shown, .None)
+    if all.len() == 0 { if by_hand { e.say("nothing to say about arguments here") }; return }
+    let (line, col, at) = (e.main_line(), e.main_column(), meant)
+    if old is .Some(s) {
+        if s.line == line { col = std.num.min(s.col, col) }
+        // What you chose stays until the server thinks it's another.
+        if s.meant == meant { at = s.at }
+    }
+    e.helping.shown = .Some(Signatures { all: all.clone(), at: std.num.min(at, all.len() - 1), meant, line, col })
+}
+
+/// The lines for `text`, each from one byte up to another, broken between words where they can be.
+pub fn spans_of(text: str, cols: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    // `space` is after the last blank in this line, and `before` the width up to there.
+    let (start, at, wide, space, before) = (0u64, 0u64, 0u64, 0u64, 0u64)
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let w = cell_width(std.bytes.of_str(text[at..next]), 0, 1)
+        if text.byte(at) == ' ' { space = next; before = wide + w } else if wide + w > cols && at > start {
+            if space > start { out.push((start, space)); start = space; wide -= before } else { out.push((start, at)); start = at; wide = 0 }
+            space = start
+        }
+        wide += w
+        at = next
+    }
+    out.push((start, text.len()))
+    out
+}
+
+/// What a terminal can't show in one place is a blank, so that places in it stay the same.
+priv fn without_controls(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c < 0x20 || c == 0x7F { out.push(" ") } else { out.push_char(c) } }
+    out
+}
+
+/// Draws the help above the line, or under it if there's no room or the list of completions is there.
+pub fn draw_help(mut g: terminal.Grid, e: Editor, theme: Theme) {
+    let .Some(s) = e.helping.shown else { return }
+    let (cols, rows) = (g.cols, g.rows)
+    if cols < 20 || rows < 6 || e.prompt is .Some(_) || e.picker is .Some(_) { return }
+    let x = s.all[s.at]
+    let most = std.num.min(cols, MOST_COLS) - 4
+    let label = without_controls(x.label)
+    let spans = spans_of(label, most)
+    let said: Vec<str> = []
+    if e.settings.display_signature_help_docs && x.text.trim() != "" { said = wrapped(x.text.trim(), most) }
+    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let below = rows - 1 - std.num.min(line + 1, rows - 1)
+    let wanted = std.num.min(spans.len() + 2 + if said.len() > 0 { said.len() + 1 } else { 0 }, MOST_HELP_ROWS)
+    let is_above = wanted <= line || line >= below
+    let list = e.completion_is_below(rows)
+    if list == .Some(!is_above) { is_above = !is_above }
+    let h = std.num.min(wanted, if is_above { line } else { below })
+    // It's no use without what it takes.
+    if h < std.num.min(spans.len(), MOST_HELP_ROWS - 2) + 2 { return }
+    let for_label = std.num.min(spans.len(), h - 2)
+    let for_said = if h >= for_label + 4 { std.num.min(h - for_label - 3, said.len()) } else { 0 }
+    h = for_label + 2 + if for_said > 0 { for_said + 1 } else { 0 }
+    let nth = if s.all.len() > 1 { " ${s.at + 1}/${s.all.len()} " } else { "" }
+    let wide = nth.len()
+    for (a, z) in spans { wide = std.num.max(wide, width_of(label[a..z])) }
+    for i in 0..for_said { wide = std.num.max(wide, width_of(said[i])) }
+    let w = std.num.min(wide, most) + 4
+    let shown_col = if s.line == e.main_line() { std.num.min(s.col, e.main_column()) } else { e.main_column() }
+    let left = std.num.min(e.gutter() + shown_col - std.num.min(e.left, shown_col), cols - w)
+    let top = if is_above { line - h } else { line + 1 }
+    draw_box(mut g, left, top, w, h, theme)
+    for i in 0..for_label {
+        let (a, z) = spans[i]
+        let (from, to) = (std.num.max(a, std.num.min(x.from, z)), std.num.min(z, std.num.max(x.to, a)))
+        let col = left + 2
+        for (p, q, back) in [(a, from, theme.text.bg), (from, to, theme.selected), (to, z, theme.text.bg)] {
+            if p >= q { continue }
+            let room = left + w - 2 - std.num.min(col, left + w - 2)
+            let _ = terminal.put_str_clipped(mut g, col, top + 1 + i, room, label[p..q], terminal.style_fg_bg(theme.text.fg, back))
+            col += width_of(label[p..q])
+        }
+    }
+    if for_said > 0 {
+        let b = terminal.border_glyphs(.Single)
+        for i in left + 1..left + w - 1 { terminal.put_char(mut g, i, top + 1 + for_label, std.text.Char(b.horizontal), theme.hush()) }
+        for i in 0..for_said {
+            let text = if i + 1 == for_said && for_said < said.len() { "…" } else { said[i].clone() }
+            let _ = terminal.put_str_clipped(mut g, left + 2, top + 2 + for_label + i, w - 4, text, theme.text)
+        }
+    }
+    if nth != "" { let _ = terminal.put_str(mut g, left + w - 1 - nth.len(), top + h - 1, nth, theme.hush()) }
+}

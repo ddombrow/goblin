@@ -32,6 +32,9 @@ pub struct Settings {
     pub continue_comments: bool = true
     /// Whether completions are offered without being asked for.
     pub auto_completion: bool = true
+    /// Whether what a function takes is shown while its arguments are typed, and also what's said about it.
+    pub auto_signature_help: bool = true
+    pub display_signature_help_docs: bool = true
     /// Whether files are formatted when they're saved, unless it says otherwise for their language.
     pub auto_format: bool = false
     /// What was wrong. The rest is still used.
@@ -51,6 +54,8 @@ pub fn read_settings(text: str) -> Settings {
                 } else { s.problems.push("theme: it has to be a name in quotes") }
                 "continue-comments" => if x.value is .Bool { v } { s.continue_comments = v } else { s.problems.push("continue-comments: it has to be true or false") }
                 "auto-completion" => if x.value is .Bool { v } { s.auto_completion = v } else { s.problems.push("auto-completion: it has to be true or false") }
+                "auto-signature-help" => if x.value is .Bool { v } { s.auto_signature_help = v } else { s.problems.push("auto-signature-help: it has to be true or false") }
+                "display-signature-help-docs" => if x.value is .Bool { v } { s.display_signature_help_docs = v } else { s.problems.push("display-signature-help-docs: it has to be true or false") }
                 "auto-format" => if x.value is .Bool { v } { s.auto_format = v } else { s.problems.push("auto-format: it has to be true or false") }
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
