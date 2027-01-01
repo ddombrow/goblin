@@ -40,6 +40,10 @@ pub struct Plugin {
     pub problem: str = ""
     /// Whether it's in Goblish. Then the plugin host says what its commands are, before the first command after a change.
     pub is_goblish: bool = false
+    /// The files it imports, and how old they were if they're there. A change in one is a change in the plugin.
+    uses: Vec<(str, Option<i64>)> = []
+    /// What's wrong with it if nothing imports it: that it has no `plugin`.
+    missing: str = ""
     /// Whether the host was lost over reading it, so that it isn't tried again until it changes.
     is_bad: bool = false
     /// The same for what it was asked about its language: `colours` or `parts`.
@@ -243,6 +247,9 @@ pub fn decode_offers(list: Vec<str>, start: u64, mut syntaxes: Vec<str>, mut tre
     out
 }
 
+/// When a file was changed, if it's there.
+fn age_of(path: str) -> Option<i64> needs { std.sys.Fs } { try { .Some(std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns) } catch { std.sys.IoError { .. } => .None } }
+
 /// Asks what is new or has changed in the plugin folders for its commands, and drops what is gone.
 pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let found: Vec<Plugin> = []
@@ -268,6 +275,7 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
             seen.push(stem.clone())
             let known: Option<Plugin> = .None
             for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
+            if known is .Some(p) && p.uses.any({ x => age_of(x.0) != x.1 }) { known = .None; all.forget(path) }
             found.push(known ?? if !in_roc { Plugin { path: path.clone(), modified, commands: [], is_goblish: true } } else { inspect(all.helper, path, modified) })
         }
     }

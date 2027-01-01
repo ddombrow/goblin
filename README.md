@@ -128,6 +128,10 @@ plugin when you open or save it. `goblish check` uses that file too. `goblish ls
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.
 
+A plugin can have several files: `import MyWords` at the top is for `my_words.goblish` next to it, and then
+`MyWords.twice` is what that calls `twice`. Two plugins can import the same one. A file that's only there for others
+needs no `plugin` of its own.
+
 These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
 something needs a plugin: just after the text is on screen in a file goblin has no grammar for, else with the first command.
 It's confined as below, and on Linux can't even start itself again. If it crashes, or a command takes over five seconds,

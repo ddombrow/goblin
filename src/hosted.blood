@@ -109,7 +109,13 @@ pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Proce
             let source = lossy(std.sys.Fs.read(one.0)?)
             all.loaded[i].syntaxes = []
             all.loaded[i].trees = []
-            all.loaded[i].commands = decode_offers(s.ask(["load", one.0.clone(), move source], PLUGIN_TIMEOUT_NS)?, 0, mut all.loaded[i].syntaxes, mut all.loaded[i].trees)?
+            all.loaded[i].uses = []
+            all.loaded[i].missing = ""
+            let input = ["load", one.0.clone(), source.clone()].to_vec()
+            s.add_imports(mut input, one.0[0..one.0.rfind("/") ?? 0].clone(), source, mut all.loaded[i].uses)?
+            let answer = s.ask(input, PLUGIN_TIMEOUT_NS)?
+            if answer.len() == 2 && answer[0] == "none" { all.loaded[i].missing = answer[1].clone() }
+            else { all.loaded[i].commands = decode_offers(answer, 0, mut all.loaded[i].syntaxes, mut all.loaded[i].trees)? }
         } catch {
             PluginFault { why } => all.loaded[i].problem = why.clone()
             HostFault { why, is_over: over } => { all.loaded[i].problem = why.clone(); is_over = over }
@@ -124,6 +130,50 @@ pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Proce
         for h in s.has { if h.0 != one.0 { rest.push(h.clone()) } }
         s.has = move rest
         put_host(mut all, move s)
+    }
+    // A file without a `plugin` is fine if it's there for others to import.
+    for i in 0..all.loaded.len() {
+        let p = all.loaded[i].clone()
+        if p.missing != "" { all.loaded[i].problem = if all.loaded.any({ q => q.path != p.path && q.uses.any({ x => x.0 == p.path }) }) { "" } else { p.missing.clone() } }
+    }
+}
+
+/// Drops what's known from the plugin at `path`, as a file it imports has changed, so that the host gets it again.
+fn Plugins.forget(mut all: Plugins, path: str) needs { std.sys.Process } {
+    if std.mem.replace(mut all.hosted, .None) is .Some(s) {
+        let rest: Vec<(str, i64)> = []
+        for h in s.has { if h.0 != path { rest.push(h.clone()) } }
+        s.has = move rest
+        put_host(mut all, move s)
+    }
+    all.tones_of = ""
+    all.given_of = .None
+}
+
+/// More files than any plugin should need.
+priv const MOST_IMPORTS: u64 = 200
+
+/// Adds the files that a plugin in the folder `dir` imports, and those that they do. They're next to it. The host says which,
+/// so that goblin doesn't have to read what's in them. One that isn't there is left out, and then the plugin is wrong.
+priv fn Sidecar.add_imports(mut s: Sidecar, mut input: Vec<str>, dir: str, source: str, mut uses: Vec<(str, Option<i64>)>) needs { std.sys.Process, std.sys.Fs } fails { HostFault, PluginFault } {
+    let todo = [source.clone()].to_vec()
+    while todo.len() > 0 {
+        let next = todo.pop() catch { NotFound => break }
+        // Most import nothing, and then there's nothing to ask.
+        if !next.contains("import") { continue }
+        for name in s.ask(["imports", move next], PLUGIN_TIMEOUT_NS)? {
+            // Nothing that could leave the folder, or be a hidden file.
+            if name == "" { fail PluginFault { why: "it imports something without a name" } }
+            for i in 0..name.len() { let b = name.byte(i); if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { fail PluginFault { why: "it imports something that's no name" } } }
+            let path = "$dir/${goblish.file_of(name)}"
+            if uses.any({ x => x.0 == path }) { continue }
+            if uses.len() == MOST_IMPORTS { fail PluginFault { why: "it imports more than $MOST_IMPORTS files" } }
+            uses.push((path.clone(), age_of(path)))
+            let text = lossy(std.sys.Fs.read(path) catch { std.sys.IoError { .. } => continue })
+            input.push(name.clone())
+            input.push(text.clone())
+            todo.push(move text)
+        }
     }
 }
 
