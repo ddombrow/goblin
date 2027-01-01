@@ -120,7 +120,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
                 if c.index(path) is .Some(i) { c.note_elsewhere(path, c.entries(i)) }
                 c.files.retain { f => f.path != path }
             }
-            .Started => { c.has_run = true; c.hello() }
+            .Started { snippets } => { c.has_run = true; c.hello(snippets) }
             .Stopped => {
                 c.is_ready = false
                 c.acting = 0
@@ -214,9 +214,9 @@ priv fn Client.forget(mut c: Client, kind: Kind) needs { std.sys.Stdio } {
     c.waiting = move rest
 }
 
-priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
+priv fn Client.hello(mut c: Client, snippets: bool) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"documentHighlight\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true,\"noActiveParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"documentHighlight\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true,\"noActiveParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":$snippets,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 /// What servers call a language that goblin has another name for.
@@ -805,7 +805,8 @@ priv fn Client.offer_all(mut c: Client, ask: u64, all: std.json.Value, is_part: 
         let .Some(x) = all.at_view(i) else { continue }
         let label = text_at(x, "label")
         let name = text_at(x, "filterText")
-        let item = goblin_api.Item { label: label.trim().clone(), kind: kind_of(number_at(x, "kind")), name: if name == "" { label.trim().clone() } else { name }, text: text_at(x, "insertText") }
+        // Helix also takes those of the kind "snippet" for one, whatever the server says of how they're written.
+        let item = goblin_api.Item { label: label.trim().clone(), kind: kind_of(number_at(x, "kind")), name: if name == "" { label.trim().clone() } else { name }, text: text_at(x, "insertText"), is_snippet: number_at(x, "insertTextFormat") == 2 }
         if x.get_view("textEdit") is .Some(edit) {
             item.text = text_at(edit, "newText")
             if edit.get_view("range") is .Some(range) { item.range = .Some(ends_of(range)) }

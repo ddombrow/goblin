@@ -13,7 +13,7 @@ pub enum Event {
     Saved { path: str }
     Close { path: str }
     /// The server, whose command is in the user's settings, runs or doesn't any more.
-    Started
+    Started { snippets: bool }
     Stopped
     /// What the server wrote. It may be any part of a message.
     Bytes { data: Vec<u8> }
@@ -45,7 +45,7 @@ pub struct Problem { pub from: u64, pub to: u64, pub is_error: bool, pub text: s
 
 /// Something to complete with. `text` replaces what's between two places, each a line and a column, or the word if there are none.
 /// `name` is what typed letters are compared with.
-pub struct Item { pub label: str, pub kind: str, pub name: str, pub text: str, pub range: Option<((u64, u64), (u64, u64))> = .None }
+pub struct Item { pub label: str, pub kind: str, pub name: str, pub text: str, pub range: Option<((u64, u64), (u64, u64))> = .None, pub is_snippet: bool = false }
 
 /// What's between two places, each a line and a column, is now `text`.
 pub struct Change { pub from: (u64, u64), pub to: (u64, u64), pub text: str }
@@ -118,7 +118,7 @@ priv fn event_of(m: Vec<Vec<u8>>) -> Option<Event> {
         "change" if m.len() == 5 => .Some(.Change { n: number(text_in(m[1])), from: number(text_in(m[2])), to: number(text_in(m[3])), text: m[4].clone() })
         "saved" if m.len() == 2 => .Some(.Saved { path: text_in(m[1]) })
         "close" if m.len() == 2 => .Some(.Close { path: text_in(m[1]) })
-        "started" => .Some(.Started)
+        "started" => .Some(.Started { snippets: m.len() > 1 && m[1].len() > 0 })
         "stopped" => .Some(.Stopped)
         "bytes" if m.len() == 2 => .Some(.Bytes { data: m[1].clone() })
         "ask" if m.len() == 4 => .Some(.Ask { id: number(text_in(m[1])), name: text_in(m[2]), at: number(text_in(m[3])) })
@@ -257,6 +257,7 @@ pub fn Link.offer(l: Link, id: u64, is_all: bool, in_bytes: bool, items: Vec<Ite
         out.push(b(x.name))
         out.push(b(x.text))
         if x.range is .Some(((a, c), (z, d))) { for n in [a, c, z, d] { out.push(b("$n")) } } else { for _ in 0..4 { out.push([]) } }
+        out.push(b(if x.is_snippet { "1" } else { "" }))
     }
     l.tell(out)
 }

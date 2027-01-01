@@ -44,6 +44,8 @@ pub struct Editor {
     pub popup: Option<Popup> = .None
     pub completing: Completing = Completing {}
     pub helping: Helping = Helping {}
+    /// The snippets being filled in, each inside the one before.
+    pub filling: Vec<Filling> = []
     pub changes: Changes = Changes {}
     /// When something was typed last.
     pub typed_at: u64 = 0
@@ -181,6 +183,7 @@ pub fn Editor.apply(mut e: Editor, edits: Vec<Edit>, select: Option<Vec<Range>>)
     let old = e.root
     e.root = e.store.edit(old, edits)
     e.changed = compose(e.changed, edits)
+    if e.filling.len() > 0 { let moved = shifts(edits); for i in 0..e.filling.len() { e.filling[i].follow(e.store, old, edits, moved) } }
     let primary = e.selection.primary
     let ranges: Vec<Range> = []
     match select {
@@ -256,6 +259,7 @@ fn Editor.go_to_step(mut e: Editor, to: u64) {
     let is_undo = e.at > 0 && e.history[e.at].parent == to
     let chosen = if is_undo { e.history[e.at].before.clone() } else { e.history[to].after.clone() }
     e.at = to
+    e.filling = []
     e.root = e.history[to].root
     e.select(chosen.ranges, chosen.primary)
 }

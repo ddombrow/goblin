@@ -127,6 +127,10 @@ While you type, a list of what can come next opens after a short pause, or at on
 `Enter` keeps it, and `Ctrl-c` takes it out again. If it needs an import, that's added too. `auto-completion = false` in
 the settings leaves only `Ctrl-x`.
 
+Some entries come with places to fill in, such as what a function takes. The first is selected, and what you type replaces what's
+suggested there. `Tab` goes to the next and `Shift-Tab` back, and after the last one, or once you leave insert mode, `Tab` is a
+tab again. `lsp = { snippets = false }` turns these off for servers started after that.
+
 Without a server there's completion too, and with one these are in the same list. After a `/`, the names in that folder are
 offered, which is looked for from the file's own folder, or from `/` or `~/`. After seven letters, or with `Ctrl-x` after any,
 it's the words in your open files that start with the same letter, the nearest first. The settings `path-completion` and
@@ -288,7 +292,7 @@ auto-completion = true                              # offer completions while yo
 path-completion = true                              # names of files among them
 word-completion = { enable = true, trigger-length = 7 }   # and words, after so many letters
 auto-info = true                                    # show what can follow a key such as `space` or `g`
-lsp = { enable = true }                             # start language servers
+lsp = { enable = true, snippets = true }            # start language servers, and let them offer places to fill in
 auto-signature-help = true                          # show what a function takes while you type its arguments
 display-signature-help-docs = true                  # and what's said about it
 line-number = "absolute"                            # or "relative": counted from the line you're on, but for when you type

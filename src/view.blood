@@ -60,6 +60,9 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
     let ruled: Vec<u64> = []
     for x in e.rulers() { if x > left && x - 1 - left < width { ruled.push(x - 1) } }
     let ruler = terminal.style_fg_bg(theme.text.fg, theme.ruler)
+    // The places of a snippet that are still to come, or to go back to.
+    let marked: Vec<(u64, u64)> = []
+    for f in e.filling { for h in f.holes { if h.from < h.to { marked.push((h.from, h.to)) } } }
     for row in 0..e.height {
         let line = e.top + row
         for x in ruled { terminal.put_str(mut g, x0 + gutter + x - left, y0 + row, " ", ruler) }
@@ -88,6 +91,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
                 style.fg = theme.ink(tone)
                 if tone == .Strong { style.attr = terminal.attr_with(style.attr, terminal.ATTR_BOLD) } else if tone == .Emphasis { style.attr = terminal.attr_with(style.attr, terminal.ATTR_ITALIC) }
             }
+            if marked.len() > 0 && marked.any({ m => m.0 <= at && at < m.1 }) { style.bg = theme.ruler }
             let picked = false
             if next_range < e.selection.ranges.len() {
                 let r = e.selection.ranges[next_range]

@@ -1,0 +1,355 @@
+/// Text with places to fill in, which language servers offer to complete with: `print(${1:text})$0`. The first place is selected,
+/// Tab goes to the next one and Shift-Tab back, and typing replaces what was suggested there. It ends at `$0` or with the insert.
+///
+/// As in Helix, of a choice the first is suggested, and variables such as `$TM_FILENAME` and changes by a pattern aren't
+/// worked out. Unlike there, Tab also goes on from a place on an empty line, and Backspace deletes what's suggested.
+namespace goblin
+
+/// More levels inside each other than this are taken for text, and no more than this many bits are looked at, as places that are
+/// repeated inside each other may grow without end.
+priv const MOST_LEVELS: u64 = 32
+priv const MOST_BITS: u64 = 20000
+priv const MOST_MADE: u64 = 1048576
+
+/// A piece of one. What's suggested for a place may have places in it.
+priv enum Bit { Plain { text: str }, Hole { n: u64, inside: Vec<Bit> } }
+
+/// Where place number `n` is, which is the `nth` in the text. Those after it up to `last` are inside it. `copy` says for which cursor.
+@derive(Copy)
+pub struct Hole { n: u64, nth: u64, last: u64, from: u64, to: u64, copy: u64 = 0 }
+
+/// The text for one cursor.
+pub struct Shape { text: Vec<u8>, holes: Vec<Hole> }
+
+/// One that's being filled in: where its copies are, and its places. They follow what happens to the text.
+pub struct Filling {
+    copies: Vec<(u64, u64)>
+    holes: Vec<Hole>
+    /// The numbers in the order you go through them, which of them it's at, and whether what's suggested there is untouched.
+    order: Vec<u64>
+    at: u64 = 0
+    is_fresh: bool = true
+}
+
+/// Reads what servers write.
+priv struct Reader { b: Vec<u8>, i: u64 = 0 }
+
+priv fn Reader.at(r: Reader, i: u64) -> u8 { if i < r.b.len() { r.b[i] } else { 0u8 } }
+
+priv fn is_name_char(c: u8, is_first: bool) -> bool { c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (!is_first && c >= '0' && c <= '9') }
+
+/// The number there, if it's one of a sensible size.
+priv fn Reader.number(mut r: Reader) -> Option<u64> {
+    let (n, from) = (0u64, r.i)
+    while r.i < r.b.len() && r.b[r.i] >= '0' && r.b[r.i] <= '9' && r.i - from < 9 { n = n * 10 + (r.b[r.i] - '0').to_u64(); r.i += 1 }
+    if r.i > from { .Some(n) } else { .None }
+}
+
+/// Reads up to the end, or in something else up to its `}`. One that's never closed ends with the text.
+priv fn Reader.bits(mut r: Reader, level: u64) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    let text: Vec<u8> = []
+    while r.i < r.b.len() {
+        let c = r.b[r.i]
+        if c == '\\' && (r.at(r.i + 1) == '\\' || r.at(r.i + 1) == '$' || r.at(r.i + 1) == '}') { text.push(r.b[r.i + 1]); r.i += 2; continue }
+        if c == '}' && level > 0 { break }
+        if c == '$' && level < MOST_LEVELS {
+            let from = r.i
+            if r.hole(level) is .Some(found) {
+                if text.len() > 0 { out.push(.Plain { text: lossy(text) }); text = [] }
+                for x in found { out.push(x.clone()) }
+                continue
+            }
+            r.i = from
+        }
+        text.push(c)
+        r.i += 1
+    }
+    if text.len() > 0 { out.push(.Plain { text: lossy(text) }) }
+    out
+}
+
+/// What starts at a `$`. `None` if that's just a character.
+priv fn Reader.hole(mut r: Reader, level: u64) -> Option<Vec<Bit>> {
+    r.i += 1
+    let has_braces = r.at(r.i) == '{'
+    if has_braces { r.i += 1 }
+    let n = r.number()
+    let from = r.i
+    if n is .None { while is_name_char(r.at(r.i), r.i == from) { r.i += 1 } }
+    if n is .None && r.i == from { return .None }
+    let inside: Vec<Bit> = []
+    if has_braces {
+        let c = r.at(r.i)
+        if c == ':' {
+            r.i += 1
+            inside = r.bits(level + 1)
+        } else if c == '|' && n is .Some(_) {
+            inside = [Bit.Plain { text: r.first_choice() }].to_vec()
+        } else if c == '/' {
+            r.skip_change()
+        } else if c != '}' { return .None }
+        // The `}`.
+        if r.i < r.b.len() { r.i += 1 }
+    }
+    // A variable isn't known, so there's what to put instead, if anything.
+    .Some(match n { .Some(k) => [Bit.Hole { n: k, inside: move inside }].to_vec(), .None => move inside })
+}
+
+/// The first of a choice, up to the `}` after it.
+priv fn Reader.first_choice(mut r: Reader) -> str {
+    let (out, is_first) = (Vec.new<u8>(), true)
+    r.i += 1
+    while r.i < r.b.len() {
+        let (c, next) = (r.b[r.i], r.at(r.i + 1))
+        if c == '|' && next == '}' { r.i += 1; break }
+        if c == '\\' && (next == '\\' || next == '|' || next == ',') { if is_first { out.push(next) }; r.i += 2; continue }
+        if c == ',' { is_first = false }
+        if is_first { out.push(c) }
+        r.i += 1
+    }
+    lossy(out)
+}
+
+/// Goes past `/pattern/text/options` to the `}` after it. The text may have `${1:/upcase}` in it.
+priv fn Reader.skip_change(mut r: Reader) {
+    let (slashes, depth) = (0u64, 0u64)
+    while r.i < r.b.len() {
+        let c = r.b[r.i]
+        if c == '\\' { r.i += 2; continue }
+        if slashes == 2 && c == '$' && r.at(r.i + 1) == '{' { depth += 1; r.i += 2; continue }
+        if c == '}' && depth > 0 { depth -= 1 } else if c == '}' && slashes >= 3 { return } else if c == '/' && depth == 0 { slashes += 1 }
+        r.i += 1
+    }
+    r.i = std.num.min(r.i, r.b.len())
+}
+
+/// Makes the text for one cursor. `spaces` is how many of its own there are in a row at the start of a line, and `open` the numbers it's in.
+priv struct Maker { first: Map<u64, Vec<Bit>>, indent: str, unit: str, tab: u64, eol: str, text: Vec<u8> = [], holes: Vec<Hole> = [], is_at_start: bool = false, blanks: u64 = 0, spaces: u64 = 0, open: Vec<u64> = [], seen: u64 = 0 }
+
+/// Notes what's suggested for each number: the first that isn't nothing.
+priv fn gather(bits: Vec<Bit>, mut first: Map<u64, Vec<Bit>>) {
+    for x in bits {
+        if x is .Hole { n, inside } {
+            if inside.len() > 0 && first.lookup(n) is .None { first.insert(n, inside.clone()) }
+            gather(inside, mut first)
+        }
+    }
+}
+
+priv fn Maker.is_too_much(m: Maker) -> bool { m.seen > MOST_BITS || m.text.len() > MOST_MADE }
+
+/// Puts in text, with lines after the first indented as the one it's for, in the way the file is.
+priv fn Maker.put(mut m: Maker, text: str) {
+    let b = std.bytes.of_str(text)
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == '\r' && i + 1 < b.len() && b[i + 1] == '\n' { continue }
+        if c == '\n' { m.text.push_bytes(std.bytes.of_str(m.eol)); m.is_at_start = true; m.blanks = 0; m.spaces = 0; continue }
+        if m.is_at_start && m.blanks == 0 && (i == 0 || b[i - 1] == '\n') { m.text.push_bytes(std.bytes.of_str(m.indent)) }
+        if m.is_at_start && c == '\t' { m.text.push_bytes(std.bytes.of_str(m.unit)); m.blanks = 1; m.spaces = 0; continue }
+        m.text.push(c)
+        if !m.is_at_start { continue }
+        if c != ' ' { m.is_at_start = false; continue }
+        m.blanks += 1
+        m.spaces += 1
+        // In a file with tabs so many spaces are one.
+        if m.unit == "\t" && m.spaces == m.tab { m.text.truncate(m.text.len() - m.tab); m.text.push('\t'); m.spaces = 0 }
+    }
+}
+
+/// `is_copy` is inside a number that was there before, of which only the text counts.
+priv fn Maker.make(mut m: Maker, bits: Vec<Bit>, is_copy: bool, level: u64) {
+    for x in bits {
+        m.seen += 1
+        if m.is_too_much() || level > MOST_LEVELS { return }
+        match x {
+            .Plain { text } => m.put(text)
+            .Hole { n, inside } => {
+                // One inside itself has no end.
+                if m.open.contains(n) { continue }
+                // A place on a line of its own is after the indent.
+                if m.is_at_start && m.blanks == 0 { m.text.push_bytes(std.bytes.of_str(m.indent)); m.blanks = 1 }
+                let (nth, from) = (m.holes.len(), m.text.len())
+                let is_known = m.holes.any({ h => h.n == n })
+                if !is_copy { m.holes.push(Hole { n, nth, last: nth, from, to: from }) }
+                let what = (m.first.get(n) ?? []).clone()
+                m.open.push(n)
+                m.make(what, is_copy || is_known || inside.len() == 0, level + 1)
+                m.open.truncate(m.open.len() - 1)
+                if !is_copy { m.holes[nth].to = m.text.len(); m.holes[nth].last = m.holes.len() - 1 }
+            }
+        }
+    }
+}
+
+/// The text of a snippet and its places. `indent` is what the line it's for starts with, and `unit` is one level.
+pub fn shape_of(snippet: str, indent: str, unit: str, tab: u64, eol: str) -> Shape {
+    let r = Reader { b: std.bytes.of_str(snippet) }
+    let bits = r.bits(0)
+    let first = Map.new<u64, Vec<Bit>>()
+    gather(bits, mut first)
+    let m = Maker { first: move first, indent: indent.clone(), unit: unit.clone(), tab: std.num.max(tab, 1), eol: eol.clone() }
+    m.make(bits, false, 0)
+    // It can't be meant, so it's as it came.
+    if m.is_too_much() { return Shape { text: std.bytes.of_str(snippet), holes: [Hole { n: 0, nth: 0, last: 0, from: snippet.len(), to: snippet.len() }].to_vec() } }
+    if !m.holes.any({ h => h.n == 0 }) { let (nth, end) = (m.holes.len(), m.text.len()); m.holes.push(Hole { n: 0, nth, last: nth, from: end, to: end }) }
+    Shape { text: m.text.clone(), holes: m.holes.clone() }
+}
+
+/// Starts filling in `shapes`, which were just put into the text at `places`.
+pub fn Editor.start_filling(mut e: Editor, shapes: Vec<Shape>, places: Vec<u64>) {
+    let (copies, holes, order) = (Vec.new<(u64, u64)>(), Vec.new<Hole>(), Vec.new<u64>())
+    for k in 0..shapes.len() {
+        let (at, before) = (places[k], holes.len())
+        copies.push((at, at + shapes[k].text.len()))
+        for h in shapes[k].holes {
+            holes.push(Hole { n: h.n, nth: h.nth + before, last: h.last + before, from: h.from + at, to: h.to + at, copy: k })
+            if h.n != 0 && !order.contains(h.n) { order.push(h.n) }
+        }
+    }
+    if copies.len() == 0 { return }
+    order.sort()
+    order.push(0)
+    let f = Filling { copies: move copies, holes: move holes, order: move order }
+    e.select_hole(f)
+    if !f.is_done() { e.filling.push(move f) }
+}
+
+/// Whether there's nothing left to do: it's at the last place, and nothing is suggested there.
+priv fn Filling.is_done(f: Filling) -> bool { f.at + 1 == f.order.len() && !f.holes.any({ h => h.n == 0 && h.from < h.to }) }
+
+/// Selects the place it's at, for every cursor. What's suggested is selected from its end, so that the cursor is at the start.
+priv fn Editor.select_hole(mut e: Editor, f: Filling) {
+    let at = e.selection.main().cursor(e.store, e.root)
+    let main = 0u64
+    for k in 0..f.copies.len() { if f.copies[k].0 <= at && at <= f.copies[k].1 { main = k } }
+    let (ranges, primary) = (Vec.new<Range>(), Option<u64>.None)
+    for h in f.holes {
+        if h.n != f.order[f.at] { continue }
+        if h.copy == main && primary is .None { primary = .Some(ranges.len()) }
+        ranges.push(Range.new(h.to, h.from))
+    }
+    if ranges.len() > 0 { e.select(ranges, primary ?? 0) }
+}
+
+/// Has the places follow `edits`, made to the text `old`. What's put in where two of them meet belongs to the one it's at.
+pub fn Filling.follow(mut f: Filling, s: Store, old: u32, edits: Vec<Edit>, moved: Vec<(u64, u64)>) {
+    for k in 0..f.copies.len() { f.copies[k] = (map_position(s, old, edits, moved, f.copies[k].0, false), map_position(s, old, edits, moved, f.copies[k].1, true)) }
+    let here: Vec<Hole> = []
+    for h in f.holes { if h.n == f.order[f.at] { here.push(h) } }
+    for i in 0..f.holes.len() {
+        let h = f.holes[i]
+        let is_around = here.any({ c => h.nth <= c.nth && c.nth <= h.last })
+        let is_pushed = !is_around && here.any({ c => c.nth < h.nth && c.to == h.from })
+        let from = map_position(s, old, edits, moved, h.from, is_pushed)
+        let to = map_position(s, old, edits, moved, h.to, is_around || (is_pushed && h.from == h.to))
+        f.holes[i].from = from
+        f.holes[i].to = std.num.max(from, to)
+    }
+}
+
+/// Stops filling in what the cursors have left, and everything once you no longer insert.
+pub fn Editor.check_filling(mut e: Editor) {
+    if e.mode != .Insert { e.filling = []; return }
+    while e.filling.len() > 0 {
+        let top = e.filling.len() - 1
+        let is_inside = true
+        for r in e.selection.ranges {
+            let at = r.cursor(e.store, e.root)
+            if !e.filling[top].copies.any({ c => c.0 <= at && at <= c.1 }) { is_inside = false; break }
+        }
+        if is_inside { return }
+        e.filling.truncate(top)
+    }
+}
+
+/// Has the snippet take a key. False if it's still to do what it always does.
+pub fn Editor.filling_key(mut e: Editor, k: Key) -> bool {
+    if e.filling.len() == 0 || e.mode != .Insert || e.is_waiting() { return false }
+    if e.held.len() > 0 {
+        // It may still be the start of a longer key, and until then nothing has been typed.
+        if e.bound("${e.prefix} ${k.name}") is .Some(_) { return false }
+        let _ = e.clear_suggested()
+        e.let_go()
+    }
+    if e.prefix != "" || e.bound(k.name) is .Some(_) { return false }
+    if k.name == "tab" || k.name == "S-tab" {
+        let (root, was) = (e.root, e.selection.main().cursor(e.store, e.root))
+        e.end_completion()
+        e.go_to_hole(k.name == "S-tab")
+        e.note_move(root, was)
+        e.status = ""
+        e.is_error = false
+        return true
+    }
+    let cmd = lookup(.Insert, "", k.name)
+    let is_gone = cmd == .DeleteBack || cmd == .DeleteForward
+    (k.text != "" || k.name == "ret" || is_gone) && e.clear_suggested() && is_gone
+}
+
+/// The same for text that's pasted.
+pub fn Editor.filling_paste(mut e: Editor) {
+    if e.filling.len() == 0 || e.mode != .Insert || e.is_waiting() { return }
+    let _ = e.clear_suggested()
+}
+
+/// Deletes what's suggested at the place you're at, and the places in it, as something is typed there. False if there's nothing,
+/// or it isn't selected any more.
+priv fn Editor.clear_suggested(mut e: Editor) -> bool {
+    let top = e.filling.len() - 1
+    if !std.mem.replace(mut e.filling[top].is_fresh, false) { return false }
+    let n = e.filling[top].order[e.filling[top].at]
+    let (here, edits) = (Vec.new<Hole>(), Vec.new<Edit>())
+    for h in e.filling[top].holes { if h.n == n { here.push(h); if h.from < h.to { edits.push(Edit { from: h.from, to: h.to, text: [] }) } } }
+    if edits.len() == 0 { return false }
+    for r in e.selection.ranges { if !edits.any({ x => r.anchor == x.to && r.head == x.from }) { return false } }
+    let keep: Vec<Hole> = []
+    for h in e.filling[top].holes { if !here.any({ c => c.nth < h.nth && h.nth <= c.last }) { keep.push(h) } }
+    e.filling[top].holes = move keep
+    // For `.` and macros, which have the cursor at the start of it.
+    let (main, size) = (e.selection.main(), 0u64)
+    for h in here { if h.from <= main.from() && main.to() <= h.to { size = graphemes(e.store.slice(e.root, h.from, h.to)) } }
+    for _ in 0..size { e.note_typed(.Key { key: named_key("del") }) }
+    e.apply(edits, .None)
+    true
+}
+
+priv fn Editor.go_to_hole(mut e: Editor, back: bool) {
+    while e.filling.len() > 0 {
+        let top = e.filling.len() - 1
+        let f = e.filling[top].clone()
+        let at: Option<u64> = .None
+        for k in 0..f.order.len() {
+            let i = if back { f.order.len() - 1 - k } else { k }
+            if at is .None && (if back { i < f.at } else { i > f.at }) && f.holes.any({ h => h.n == f.order[i] }) { at = .Some(i) }
+        }
+        if at is .Some(i) {
+            f.at = i
+            f.is_fresh = true
+            e.select_hole(f)
+            if f.is_done() { e.filling.truncate(top) } else { e.filling[top] = move f }
+            return
+        }
+        if back { return }
+        // There's nothing more in this one, so it goes on in the one around it.
+        e.filling.truncate(top)
+        if top == 0 {
+            let ends: Vec<Range> = []
+            for c in f.copies { ends.push(Range.point(c.1)) }
+            e.select(ends, std.num.min(e.selection.primary, ends.len() - 1))
+        }
+    }
+}
+
+/// Notes for `.` and macros that the cursor went from `was` to where it is, as if with the arrow keys.
+fn Editor.note_move(mut e: Editor, root: u32, was: u64) {
+    let now = e.selection.main().cursor(e.store, e.root)
+    let (from, to) = (std.num.min(was, now), std.num.max(was, now))
+    for _ in 0..graphemes(e.store.slice(root, from, to)) { e.note_typed(.Key { key: named_key(if now < was { "left" } else { "right" }) }) }
+}
+
+fn Editor.note_typed(mut e: Editor, x: Input) {
+    if e.recording.len() > 0 { e.recording[0].typed.push(x.clone()) }
+    e.last_insert.typed.push(x.clone())
+}

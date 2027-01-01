@@ -36,8 +36,8 @@ pub fn Editor.input(mut e: Editor, x: Input) {
 priv fn Editor.take_typed(mut e: Editor, x: Input) {
     // What the list did to the text is noted instead of the keys for it.
     match x {
-        .Key { key } => if e.completion_key(key) { return }
-        .Paste { .. } => { let _ = e.completion_key(Key { name: "paste", text: "" }) }
+        .Key { key } => if e.completion_key(key) || e.filling_key(key) { return }
+        .Paste { .. } => { let _ = e.completion_key(Key { name: "paste", text: "" }); e.filling_paste() }
     }
     if e.recording.len() > 0 { e.recording[0].typed.push(x.clone()) }
     e.take(x)
@@ -57,6 +57,7 @@ priv fn Editor.take(mut e: Editor, x: Input) {
         .Key { key } => e.press(key)
         .Paste { text } => e.put_text(text)
     }
+    e.check_filling()
     e.after_typing(x, was_inserting)
     // A key that opens something is no part of the insert, as `.` would open it again.
     if e.requests.any({ r => r is .Pick { .. } || r is .PickCommand { .. } || r is .Open { .. } }) { return }
