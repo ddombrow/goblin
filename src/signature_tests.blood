@@ -1,0 +1,110 @@
+namespace goblin
+
+priv fn helped(text: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.helping.triggers = .Some(["(", ","])
+    e
+}
+
+/// Has the question that's wanted asked now, and answered.
+priv fn Editor.answer_help(mut e: Editor, id: u64, meant: u64, labels: Vec<str>) -> bool {
+    if e.helping.wanted is .None { return false }
+    e.helping.wanted = .Some(0)
+    if e.ask_help(id) is .None { return false }
+    let all: Vec<Signature> = []
+    for x in labels { all.push(Signature { label: x.clone(), from: 2, to: 3, text: "Does it." }) }
+    e.take_help(id, meant, all)
+    true
+}
+
+priv fn Editor.help(e: Editor) -> str { if e.helping.shown is .Some(s) { s.all[s.at].label.clone() } else { "" } }
+
+test "when there's help with arguments" {
+    let e = helped("\n")
+    e.keys("ga")
+    assert e.helping.wanted is .None
+    // When you start inserting, and after a character that's for it, but not after others.
+    e.keys("i")
+    assert e.answer_help(1, 0, []) && e.help() == ""
+    e.keys("f")
+    assert e.helping.wanted is .None
+    e.keys("(")
+    assert e.answer_help(2, 0, ["f(a)"]) && e.help() == "f(a)"
+    // Then after each change, and when the cursor moves, until there's no more to say.
+    e.keys("x")
+    assert e.answer_help(3, 0, ["f(b)"]) && e.help() == "f(b)"
+    e.keys("<left>")
+    assert e.answer_help(4, 0, []) && e.help() == ""
+    e.keys("y")
+    assert e.helping.wanted is .None
+    // An older answer doesn't count, and nothing stays when you leave.
+    e.keys("(")
+    e.take_help(4, 0, [Signature { label: "old", from: 0, to: 0, text: "" }])
+    assert e.help() == "" && e.answer_help(5, 0, ["f(a)"])
+    e.keys("<esc>")
+    assert e.help() == "" && e.helping.wanted is .None
+    // Without being asked only if it's wanted.
+    e.use_settings(read_settings("auto-signature-help = false"))
+    e.keys("i(")
+    assert e.helping.wanted is .None
+    e.keys("<esc>")
+    e.ask_for_help()
+    assert e.answer_help(6, 0, ["f(a)"]) && e.help() == "f(a)"
+    e.keys("l")
+    assert e.help() == ""
+    assert read_settings("auto-signature-help = 1\ndisplay-signature-help-docs = 1").problems.len() == 2
+    let e = Editor.new(std.bytes.of_str("\n"))
+    e.ask_for_help()
+    assert e.is_error && e.helping.wanted is .None
+}
+
+test "several ways to call something" {
+    let e = helped("\n")
+    e.keys("i(")
+    assert e.answer_help(1, 1, ["one", "two", "three"]) && e.help() == "two"
+    e.keys("<A-n>")
+    assert e.help() == "three"
+    e.keys("<A-n><A-p>")
+    assert e.help() == "three" && lossy(e.text()) == "(\n"
+    // What was chosen stays, unless the server thinks it's another or there are fewer.
+    e.keys("a")
+    assert e.answer_help(2, 1, ["one", "two", "three"]) && e.help() == "three"
+    e.keys("b")
+    assert e.answer_help(3, 0, ["one", "two", "three"]) && e.help() == "one"
+    e.keys("<A-p>c")
+    assert e.answer_help(4, 0, ["one", "two"]) && e.help() == "two"
+}
+
+test "drawing the help" {
+    let e = helped("a\nb\nc\nd\ne\nf\ng\nh\n")
+    e.keys("6ggA(")
+    assert e.answer_help(1, 0, ["f(a, b)", "other"])
+    for (cols, rows) in [(60u64, 20u64), (20, 20), (20, 6), (10, 4), (200, 50)] {
+        let g = terminal.new_grid(cols, rows)
+        e.fit(rows)
+        e.fit_columns(cols)
+        draw(mut g, e, [], sixteen())
+        draw_help(mut g, e, sixteen())
+        if rows == 20 {
+            // Above the line, with the argument marked and then what it's for.
+            assert row_of(g, 1).contains("f(a, b)") && row_of(g, 2).contains("───") && row_of(g, 3).contains("Does it.") && row_of(g, 4).contains(" 1/2 ") && row_of(g, 5).contains("f(")
+            let marked = ""
+            for x in 0..cols { if x < g.cols && 1 < g.rows && style_at(g, x, 1).bg == terminal.ansi(8) { marked.push(terminal.cell_text(g, x, 1)) } }
+            assert marked == "a"
+        }
+    }
+    // Under it in the first line, unless the completions are there.
+    let e = helped("a\n\n\n\n\n\n\n\n")
+    e.keys("A(")
+    assert e.answer_help(1, 0, ["f(a)"])
+    let g = terminal.new_grid(40, 12)
+    e.fit(12)
+    e.fit_columns(40)
+    draw_help(mut g, e, sixteen())
+    assert row_of(g, 2).contains("f(a)")
+    e.use_settings(read_settings("display-signature-help-docs = false"))
+    let g = terminal.new_grid(40, 12)
+    draw_help(mut g, e, sixteen())
+    assert row_of(g, 2).contains("f(a)") && row_of(g, 3).contains("└")
+    assert spans_of("one two three", 8) == [(0, 8), (8, 13)] && spans_of("abcdef", 4) == [(0, 4), (4, 6)] && spans_of("", 4) == [(0, 0)]
+}

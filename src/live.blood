@@ -16,6 +16,7 @@
 ///     bytes DATA                      what the server wrote
 ///     ask ID NAME AT                  a command, with the cursor at a byte. ID goes up.
 ///     complete ID AT CHARACTER        what can come at the cursor. CHARACTER is empty unless it was typed and is one it completes after.
+///     signature ID AT                 what the function takes whose arguments are being typed at a byte
 ///     detail ID ITEM                  more about one of what it offered for ID, by its place from 0
 ///     rename ID AT NAME               call what's at a byte NAME
 ///     find ID TEXT                    which names in the project fit TEXT
@@ -34,6 +35,10 @@
 ///                                     `utf-16` units, as only goblin can see that line.
 ///     show ID TEXT                    in a box beside the cursor
 ///     completes CHARACTER...          the server can complete, by itself after these
+///     helps CHARACTER...              the server knows what functions take, and wants to be asked after these
+///     signatures ID NTH (LABEL FROM TO TEXT)...
+///                                     for `signature`: each way to call it, with the argument it's at from one byte of LABEL up to
+///                                     another. NTH is which it probably is, from 0. None if there's nothing to say.
 ///     offer ID IS_ALL UNITS (LABEL KIND NAME TEXT LINE COLUMN LINE COLUMN)...
 ///                                     for `complete`. TEXT replaces what's between two places, or the word if they're empty.
 ///                                     NAME is what typed letters are compared with. IS_ALL is `1` or `0`.
@@ -94,6 +99,8 @@ priv struct Service {
     is_busy: bool = false
     /// The characters its server completes after, if it can complete.
     completes: Option<Vec<str>> = .None
+    /// The same for what functions take.
+    helps: Option<Vec<str>> = .None
     /// What else it can do, once it has said so.
     can: Option<Vec<str>> = .None
     /// The server couldn't be started.
@@ -184,6 +191,7 @@ pub fn Live.next_look(l: Live, e: Editor) -> u64 {
     if l.sessions.len() == 0 { return 0 }
     let look = now + if now < l.lively_until { OFTEN_NS } else { SELDOM_NS }
     if e.picker is .Some(p) && p.finds is .Some(s) && s.asked != .Some(p.typed.clone()) { look = std.num.min(look, std.num.max(s.at, now)) }
+    if e.helping.wanted is .Some(at) { look = std.num.min(look, std.num.max(at, now)) }
     if e.completing.wanted is .Some(w) { std.num.min(look, std.num.max(w.at, now)) } else { look }
 }
 
@@ -231,7 +239,7 @@ pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut 
         if trouble != "" {
             // Not started again until you go to another file and back.
             let id = l.sessions[i].id
-            if id == l.front { l.front = 0; e.problems = []; e.end_completion() }
+            if id == l.front { l.front = 0; e.problems = []; e.end_completion(); e.end_help() }
             if l.asked is .Some(a) && a.session == id { l.asked = .None }
             e.complain("${l.sessions[i].name} $trouble")
             l.drop_at(i)
@@ -242,6 +250,7 @@ pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut 
         i += 1
     }
     e.completing.triggers = if l.index(l.front) is .Some(k) { l.sessions[k].completes.clone() } else { .None }
+    e.helping.triggers = if l.index(l.front) is .Some(k) { l.sessions[k].helps.clone() } else { .None }
 }
 
 /// Asks what can come next if it's time for that, and about the entry that was picked. Nothing waits for the answers.
@@ -251,6 +260,7 @@ priv fn Live.ask_for_typing(mut l: Live, mut e: Editor) needs { std.sys.Process 
         l.last_asked += 1
         if e.ask_completion(l.last_asked) is .Some((at, trigger)) { l.tell([b("complete"), b("${l.last_asked}"), b("$at"), b(trigger)]) }
     }
+    if e.ask_help(l.last_asked + 1) is .Some(at) { l.last_asked += 1; l.tell([b("signature"), b("${l.last_asked}"), b("$at")]) }
     if e.ask_detail() is .Some((id, item)) { l.tell([b("detail"), b("$id"), b("$item")]) }
 }
 
@@ -784,6 +794,17 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
         }
         "show" if m.len() == 3 => if l.is_answer(id, m[1], e) { e.pop_up(lossy(m[2])) }
         "completes" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].completes = .Some(move all) }
+        "helps" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].helps = .Some(move all) }
+        "signatures" if m.len() >= 3 && (m.len() - 3) % 4 == 0 => {
+            if id != l.front || e.file != l.file { return true }
+            let all: Vec<Signature> = []
+            for k in 0..(m.len() - 3) / 4 {
+                let (label, from, to) = (lossy(m[3 + k * 4]), number_in(m[4 + k * 4]), number_in(m[5 + k * 4]))
+                if from > to || to > label.len() || !label.is_char_boundary(from) || !label.is_char_boundary(to) { return false }
+                all.push(Signature { label, from, to, text: lossy(m[6 + k * 4]) })
+            }
+            e.take_help(number_in(m[1]), number_in(m[2]), all)
+        }
         "can" => { let all: Vec<str> = []; for k in 1..m.len() { all.push(lossy(m[k])) }; l.sessions[i].can = .Some(move all) }
         "listed" if m.len() >= 3 && (m.len() - 3) % 5 == 0 => return l.take_list(id, mut e, m)
         "choices" if m.len() >= 3 => l.take_choices(id, mut e, m)

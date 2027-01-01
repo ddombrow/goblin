@@ -43,6 +43,7 @@ pub struct Editor {
     pub last_picker: Option<Picker> = .None
     pub popup: Option<Popup> = .None
     pub completing: Completing = Completing {}
+    pub helping: Helping = Helping {}
     pub requests: Vec<Request> = []
     /// What a language server found wrong, in order.
     pub problems: Vec<Problem> = []
@@ -357,6 +358,7 @@ pub fn Editor.leave_all(mut e: Editor) {
     e.picker = .None
     e.popup = .None
     e.end_completion()
+    e.end_help()
     e.stop_waiting()
     e.let_go()
     e.is_sticky = false
@@ -553,6 +555,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .Rename => e.requests.push(.AskServer { what: RENAME })
         .Format => e.requests.push(.AskServer { what: FORMAT_PART })
         .Complete => e.complete()
+        .SignatureHelp => e.ask_for_help()
         .NextProblem => e.go_to_problem(n, false)
         .PrevProblem => e.go_to_problem(n, true)
         .PickCommand => e.requests.push(.PickCommand { count: e.count, register: e.register.clone() })

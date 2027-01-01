@@ -367,6 +367,15 @@ priv fn Editor.change_elsewhere(mut e: Editor, more: Vec<Change>) {
     if e.mode != .Insert { e.commit() }
 }
 
+/// Whether the list is drawn under the line rather than above it, if there is one.
+pub fn Editor.completion_is_below(e: Editor, rows: u64) -> Option<bool> {
+    let .Some(c) = e.completing.list else { return .None }
+    if c.found.len() == 0 { return .None }
+    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let below = rows - 1 - std.num.min(line + 1, rows - 1)
+    .Some(std.num.min(c.found.len(), MOST_SHOWN) + 2 <= below || below >= line)
+}
+
 /// Draws the list under the word, or above it if there's more room, and beside it what's said of the entry it's at.
 pub fn draw_completion(mut g: terminal.Grid, e: Editor, theme: Theme) {
     let .Some(c) = e.completing.list else { return }
@@ -378,7 +387,7 @@ pub fn draw_completion(mut g: terminal.Grid, e: Editor, theme: Theme) {
     let col = e.gutter() + shown_col - std.num.min(e.left, shown_col)
     let below = rows - 1 - std.num.min(line + 1, rows - 1)
     let wanted = std.num.min(c.found.len(), MOST_SHOWN) + 2
-    let is_below = wanted <= below || below >= line
+    let is_below = e.completion_is_below(rows) ?? true
     let h = std.num.min(wanted, if is_below { below } else { line })
     if h < 3 { return }
     let n = h - 2

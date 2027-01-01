@@ -11,7 +11,7 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, NextProblem, PrevProblem, NextParagraph, PrevParagraph,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, PickFile, PickFileHere, PickFileBeside, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, SignatureHelp, NextProblem, PrevProblem, NextParagraph, PrevParagraph,
     WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,

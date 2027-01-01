@@ -23,6 +23,16 @@ priv const FOR_KEY: str = "the settings"
 
 /// Something typed.
 pub fn Editor.input(mut e: Editor, x: Input) {
+    if x is .Key { key } { if e.help_key(key) { return } }
+    let was_inserting = e.mode == .Insert
+    // Otherwise it was about where the cursor was before this.
+    if !was_inserting { e.end_help() }
+    let before = (e.root, if was_inserting { e.selection.main().cursor(e.store, e.root) } else { 0 })
+    e.take_typed(x)
+    e.after_typing_help(x, was_inserting, before)
+}
+
+priv fn Editor.take_typed(mut e: Editor, x: Input) {
     // What the list did to the text is noted instead of the keys for it.
     match x {
         .Key { key } => if e.completion_key(key) { return }

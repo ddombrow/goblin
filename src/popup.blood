@@ -3,7 +3,7 @@
 namespace goblin
 
 /// The most it takes up, as in Helix.
-priv const MOST_COLS: u64 = 120
+const MOST_COLS: u64 = 120
 priv const MOST_ROWS: u64 = 26
 /// More text than this is of no use there.
 priv const MOST_TEXT: u64 = 65536

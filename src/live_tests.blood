@@ -1027,3 +1027,35 @@ test "code actions that come too late, in a macro, or not at all" {
         assert why == "this server has no code actions"
     }
 }
+
+/// What's shown of a function's arguments, with brackets around the one it's at.
+priv fn Editor.arguments(e: Editor) -> str {
+    let .Some(s) = e.helping.shown else { return "" }
+    let x = s.all[s.at]
+    "${x.label[0..x.from]}[${x.label[x.from..x.to]}]${x.label[x.to..x.label.len()]} ${s.at + 1}/${s.all.len()} ${x.text}"
+}
+
+test "help with arguments from a server" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--utf16 --split"] {
+            let s = Serving.new("lsp-arguments", options, ["func add(n int, é𝄞 int)\nfunc add(n int, b int, c int)\n𝄞 \n"])?
+            let is_ready = s.until { s => s.e.helping.triggers == .Some(["(", ","]) }
+            s.keys("geAadd(")
+            let first = s.until { s => s.e.arguments() == "func add([n int], é𝄞 int) 1/2 Does add." }
+            s.keys("1, ")
+            let second = s.until { s => s.e.arguments() == "func add(n int, [é𝄞 int]) 1/2 Does add." }
+            s.keys("2, ")
+            // Another way to call it, as that one doesn't take as many.
+            let third = s.until { s => s.e.arguments() == "func add(n int, b int, [c int]) 2/2 Does add." }
+            s.keys("3)")
+            let is_over = s.until { s => s.e.arguments() == "" }
+            // When you start inserting in the middle of it, and not once you've left.
+            s.keys("<esc>hhi")
+            let again = s.until { s => s.e.arguments().contains("[c int]") }
+            s.keys("<esc>")
+            let left = s.e.arguments()
+            s.end()
+            assert is_ready && first && second && third && is_over && again && left == ""
+        }
+    }
+}

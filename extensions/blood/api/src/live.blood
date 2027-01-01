@@ -22,6 +22,8 @@ pub enum Event {
     Ask { id: u64, name: str, at: u64 }
     /// What can come at a byte, maybe because of a character that was typed. It's answered with `offer`.
     Complete { id: u64, at: u64, character: str }
+    /// What the function takes whose arguments are being typed at a byte. It's answered with `signatures`.
+    Signature { id: u64, at: u64 }
     /// More about one of what was offered for `id`, by its place. It's answered with `detail`.
     Detail { id: u64, item: u64 }
     /// Wants what's at a byte to have another name. It's answered once, with `changes`, `say` or `complain`.
@@ -121,6 +123,7 @@ priv fn event_of(m: Vec<Vec<u8>>) -> Option<Event> {
         "bytes" if m.len() == 2 => .Some(.Bytes { data: m[1].clone() })
         "ask" if m.len() == 4 => .Some(.Ask { id: number(text_in(m[1])), name: text_in(m[2]), at: number(text_in(m[3])) })
         "complete" if m.len() == 4 => .Some(.Complete { id: number(text_in(m[1])), at: number(text_in(m[2])), character: text_in(m[3]) })
+        "signature" if m.len() == 3 => .Some(.Signature { id: number(text_in(m[1])), at: number(text_in(m[2])) })
         "detail" if m.len() == 3 => .Some(.Detail { id: number(text_in(m[1])), item: number(text_in(m[2])) })
         "text" if m.len() == 4 => .Some(.Text { path: text_in(m[1]), language: text_in(m[2]), text: m[3].clone() })
         "find" if m.len() == 3 => .Some(.Find { id: number(text_in(m[1])), text: text_in(m[2]) })
@@ -186,6 +189,23 @@ pub fn Link.listed(l: Link, id: u64, in_bytes: bool, list: Vec<Entry>) needs { s
 pub fn Link.completes(l: Link, characters: Vec<str>) needs { std.sys.Stdio } {
     let out = [b("completes")].to_vec()
     for x in characters { out.push(b(x)) }
+    l.tell(out)
+}
+
+/// Says that the server knows what functions take, and wants to be asked after these characters.
+pub fn Link.helps(l: Link, characters: Vec<str>) needs { std.sys.Stdio } {
+    let out = [b("helps")].to_vec()
+    for x in characters { out.push(b(x)) }
+    l.tell(out)
+}
+
+/// A way to call a function. The argument it's at is from one byte of `label` up to another, and nowhere if they're the same.
+pub struct Way { pub label: str, pub from: u64, pub to: u64, pub text: str }
+
+/// Each way to call it, and which it probably is. None if there's nothing to say.
+pub fn Link.signatures(l: Link, id: u64, nth: u64, ways: Vec<Way>) needs { std.sys.Stdio } {
+    let out = [b("signatures"), b("$id"), b("$nth")].to_vec()
+    for x in ways { out.push(b(x.label)); out.push(b("${x.from}")); out.push(b("${x.to}")); out.push(b(x.text)) }
     l.tell(out)
 }
 
