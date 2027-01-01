@@ -1,13 +1,14 @@
-/// A list of places in files, such as all that use a function: what a language server found, to go to one of them.
+/// Lists of places in files, such as all that use a function, what's wrong, or the names there are: what a language server
+/// found, to go to one of them.
 namespace goblin
 
 /// More than this aren't of use to anybody.
-priv const MOST_PLACES: u64 = 10000
+const MOST_PLACES: u64 = 10000
 /// How much of a line is shown.
 priv const MOST_OF_LINE: u64 = 400
 
-/// A line and a column in the file that's really at `full`, and which goblin or the server calls `path`. The column is in bytes, or else in
-/// units of UTF-16. `session` is the one that found it.
+/// A line and a column in the file that's really at `full`, and which goblin or the server calls `path`. The column is in
+/// bytes, or else in units of UTF-16. `session` is the one that found it.
 @derive(Eq, Show) pub struct SourcePlace { pub path: str, pub full: str, pub line: u64, pub column: u64, pub in_bytes: bool, pub session: u64 }
 
 /// As short as it can be, as that's what the screen shows.
@@ -21,7 +22,7 @@ pub fn in_order(places: Vec<SourcePlace>, first: str) -> Vec<SourcePlace> {
     let sorted = places.clone()
     sorted.sort_by { a, b => (a.full != first).cmp(b.full != first).then(a.full.cmp(b.full)).then(a.line.cmp(b.line)).then(a.column.cmp(b.column)) }
     let out: Vec<SourcePlace> = []
-    for x in sorted { 
+    for x in sorted {
         // By another name it's still the same place.
         let is_new = if out.len() == 0 { true } else { let last = out[out.len() - 1]; last.full != x.full || last.line != x.line || last.column != x.column }
         if out.len() < MOST_PLACES && is_new { out.push(x.clone()) }
@@ -85,3 +86,90 @@ test "places in order" {
     assert out == "/b:1:5 /b:2:0 /a:9:0 /a:9:1 /c:0:0 "
 }
 priv fn place_at(full: str, line: u64, column: u64) -> SourcePlace { SourcePlace { path: full.clone(), full: full.clone(), line, column, in_bytes: true, session: 1 } }
+
+/// What a list of something else than lines asks for and has: names in the whole project, which the server looks for as you type.
+/// `asked` is the last text it was asked for, in the question `id`, and `is_answered` whether that's what's listed.
+/// It's always the same `session` that's asked, whichever file you're in by then.
+pub struct NameSearch { pub session: u64, pub id: u64 = 0, pub asked: Option<str> = .None, pub is_answered: bool = false, pub at: u64 = 0 }
+
+/// The three things in lists, and how long to wait for another letter before looking for names.
+pub const PROBLEMS_HERE: str = "problems here"
+pub const PROBLEMS: str = "problems"
+pub const SYMBOLS: str = "symbols"
+pub const FIND: str = "find"
+priv const LETTER_NS: u64 = 100000000
+
+/// Lists `places`, with a word for each of `kinds` and what's `said` of it. In one file it's enough to say which line it's on.
+pub fn Picker.say_places(mut p: Picker, kinds: Vec<str>, said: Vec<str>, places: Vec<SourcePlace>, is_one_file: bool) {
+    p.names = []
+    p.lengths = []
+    p.marks = kinds.clone()
+    for i in 0..places.len() {
+        let text = one_line(said[i])
+        p.lengths.push(text.len())
+        p.names.push("$text  ${if is_one_file { "" } else { "${places[i].path}:" }}${places[i].line + 1}")
+    }
+    p.places = places.clone()
+    p.is_said = true
+    p.at = 0
+    p.found = []
+    p.ranked = 0
+}
+
+/// Whether the server is still to say what there is for what's typed.
+pub fn Picker.is_asking(p: Picker) -> bool { if p.finds is .Some(s) { !s.is_answered || s.asked != .Some(p.typed.clone()) } else { false } }
+
+/// Goes on without the server, as it's gone: what it found last can still be chosen from.
+pub fn Picker.stop_asking(mut p: Picker) { p.finds = .None; p.found = []; p.ranked = 0; p.at = 0 }
+
+/// What to ask the server to look for now, if there's anything, in the question `id`.
+pub fn Picker.ask_names(mut p: Picker, id: u64) -> Option<str> {
+    let typed = p.typed.clone()
+    let .Some(s) = std.mem.replace(mut p.finds, .None) else { return .None }
+    let is_new = s.asked != .Some(typed.clone()) && std.perf.now_ns() >= s.at
+    if is_new { s = NameSearch { session: s.session, id, asked: .Some(typed.clone()) } }
+    p.finds = .Some(move s)
+    if is_new { .Some(typed) } else { .None }
+}
+
+/// Another letter may follow.
+pub fn Picker.wait_for_more(mut p: Picker) { if std.mem.replace(mut p.finds, .None) is .Some(s) { s.at = std.perf.now_ns() + LETTER_NS; p.finds = .Some(move s) } }
+
+/// What's wrong in the file, as it is now, errors first.
+pub fn Live.list_problems(l: Live, mut e: Editor) needs { std.sys.Fs } {
+    if e.problems.len() == 0 { e.say("no problems"); return }
+    let (kinds, said, places) = (Vec.new<str>(), Vec.new<str>(), Vec.new<SourcePlace>())
+    let full = real_path(e.path)
+    for is_error in [true, false] {
+        for x in e.problems {
+            if x.is_error != is_error { continue }
+            let line = e.store.line_of(e.root, x.from)
+            kinds.push(if is_error { "error" } else { "warning" })
+            said.push(x.text.clone())
+            places.push(SourcePlace { path: e.path.clone(), full: full.clone(), line, column: x.from - e.store.line_start(e.root, line), in_bytes: true, session: l.front })
+        }
+    }
+    let p = Picker.new()
+    p.say_places(kinds, said, places, true)
+    e.picker = .Some(move p)
+}
+
+/// Draws the word, what's said and where that is, which is dimmed and always there.
+pub fn draw_said(mut g: terminal.Grid, x: u64, row: u64, cols: u64, kind: str, wide: u64, name: str, length: u64, letters: Vec<bool>, theme: Theme, back: terminal.Color) {
+    let _ = terminal.put_str_clipped(mut g, x, row, std.num.min(wide, cols), kind, terminal.style_fg_bg(if kind == "error" { theme.error.fg } else { theme.keyword }, back))
+    let left = wide + if wide > 0 { 2 } else { 0 }
+    if left >= cols { return }
+    let place = name[length + 2..name.len()].clone()
+    let room = cols - left
+    let for_place = std.num.min(width_of(place), room * 2 / 5)
+    let shown = std.num.min(width_of(name[0..length]), room - for_place - std.num.min(2, room - for_place))
+    draw_letters(mut g, x + left, row, shown, name[0..length].clone(), 0, letters, 0, theme, back)
+    if for_place == 0 || shown + 2 + for_place > room { return }
+    let (col, at) = (x + left + shown + 2, start_of_end(place, for_place))
+    if at > 0 {
+        at = start_of_end(place, for_place - 1)
+        terminal.put_str(mut g, col, row, "…", terminal.style_fg_bg(if back == theme.selected { theme.text.fg } else { theme.quiet }, back))
+        col += 1
+    }
+    draw_letters(mut g, col, row, for_place - if at > 0 { 1 } else { 0 }, place, at, letters.view_of()[length + 2..letters.len()].to_vec(), place.len(), theme, back)
+}

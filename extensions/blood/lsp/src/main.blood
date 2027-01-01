@@ -2,7 +2,7 @@
 namespace lsp
 
 /// What a question to the server was about.
-@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Rename, Format, Complete, Detail { item: u64 } }
+@derive(Copy, Eq) priv enum About { Initialize, Go { to: u64 }, Hover, Rename, Symbols, Find, Format, Complete, Detail { item: u64 } }
 
 /// What there is to go to: what goblin calls it, and the method and what a server that has it says.
 priv struct Goes { name: str, method: str, provider: str }
@@ -51,6 +51,10 @@ priv struct Client {
     /// Find each of `GOES`.
     can_go: Vec<bool> = []
     can_rename: bool = false
+    can_list: bool = false
+    can_find: bool = false
+    /// What it said is wrong in files that aren't open.
+    elsewhere: Vec<(str, Vec<goblin_api.Entry>)> = []
     /// Format a file, and a part of one.
     can_format: bool = false
     can_format_part: bool = false
@@ -68,7 +72,7 @@ priv struct Client {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemEnv } {
-        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "hover", "rename", "format", "format-part"]) {
+        match goblin_api.live(["definition", "declaration", "type definition", "implementation", "references", "hover", "problems", "symbols", "find", "rename", "format", "format-part"]) {
             .Ok(link) => { let c = Client { link }; c.run(); 0 }
             .Err(code) => code
         }
@@ -91,13 +95,17 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             .Saved { path } => if c.is_ready && c.index(path) is .Some(_) { c.notify("textDocument/didSave", "{\"textDocument\":{\"uri\":${quoted(uri_of(path))}}}") }
             .Close { path } => {
                 if c.is_ready && c.index(path) is .Some(_) { c.close(path) }
+                // That stays true, and the server may not say it again.
+                if c.index(path) is .Some(i) { c.note_elsewhere(path, c.entries(i)) }
                 c.files.retain { f => f.path != path }
             }
             .Started => { c.has_run = true; c.hello() }
             .Stopped => {
                 c.is_ready = false
-                c.waiting = []
+                // Nobody waits for the others.
+                for w in std.mem.replace(mut c.waiting, []) { if w.about is .Find { c.link.listed(w.ask, c.in_bytes, []) } }
                 for i in 0..c.files.len() { c.files[i].problems = [] }
+                c.elsewhere = []
                 c.show_problems()
                 // If it never ran, goblin has said why.
                 if c.has_run { c.link.complain(0, "the language server stopped") }
@@ -106,6 +114,7 @@ priv fn Client.run(mut c: Client) needs { std.sys.Stdio } {
             .Ask { id, name, at } => c.asked(id, name, at)
             .Complete { id, at, character } => c.complete(id, at, character)
             .Detail { id, item } => c.detail(id, item)
+            .Find { id, text } => c.find(id, text)
             .Rename { id, at, name } => c.rename(id, at, name)
             .Format { id, path, part, width, is_tabs } => c.format(id, path, part, width, is_tabs)
         }
@@ -174,7 +183,7 @@ priv fn Client.version(c: Client) -> u64 { if c.index(c.front) is .Some(i) { c.f
 priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
     let rest: Vec<Waiting> = []
     for w in std.mem.replace(mut c.waiting, []) {
-        let is_typing = w.about is .Complete || w.about is .Detail { .. }
+        let is_typing = w.about is .Find || w.about is .Complete || w.about is .Detail { .. }
         if w.about is .Initialize || is_typing != typing { rest.push(w.clone()) } else { c.notify("$$/cancelRequest", "{\"id\":${w.id}}") }
     }
     c.waiting = move rest
@@ -182,7 +191,7 @@ priv fn Client.forget(mut c: Client, typing: bool) needs { std.sys.Stdio } {
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
@@ -225,10 +234,47 @@ priv fn Client.asked(mut c: Client, id: u64, name: str, at: u64) needs { std.sys
         c.request(.Go { to }, id, GOES[to].method, "{$place${if name == "references" { ",\"context\":{\"includeDeclaration\":true}" } else { "" }}}")
         return
     }
+    if name == "problems" { c.list_problems(id); return }
+    if name == "symbols" {
+        if !c.can_list { c.link.complain(id, "this server doesn't list names"); return }
+        c.request(.Symbols, id, "textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${quoted(uri_of(c.front))}}}")
+        return
+    }
     c.request(.Hover, id, "textDocument/hover", "{$place}")
 }
 
 priv fn Client.say_why_not(c: Client, id: u64) needs { std.sys.Stdio } { c.link.say(id, if c.has_run { "the language server isn't ready yet, or has stopped" } else { "there's no language server running" }) }
+
+priv fn Client.find(mut c: Client, id: u64, text: str) needs { std.sys.Stdio } {
+    c.forget(true)
+    if !c.is_ready || !c.can_find { c.link.listed(id, c.in_bytes, []); return }
+    c.request(.Find, id, "workspace/symbol", "{\"query\":${quoted(text)}}")
+}
+
+/// Lists what's wrong in the project, errors first and then by file, that in front before the others.
+priv fn Client.list_problems(c: Client, id: u64) needs { std.sys.Stdio } {
+    let all: Vec<goblin_api.Entry> = []
+    for i in 0..c.files.len() { for x in c.entries(i) { all.push(x.clone()) } }
+    for (path, list) in c.elsewhere { if c.index(path) is .None { for x in list { all.push(x.clone()) } } }
+    let front = c.front.clone()
+    all.sort_by { a, b => (a.kind != "error").cmp(b.kind != "error").then((a.place.path != front).cmp(b.place.path != front)).then(a.place.path.cmp(b.place.path)).then(a.place.line.cmp(b.place.line)).then(a.place.column.cmp(b.place.column)) }
+    if all.len() == 0 { c.link.say(id, "no problems") } else { c.link.listed(id, c.in_bytes, all) }
+}
+
+/// What's wrong in an open file, by line and column.
+priv fn Client.entries(c: Client, i: u64) -> Vec<goblin_api.Entry> {
+    let out: Vec<goblin_api.Entry> = []
+    for x in c.files[i].problems {
+        let (line, column) = c.files[i].doc.place(x.from, c.in_bytes)
+        out.push(goblin_api.Entry { place: goblin_api.Place { path: c.files[i].path.clone(), line, column }, kind: if x.is_error { "error" } else { "warning" }, text: x.text.clone() })
+    }
+    out
+}
+
+priv fn Client.note_elsewhere(mut c: Client, path: str, list: Vec<goblin_api.Entry>) {
+    c.elsewhere.retain { x => x.0 != path }
+    if list.len() > 0 { c.elsewhere.push((path.clone(), list.clone())) }
+}
 
 priv fn Client.rename(mut c: Client, id: u64, at: u64, name: str) needs { std.sys.Stdio } {
     let .Some(i) = c.index(c.front) else { return }
@@ -316,9 +362,10 @@ priv fn Client.hear(mut c: Client, v: std.json.Value) needs { std.sys.Stdio } {
                     return
                 }
                 if code == MODIFIED || code == CANCELLED {
-                    if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
+                    if std.perf.now_ns() < w.until { c.request_until(w.until, about, ask, w.method, w.params) } else if about is .Find { c.link.listed(ask, c.in_bytes, []) } else { c.link.complain(ask, "the language server is busy; try again in a moment") }
                     return
                 }
+                if about is .Find { c.link.listed(ask, c.in_bytes, []); return }
                 c.link.complain(ask, "the language server: ${text_at(e, "message")}")
                 return
             }
@@ -357,6 +404,8 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
                 c.can_go = []
                 for x in GOES { c.can_go.push(is_offered(can, x.provider)) }
                 c.can_rename = is_offered(can, "renameProvider")
+                c.can_list = is_offered(can, "documentSymbolProvider")
+                c.can_find = is_offered(can, "workspaceSymbolProvider")
                 c.can_format = is_offered(can, "documentFormattingProvider")
                 c.can_format_part = is_offered(can, "documentRangeFormattingProvider")
                 if can.get_view("completionProvider") is .Some(how) {
@@ -370,11 +419,19 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             c.is_ready = true
             for i in 0..c.files.len() { c.open(i) }
             let able: Vec<str> = []
+            if c.can_find { able.push("find") }
             if c.can_rename { able.push("rename") }
             if c.can_format { able.push("format") }
             if c.can_format_part { able.push("format-part") }
             c.link.can(able)
         }
+        .Symbols => {
+            let list: Vec<goblin_api.Entry> = []
+            add_symbols(mut list, c.front, r)
+            list.sort_by { a, b => a.place.line.cmp(b.place.line).then(a.place.column.cmp(b.place.column)) }
+            if list.len() == 0 { c.link.say(ask, "no names found") } else { c.link.listed(ask, c.in_bytes, list) }
+        }
+        .Find => { let list: Vec<goblin_api.Entry> = []; add_symbols(mut list, "", r); c.link.listed(ask, c.in_bytes, list) }
         .Rename => match changes_everywhere(r) { .Ok(all) => c.link.changes(ask, c.in_bytes, all), .Err(why) => c.link.complain(ask, why) }
         .Format => c.link.edits(ask, c.in_bytes, changes_in(r))
         .Complete => c.offer(ask, r)
@@ -391,6 +448,29 @@ priv fn Client.answered(mut c: Client, about: About, ask: u64, r: std.json.Value
             if said.trim() == "" { c.link.say(ask, "nothing to say about this") } else { c.link.show(ask, said) }
         }
     }
+}
+
+/// The kinds of names there are.
+priv const SYMBOL_KINDS: [str; 27] = ["", "file", "module", "namespace", "package", "class", "method", "property", "field", "constructor", "enum", "interface", "function", "variable", "constant", "string", "number", "boolean", "array", "object", "key", "null", "enum-member", "struct", "event", "operator", "type-param"]
+
+/// Adds the names in `list`, and those within them. They're in the file at `path` if they don't say where they are.
+priv fn add_symbols(mut out: Vec<goblin_api.Entry>, path: str, list: std.json.Value) {
+    let i = 0u64
+    while list.at_view(i) is .Some(x) {
+        i += 1
+        let at: Option<goblin_api.Place> = if x.get_view("location") is .Some(there) { symbol_place(there) }
+            else if x.get_view(if x.get_view("selectionRange") is .Some(_) { "selectionRange" } else { "range" }) is .Some(range) { let ((line, column), _) = ends_of(range); .Some(goblin_api.Place { path: path.clone(), line, column }) }
+            else { .None }
+        let kind = number_at(x, "kind")
+        if at is .Some(place) { out.push(goblin_api.Entry { place: place.clone(), kind: if kind < SYMBOL_KINDS.len() { SYMBOL_KINDS[kind].clone() } else { "" }, text: text_at(x, "name") }) }
+        if x.get_view("children") is .Some(within) { add_symbols(mut out, path, within) }
+    }
+}
+
+/// Some only say in which file it is.
+priv fn symbol_place(v: std.json.Value) -> Option<goblin_api.Place> {
+    if v.get_view("range") is .Some(_) { return place_in(v) }
+    if path_of(text_at(v, "uri")) is .Some(path) { .Some(goblin_api.Place { path, line: 0, column: 0 }) } else { .None }
 }
 
 /// A place or a link to one. `None` if it's not in a file here.
@@ -518,7 +598,19 @@ priv fn said_in(v: std.json.Value) -> str {
 
 priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Stdio } {
     let .Some(path) = path_of(text_at(p, "uri")) else { return }
-    let .Some(k) = c.index(path) else { return }
+    let .Some(k) = c.index(path) else {
+        let (out, i) = (Vec.new<goblin_api.Entry>(), 0u64)
+        if p.get_view("diagnostics") is .Some(list) {
+            while list.at_view(i) is .Some(d) {
+                i += 1
+                let .Some(range) = d.get_view("range") else { continue }
+                let ((line, column), _) = ends_of(range)
+                out.push(goblin_api.Entry { place: goblin_api.Place { path: path.clone(), line, column }, kind: if number_at(d, "severity") <= 1 { "error" } else { "warning" }, text: text_at(d, "message") })
+            }
+        }
+        c.note_elsewhere(path, out)
+        return
+    }
     // Those for an older text are about other places. Newer ones follow.
     if p.get_view("version") is .Some(v) && v.as_u64() is .Some(n) && n != c.files[k].version { return }
     let out: Vec<goblin_api.Problem> = []
@@ -532,6 +624,7 @@ priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Std
         out.push(goblin_api.Problem { from, to: std.num.max(from, to), is_error: number_at(d, "severity") <= 1, text: text_at(d, "message") })
     }
     c.files[k].problems = move out
+    c.note_elsewhere(path, [])
     if path == c.front { c.show_problems() }
 }
 

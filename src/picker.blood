@@ -46,6 +46,10 @@ pub struct Picker {
     /// If the list is of places, where each is, and how much of its name says that. The rest is the line.
     places: Vec<SourcePlace> = []
     lengths: Vec<u64> = []
+    /// The names start with what's said of the places instead, and `marks` has a word for each.
+    is_said: bool = false
+    /// If the server finds them by what's typed.
+    pub finds: Option<NameSearch> = .None
     matcher: fuzzy.Matcher
 }
 
@@ -97,7 +101,7 @@ pub fn Picker.real(p: Picker, name: str) -> str { if p.root == "/" { "/$name" } 
 /// Finds what fits, if that isn't known yet. While there are more files coming, it's enough to do it now and then.
 priv fn Picker.rank(mut p: Picker) {
     let n = p.names.len()
-    if p.search is .None && p.typed.trim() != "" && p.ranked != n && (p.ranked == 0 || !p.is_looking() || n >= p.ranked * 2) {
+    if p.search is .None && p.finds is .None && p.typed.trim() != "" && p.ranked != n && (p.ranked == 0 || !p.is_looking() || n >= p.ranked * 2) {
         p.found = []
         for r in p.matcher.rank_lines(p.typed, p.names, 0, .Fuzzy) { p.found.push(r.index) }
         if p.offers is .Some(o) { o.described(p.typed, mut p.found) }
@@ -108,13 +112,15 @@ priv fn Picker.rank(mut p: Picker) {
 }
 
 /// How many fit.
-pub fn Picker.count(p: Picker) -> u64 { if p.search is .Some(s) { s.hits.len() } else if p.typed.trim() == "" { p.names.len() } else { p.found.len() } }
+pub fn Picker.count(p: Picker) -> u64 { if p.search is .Some(s) { s.hits.len() } else if p.finds is .Some(_) || p.typed.trim() == "" { p.names.len() } else { p.found.len() } }
 
 /// The name at a place in the list.
-pub fn Picker.nth(p: Picker, at: u64) -> u64 { if p.search is .Some(s) { s.hits[at].file } else if p.typed.trim() == "" { at } else { p.found[at] } }
+pub fn Picker.nth(p: Picker, at: u64) -> u64 { if p.search is .Some(s) { s.hits[at].file } else if p.finds is .Some(_) || p.typed.trim() == "" { at } else { p.found[at] } }
 
 pub fn Picker.type_in(mut p: Picker, typed: str) {
     p.typed = typed.clone()
+    // What was found before stays until there's something else.
+    if p.finds is .Some(_) { p.wait_for_more(); return }
     if std.mem.replace(mut p.search, .None) is .Some(s) {
         let is_new = s.look_for(typed)
         p.search = .Some(move s)
@@ -177,8 +183,8 @@ pub fn Editor.picker_key(mut e: Editor, k: Key) {
     match k.name {
         "esc" | "C-c" => { e.last_picker = .Some(move p); e.steps = []; return }
         // Helix closes it when nothing fits, and then you don't see why.
-        "ret" => if e.choose(mut p) { e.last_picker = .Some(move p); return } else if p.is_looking() { p.wanted = k.name.clone() }
-        "A-ret" => if !e.choose(mut p) && p.is_looking() { p.wanted = k.name.clone() }
+        "ret" => if p.is_asking() { p.wanted = k.name.clone() } else if e.choose(mut p) { e.last_picker = .Some(move p); return } else if p.is_looking() { p.wanted = k.name.clone() }
+        "A-ret" => if p.is_asking() { p.wanted = k.name.clone() } else if !e.choose(mut p) && p.is_looking() { p.wanted = k.name.clone() }
         "down" | "C-n" | "tab" => p.go(1, false)
         "up" | "C-p" | "S-tab" => p.go(1, true)
         "pagedown" | "C-d" => { p.rank(); p.at = std.num.min(p.at + p.rows, std.num.max(p.count(), 1) - 1) }
@@ -277,8 +283,9 @@ priv fn Files.look_on(f: Files, mut e: Editor, ns: u64) -> bool needs { std.sys.
     p.look(ns)
     f.search(e, mut p, ns)
     p.rank()
-    let wanted = if p.count() > 0 { p.wanted.clone() } else { "" }
-    if !p.is_looking() { p.wanted = "" }
+    // What a server is to find is for when it has answered.
+    let wanted = if p.count() > 0 && !p.is_asking() { p.wanted.clone() } else { "" }
+    if !p.is_looking() && !p.is_asking() { p.wanted = "" }
     e.picker = .Some(move p)
     if wanted != "" { e.picker_key(Key { name: wanted, text: "" }) }
     e.picker is .Some(now) && now.is_looking()
@@ -435,6 +442,8 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
     p.rows = h - 4
     let first = p.at - p.at % p.rows
     let (names, keys) = p.columns(room)
+    let kinds = 0u64
+    if p.is_said { for x in p.marks { kinds = std.num.max(kinds, width_of(x)) } }
     for i in first..std.num.min(first + p.rows, p.count()) {
         let row = y + 3 + i - first
         let back = if i == p.at { theme.selected } else { theme.text.bg }
@@ -447,6 +456,10 @@ priv fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<u
             let _ = terminal.put_str_clipped(mut g, left + names + 2, row, keys, o.all[n].keys, terminal.style_fg_bg(theme.string, back))
             let used = names + 2 + if keys > 0 { keys + 2 } else { 0 }
             if used < room { let _ = terminal.put_str_clipped(mut g, left + used, row, room - used, o.all[n].doc, terminal.style_fg_bg(if i == p.at { theme.text.fg } else { theme.quiet }, back)) }
+            continue
+        }
+        if p.is_said {
+            draw_said(mut g, left, row, room, p.marks[n], std.num.min(kinds, room / 4), p.names[n], p.lengths[n], p.letters(n), theme, back)
             continue
         }
         if p.places.len() > 0 { draw_place(mut g, left, row, room, p.names[n], p.lengths[n], p.letters(n), theme, back); continue }
@@ -472,7 +485,7 @@ priv fn Picker.columns(p: Picker, room: u64) -> (u64, u64) {
 
 /// What's said of how much there is.
 priv fn Picker.counted(p: Picker) -> str {
-    let looking = if p.is_looking() { "looking " } else { "" }
+    let looking = if p.is_looking() || p.is_asking() { "looking " } else { "" }
     let .Some(s) = p.search else { return "$looking${p.count()}/${p.names.len()}" }
     if s.trouble != "" { return "bad pattern" }
     if s.pattern == "" { return "text in files" }
@@ -520,7 +533,7 @@ pub fn width_of(s: str) -> u64 {
 }
 
 /// Where the last part of `s` starts that takes up `cols` at most.
-priv fn start_of_end(s: str, cols: u64) -> u64 {
+fn start_of_end(s: str, cols: u64) -> u64 {
     let at = s.len()
     let wide = 0u64
     while at > 0 {

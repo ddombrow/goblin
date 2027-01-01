@@ -6,7 +6,9 @@ and has one empty line where there were several, but not with UNFINISHED in the 
 
 A definition may also be in another file of the project, open or not. What uses a word is wherever it is in those, and what
 implements it is each `impl NAME`, as links. It has no declarations. Renaming changes
-all of those, but a name has to be a word, and with the name `files` it wants to rename a file too.
+all of those, but a name has to be a word, and with the name `files` it wants to rename a file too. Names
+are those after `func` and `type`, and a `func` with blanks before it is in the `type` above. It says what's wrong in all
+files of the project once the first is open.
 
 It keeps its own text from the changes it's told, and writes that to --dump, where it has to be what the editor has. Which
 files are open is in --dump with `.open` after it, and which were saved in `.saved`.
@@ -27,6 +29,8 @@ args.add_argument("--format", choices=["lines", "whole", "no"], default="lines",
 args.add_argument("--no-part", action="store_true", help="format only whole files")
 args.add_argument("--by-file", action="store_true", help="rename with the older of the two shapes")
 args.add_argument("--one-link", action="store_true", help="give a single place as a link by itself")
+args.add_argument("--flat", action="store_true", help="list names as older servers do, and none without a letter")
+args.add_argument("--no-names", action="store_true", help="don't list names")
 args.add_argument("--no-rename", action="store_true", help="don't rename")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
@@ -52,7 +56,7 @@ def texts(first):
         uri = "file://" + urllib.parse.quote(os.path.join(root, name))
         # What it writes for --dump, and what goblin keeps for recovery, isn't part of the project.
         if uri not in docs and not name.startswith(("dump", ".")) and os.path.isfile(os.path.join(root, name)):
-            yield uri, open(os.path.join(root, name)).read()
+            yield uri, open(os.path.join(root, name), errors="replace").read()
 
 
 def send(m):
@@ -117,6 +121,22 @@ def changed(uri):
     send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "version": versions[uri], "diagnostics": found}})
 
 
+def names(text):
+    """Each `func` and `type`, with what's in it."""
+    out = []
+    for m in re.finditer(r"^( *)(func|type) (\w+)", text, re.M):
+        r = {"start": place(text, m.start(3)), "end": place(text, m.end(3))}
+        x = {"name": m[3], "kind": 12 if m[2] == "func" else 23, "range": r, "selectionRange": r, "children": []}
+        (out[-1]["children"] if m[1] and out else out).append(x)
+    return out
+
+
+def flat(uri):
+    for x in names(docs[uri] if uri in docs else dict(texts(next(iter(docs))))[uri]):
+        for y in [x] + x["children"]:
+            yield {"name": y["name"], "kind": y["kind"], "location": {"uri": uri, "range": y["range"]}}
+
+
 def word_at(uri, p):
     text = docs[uri]
     at = offset(text, p)
@@ -156,7 +176,7 @@ while True:
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
-            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "definitionProvider": True, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
+            "positionEncoding": "utf-16" if o.utf16 else "utf-8", "completionProvider": {"triggerCharacters": ["."], "resolveProvider": True}, "definitionProvider": True, "documentSymbolProvider": not o.no_names, "workspaceSymbolProvider": {} if not o.no_names else None, "renameProvider": None if o.no_rename else {"prepareProvider": True}, "referencesProvider": {}, "implementationProvider": True, "declarationProvider": False, "documentFormattingProvider": o.format != "no", "documentRangeFormattingProvider": {} if o.format != "no" and not o.no_part else None, "textDocumentSync": {"openClose": True, "change": 1 if o.full else 2}}}})
     elif method == "initialized":
         # Some servers wait for this before they do anything.
         send({"jsonrpc": "2.0", "id": "a", "method": "workspace/configuration", "params": {"items": [{}, {}]}})
@@ -169,6 +189,11 @@ while True:
         d = p["textDocument"]
         docs[d["uri"]], versions[d["uri"]], languages[d["uri"]] = d["text"], d["version"], d["languageId"]
         note_open()
+        if len(docs) == 1 and versions[d["uri"]] == 1:
+            for uri, text in texts(d["uri"]):
+                bad = [{"range": {"start": place(text, x.start()), "end": place(text, x.end())}, "message": "bad there"} for x in re.finditer("bad", text)]
+                if uri not in docs and bad:
+                    send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": bad}})
         changed(d["uri"])
     elif method == "textDocument/didSave" and o.dump:
         with open(o.dump + ".saved", "a") as f:
@@ -205,6 +230,15 @@ while True:
                 break
         time.sleep(o.slow)
         send({"jsonrpc": "2.0", "id": m["id"], "result": found})
+    elif method == "textDocument/documentSymbol":
+        uri = p["textDocument"]["uri"]
+        send({"jsonrpc": "2.0", "id": m["id"], "result": list(flat(uri)) if o.flat else names(docs[uri])})
+    elif method == "workspace/symbol":
+        time.sleep(o.slow)
+        if p["query"] == "crash":
+            sys.exit(1)
+        found = [x for u in dict(texts(next(iter(docs)))) for x in flat(u) if p["query"] in x["name"] and (p["query"] or not o.flat)]
+        send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -1, "message": "no"}} if p["query"] == "fail" else {"jsonrpc": "2.0", "id": m["id"], "result": found})
     elif method == "textDocument/rename":
         uri, name = p["textDocument"]["uri"], p["newName"]
         word, by_file = re.escape(word_at(uri, p["position"])), {}
