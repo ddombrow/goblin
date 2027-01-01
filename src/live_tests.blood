@@ -127,7 +127,7 @@ test "a server with several files" {
         s.keys("gggd")
         assert s.until { s => s.name() == "b.go" } && s.e.main_line() == 1 && s.e.of == 2 && s.e.status.contains("unsaved")
         s.keys(":recover!<ret>")
-        assert s.until { s => s.found() == "14-17" } && s.dump(".open") == "a.go b.go"
+        assert s.until { s => s.found() == "14-17" && s.dump(".open") == "a.go b.go" }
         // What isn't saved in one counts for the other, and what's wrong in it is still known.
         s.keys("O<esc>ga")
         assert s.name() == "a.go" && s.until { s => s.found() == "4-7" }
@@ -331,7 +331,8 @@ test "bytes that aren't text" {
         raw.push_bytes(std.bytes.of_str(" é bad\n"))
         s.write_bytes("b.go", raw)
         s.keys(":o ${s.dir}/b.go<ret>")
-        assert s.until { s => s.found() == "13-16" } && s.dump("") == "é𝄞 ?? é bad\n"
+        // Both, as a server that starts may say what's wrong in a file before it's opened.
+        assert s.until { s => s.found() == "13-16" && s.dump("") == "é𝄞 ?? é bad\n" }
         s.keys("glix<esc>")
         assert s.until { s => s.dump("") == "é𝄞 ?? é baxd\n" }
         s.end()
@@ -1057,6 +1058,20 @@ test "help with arguments from a server" {
             let left = s.e.arguments()
             s.end()
             assert is_ready && first && second && third && is_over && again && left == ""
+        }
+    }
+}
+
+test "help when the server says it's at none of the arguments" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for which in ["own", "all"] {
+            let s = Serving.new("lsp-no-argument", "--no-argument $which", ["func add(n int)\n\n"])?
+            let is_ready = s.until { s => s.e.helping.triggers is .Some(_) }
+            s.keys("geAadd(")
+            let is_there = s.until { s => s.e.arguments() != "" }
+            let what = s.e.arguments()
+            s.end()
+            assert is_ready && is_there && what == "[]func add(n int) 1/1 Does add."
         }
     }
 }

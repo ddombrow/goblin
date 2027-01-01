@@ -215,7 +215,7 @@ priv fn Client.forget(mut c: Client, kind: Kind) needs { std.sys.Stdio } {
 
 priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     let uri = quoted(uri_of(c.root))
-    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
+    c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true,\"noActiveParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
@@ -436,32 +436,60 @@ priv fn Client.tell_signatures(c: Client, id: u64, r: std.json.Value) needs { st
         while list.at_view(i) is .Some(x) {
             i += 1
             let label = text_at(x, "label")
-            // One for all of them is from before each could have its own. Without either it's the first.
-            let nth = if is_there(x, "activeParameter") { number_at(x, "activeParameter") } else { number_at(r, "activeParameter") }
-            let (from, to) = if x.get_view("parameters") is .Some(all) { place_of(label, all, nth) } else { (0u64, 0u64) }
+            let (from, to) = if argument_at(r, x) is .Some(nth) && x.get_view("parameters") is .Some(all) { place_of(label, all, nth) } else { (0u64, 0u64) }
             out.push(goblin_api.Way { label, from, to, text: if x.get_view("documentation") is .Some(said) { without_fences(said_in(said)) } else { "" } })
         }
     }
     c.link.signatures(id, number_at(r, "activeSignature"), out)
 }
 
+/// Which argument it's at for the way `x` of `r` to call it. Each may say, or one for all of them, which is from before each
+/// could have its own. Without either it's the first, and with `null` it's none.
+priv fn argument_at(r: std.json.Value, x: std.json.Value) -> Option<u64> {
+    if x.get_view("activeParameter") is .Some(v) { return v.as_u64() }
+    if r.get_view("activeParameter") is .Some(v) { v.as_u64() } else { .Some(0) }
+}
+
 /// Where the parameter `nth` of `all` is in `label`. It's said in units of UTF-16, or by its text. That may also be elsewhere in
 /// the label, so they're looked for in order, and after the bracket.
 priv fn place_of(label: str, all: std.json.Value, nth: u64) -> (u64, u64) {
-    let (i, at) = (0u64, label.find("(") catch { std.NotFound { .. } => 0u64 })
+    let (i, at) = (0u64, opening_of(label))
     while all.at_view(i) is .Some(x) {
-        let .Some(what) = x.get_view("label") else { return (0, 0) }
-        if what.as_str() is .Some(text) {
-            let from = at + (label[at..label.len()].find(text) catch { std.NotFound { .. } => return (0, 0) })
-            at = from + text.len()
-            if i == nth { return (from, at) }
+        let what = x.get_view("label")
+        if what is .Some(w) && w.as_str() is .Some(text) {
+            let found = find_word(label, text, at)
+            if found is .Some(from) { at = from + text.len() }
+            if i == nth { return if found is .Some(from) { (from, at) } else { (0, 0) } }
         } else if i == nth {
-            let (a, z) = (units_in(label, if what.at_view(0) is .Some(v) { v.as_u64() ?? 0 } else { 0 }), units_in(label, if what.at_view(1) is .Some(v) { v.as_u64() ?? 0 } else { 0 }))
+            let .Some(w) = what else { return (0, 0) }
+            let (a, z) = (units_in(label, if w.at_view(0) is .Some(v) { v.as_u64() ?? 0 } else { 0 }), units_in(label, if w.at_view(1) is .Some(v) { v.as_u64() ?? 0 } else { 0 }))
             return if a <= z { (a, z) } else { (0, 0) }
         }
         i += 1
     }
     (0, 0)
+}
+
+/// The bracket after the name. One after a blank is before it, as around what a method in Go is for.
+priv fn opening_of(label: str) -> u64 {
+    for i in 1..label.len() { if label.byte(i) == '(' && label.byte(i - 1) != ' ' { return i } }
+    label.find("(") ?? 0
+}
+
+priv fn is_in_word(c: u8) -> bool { c == '_' || c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// Where `text` is from `at` on, and not as a part of a longer word.
+priv fn find_word(label: str, text: str, at: u64) -> Option<u64> {
+    if text == "" { return .None }
+    let from = at
+    while true {
+        from += label[from..label.len()].find(text) catch { std.NotFound { .. } => return .None }
+        let end = from + text.len()
+        let is_part = (from > 0 && is_in_word(label.byte(from - 1)) && is_in_word(text.byte(0))) || (end < label.len() && is_in_word(label.byte(end)) && is_in_word(text.byte(text.len() - 1)))
+        if !is_part { return .Some(from) }
+        from = end
+    }
+    .None
 }
 
 /// How many bytes of `text` the first `units` of UTF-16 are.
@@ -841,3 +869,18 @@ priv fn Client.diagnostics(mut c: Client, p: std.json.Value) needs { std.sys.Std
 }
 
 priv fn Client.end_of(c: Client, i: u64, range: std.json.Value, key: str) -> u64 { if range.get_view(key) is .Some(p) { c.files[i].doc.at(number_at(p, "line"), number_at(p, "character"), c.in_bytes) } else { 0 } }
+
+test "where an argument is, by its text" {
+    for (label, all, nth, what) in [
+        ("f(a int, b int)", "[{\"label\":\"a int\"},{\"label\":\"b int\"}]", 1u64, (9u64, 14u64))
+        // Not in what comes before the name, or in another word.
+        ("func (s *S) f(s string)", "[{\"label\":\"s\"}]", 0, (14, 15))
+        ("operator()(int a)", "[{\"label\":\"int a\"}]", 0, (11, 16))
+        ("f(int n)", "[{\"label\":\"n\"}]", 0, (6, 7))
+        // One that isn't there doesn't matter for the others.
+        ("f(a, c)", "[{\"label\":\"b\"},{\"label\":\"c\"}]", 1, (5, 6))
+        ("f(a, c)", "[{\"label\":\"b\"},{\"label\":\"c\"}]", 0, (0, 0))
+        ("f a b", "[{\"label\":\"a\"},{\"label\":\"b\"}]", 1, (4, 5))
+        ("f(a, a)", "[{\"label\":\"a\"},{\"label\":\"a\"}]", 1, (5, 6))
+    ] { assert place_of(label, std.json.Value.parse(all)?, nth) == what }
+}

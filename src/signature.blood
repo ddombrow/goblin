@@ -34,15 +34,18 @@ pub fn Editor.end_help(mut e: Editor) {
 
 /// For `signature_help`, which like in Helix has no key until you give it one.
 pub fn Editor.ask_for_help(mut e: Editor) {
-    if e.is_playing() { return }
+    if e.is_in_macro() { return }
     if e.helping.triggers is .None { e.complain("there's no language server that helps with arguments here"); return }
     e.helping.wanted = .Some(0)
     e.helping.by_hand = true
 }
 
+/// Whether the next key goes to something that waits for it, such as the rest of a longer key.
+priv fn Editor.is_amid_key(e: Editor) -> bool { e.prefix != "" || e.held.len() > 0 || e.is_waiting() }
+
 /// Goes to another way to call it. False if the key isn't for that.
 pub fn Editor.help_key(mut e: Editor, k: Key) -> bool {
-    if k.name != "A-n" && k.name != "A-p" { return false }
+    if (k.name != "A-n" && k.name != "A-p") || e.is_amid_key() { return false }
     let .Some(s) = std.mem.replace(mut e.helping.shown, .None) else { return false }
     let n = s.all.len()
     if n > 1 { s.at = (s.at + if k.name == "A-n" { 1 } else { n - 1 }) % n }
@@ -54,13 +57,12 @@ pub fn Editor.help_key(mut e: Editor, k: Key) -> bool {
 pub fn Editor.after_typing_help(mut e: Editor, x: Input, was_inserting: bool, before: (u32, u64)) {
     if e.mode != .Insert { if was_inserting { e.end_help() }; return }
     let .Some(triggers) = e.helping.triggers.clone() else { return }
-    // It may be the start of a longer key.
-    if e.prefix != "" || e.held.len() > 0 || e.is_waiting() { return }
+    if e.is_amid_key() { return }
     let soon = Option<u64>.Some(std.perf.now_ns() + HELP_PAUSE_NS)
     if !was_inserting { if e.settings.auto_signature_help { e.helping.wanted = soon }; return }
     let at = e.selection.main().cursor(e.store, e.root)
     if before == (e.root, at) { return }
-    if e.helping.shown is .Some(_) || e.helping.asked is .Some(_) || e.helping.wanted is .Some(_) { e.helping.wanted = soon; return }
+    if e.helping.shown is .Some(_) || e.helping.asked is .Some(_) || e.helping.wanted is .Some(_) { e.helping.wanted = soon; e.helping.by_hand = false; return }
     if !e.settings.auto_signature_help { return }
     let is_typed = if x is .Key { key } { key.text != "" } else { false }
     if !is_typed { return }
@@ -140,6 +142,8 @@ pub fn draw_help(mut g: terminal.Grid, e: Editor, theme: Theme) {
     if h < std.num.min(spans.len(), MOST_HELP_ROWS - 2) + 2 { return }
     let for_label = std.num.min(spans.len(), h - 2)
     let for_said = if h >= for_label + 4 { std.num.min(h - for_label - 3, said.len()) } else { 0 }
+    // A line that only says there's more is no help.
+    if for_said == 1 && said.len() > 1 { for_said = 0 }
     h = for_label + 2 + if for_said > 0 { for_said + 1 } else { 0 }
     let nth = if s.all.len() > 1 { " ${s.at + 1}/${s.all.len()} " } else { "" }
     let wide = nth.len()
