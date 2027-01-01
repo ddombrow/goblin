@@ -58,6 +58,7 @@ test "in every language" {
         }
         // A bracket in text isn't one in code.
         assert wrong("a.toml", "a = [1, \")\", 2] # )\n", [("/2<ret>mi[", "[1, \")\", 2]")]) == ""
+        assert wrong("a.goblish", "let a = [1, \")\", (2)] // )\nlet b = $$\"c{(3)})\"\n", [("/2<ret>mi(", "[2]"), ("/1<ret>mi[", "[1, \")\", (2)]"), ("/3<ret>mi(", "[3]")]) == ""
         assert wrong("a.yaml", "a: [1, \"]\", 2] # ]\n", [("/2<ret>mi[", "[1, \"]\", 2]")]) == ""
         assert wrong("a.md", "a (b\n\nc (d) e", [("/d<ret>mi(", "[d]"), ("/a<ret>lmm", "[ ]")]) == ""
         assert wrong("a.json", "{\"a\": [1, 2]}", [("/1<ret>mae", "[1]"), ("/\\[<ret>mae", "[\"a\": [1, 2]]")]) == ""

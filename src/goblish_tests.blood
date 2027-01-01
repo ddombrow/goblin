@@ -1,0 +1,119 @@
+/// Files in Goblish: their grammar, the description of what plugins can use, and the server for them.
+namespace goblin
+
+/// The tree of `text` as tree-sitter's own tests have it, without the names of fields, or how many pieces it came in.
+priv fn tree_of(mut g: Grammar, text: str) -> str needs { std.sys.Fs } {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = "a.goblish"
+    g.forget_text()
+    g.load(mut e)
+    g.found[0].update(e)
+    if g.found[0].pieces.len() != 1 { return "${g.found[0].pieces.len()} pieces" }
+    let out = std.bytes.Bytes.new()
+    tree_sitter.write_sexp(g.found[0].pieces[0].tree, g.found[0].lang, mut out)
+    plain_tree(lossy(out.view_of()))
+}
+
+priv fn plain_tree(text: str) -> str {
+    let out = ""
+    for line in text.lines() { for w in line.split(" ") { if w != "" && !w.ends_with(":") { out.push("${if out == "" { "" } else { " " }}$w") } } }
+    out
+}
+
+test "the tests that come with Goblish's grammar" {
+    provide { std.sys.SystemFs } {
+        let g = Grammar { dir: "runtime/grammars" }
+        let n = 0u64
+        for f in std.sys.Fs.list("tools/grammars/corpus/goblish")? {
+            // A test is its name between two lines of `=`, maybe with `:error`, then the text, a line of `-` and the tree.
+            let parts: Vec<str> = []
+            for p in lossy(std.sys.Fs.read("tools/grammars/corpus/goblish/${f.name}")?).split("========================================\n") { parts.push("$p") }
+            let i = 1u64
+            while i + 1 < parts.len() {
+                let (name, body) = (parts[i].clone(), parts[i + 1].clone())
+                let cut = body.find("\n---\n") ?? 0
+                let got = tree_of(mut g, body[0..cut].clone())
+                let wanted = plain_tree(body[cut + 5..body.len()].clone())
+                if name.contains(":error") { assert "$name$got".contains("ERROR") || got.ends_with(" pieces") } else { assert "$name$got" == "$name$wanted" }
+                n += 1
+                i += 2
+            }
+        }
+        assert n == 22
+    }
+}
+
+test "goblin's own plugins have whole trees" {
+    provide { std.sys.SystemFs } {
+        let g = Grammar { dir: "runtime/grammars" }
+        for dir in ["plugins", "runtime/goblish"] {
+            for f in std.sys.Fs.list(dir)? {
+                if !f.name.ends_with(".goblish") { continue }
+                let got = tree_of(mut g, lossy(std.sys.Fs.read("$dir/${f.name}")?))
+                assert "${f.name} ${got.starts_with("(source_file") && !got.contains("ERROR") && !got.contains("MISSING")}" == "${f.name} true"
+            }
+        }
+    }
+}
+
+test "colours of Goblish" {
+    provide { std.sys.SystemFs } {
+        assert tones_of("a.goblish", "import Shapes\nlet f x = g 1 // é\n") == "kkkkkk.tttttt.kkk.f.....f.c.#####."
+        assert tones_of("a.goblish", "let a = \"\"\"b\nlet c = 1\n\"\"\"\nlet d = 2\n") == "kkk.....ssssssssssssssssss.kkk.....c."
+        assert tones_of("a.goblish", "let s = $$\"a{b}\\n\"\nlet mutable x = 'a'\n") == "kkk.....sss...sss.kkk.kkkkkkk.....sss."
+        assert tones_of("a.goblish", "type T = A of Int | B\nlet h = function | A _ -> 1 | B -> 2\n") == "kkkk.t...f.kk.ttt...f.kkk.....kkkkkkkk...f.c....c...f....c."
+        // While it's being written, the rest keeps its colours.
+        assert tones_of("a.goblish", "let a = \"b\nlet c = f (1, [2\nlet d = 3\n") == "kkk.....ss.kkk.....f..c...c.kkk.....c."
+    }
+}
+
+priv fn read_outline(dir: str) -> str needs { std.sys.Fs } { lossy(std.sys.Fs.read("$dir/goblish.api") catch { std.sys.IoError { .. } => Vec.new<u8>() }) }
+priv fn has_outline(dir: str) -> bool needs { std.sys.Fs } { read_outline(dir) != "" }
+
+test "what plugins can use is written down" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        // If this fails, the one at the top has to be made again. goblin writes it next to a copy of a plugin, if
+        // $$GOBLIN_PLUGINS is the folder that's in.
+        let wanted = outline_from("runtime/goblish")?
+        assert read_outline(".") == wanted && wanted.contains("expect plugin : List<Offer>") && wanted.contains("module Editor")
+
+        let dir = "extensions/build/goblish-outline"
+        sh("rm -rf '$dir'")
+        std.sys.Fs.make_dir_all("$dir/own")?
+        std.sys.Fs.make_dir_all("$dir/other")?
+        let all = Plugins { dirs: ["$dir/own", "$dir/other"], helper: built_goblin(), api: "runtime/goblish" }
+        let e = Editor.new([])
+        // Not for another language, nor in another folder.
+        for path in ["$dir/own/a.txt", "$dir/other/a.goblish", "$dir/none/a.goblish", "a.goblish"] { e.path = path.clone(); all.keep_outline(e) }
+        let early = has_outline("$dir/own") || has_outline("$dir/other") || has_outline("$dir/none")
+        e.path = "$dir/own/a.goblish"
+        all.keep_outline(e)
+        let first = read_outline("$dir/own")
+        // One of an older goblin is replaced when you save, and somebody else's isn't.
+        let later: Vec<(str, str)> = []
+        for was in ["// What scripts can use here. The program that runs them writes this file.\ntasks\n", "tasks\n"] {
+            let _ = try { std.sys.Fs.write("$dir/own/goblish.api", std.bytes.of_str(was))?; true } catch { std.sys.IoError { .. } => false }
+            all.keep_outline(e)
+            let before = read_outline("$dir/own")
+            e.saves += 1
+            all.keep_outline(e)
+            later.push((before, read_outline("$dir/own")))
+        }
+        all.stop()
+        assert !early && first == wanted
+        assert later[0].0 != wanted && later[0].1 == wanted && later[1] == ("tasks\n", "tasks\n")
+        sh("rm -rf '$dir'")
+    }
+}
+
+test "the server for Goblish" {
+    let e = Editor.new([])
+    e.path = "a.goblish"
+    assert e.server() == ["goblish", "lsp"].to_vec()
+    for (text, wanted) in [("[language.goblish]\nindent = 2\n", ["goblish", "lsp"].to_vec()), ("[language.goblish]\nserver = [\"x\"]\n", ["x"].to_vec()), ("[language.goblish]\nserver = []\n", [])] {
+        e.use_settings(read_settings(text))
+        assert e.server() == wanted
+    }
+    e.path = "a.go"
+    assert e.server().len() == 0
+}

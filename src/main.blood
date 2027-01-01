@@ -116,6 +116,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let is_looking = files.go_on_picking(mut e)
         // It may have found what Enter was pressed for.
         if e.requests.len() > 0 { open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar) }
+        // First, so that it's there for a server that starts.
+        plugins.keep_outline(e)
         live.step(mut e, mut d, mut files, mut plugins)
         grammar.load(mut e)
         e.fit(screen.grid.rows)

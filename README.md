@@ -70,6 +70,8 @@ server = ["gopls"]
 server = ["rust-analyzer"]
 ```
 
+It knows one by itself: `goblish lsp` for Goblish, if that's on your `PATH`. `server = []` is for none.
+
 Lines with a problem get a `●`, and the bottom line says what it is when you're there. `]d` and `[d` go to the next one
 and the one before, `gd` to where something is defined, and `space k` says what it is, in a box that `Ctrl-d` and
 `Ctrl-u` scroll and any other key closes. There's one server for each project, which is the folder with its `go.work` or
@@ -106,8 +108,7 @@ These come with goblin:
 | `increment.goblish` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
 | `reflow.goblish` | `:reflow 100` breaks lines again to fit 100 columns |
 | `tidy.goblish` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
-| `goblish-syntax.goblish` | Colours and syntax for Goblish files |
-| `roc-syntax.goblish` | The same for Roc files |
+| `roc-syntax.goblish` | Colours and syntax for Roc files |
 
 ### Plugins, in Goblish
 
@@ -120,6 +121,10 @@ let plugin = [Command { name = "shout", doc = "Put the selections in capitals", 
 ```
 
 What a command is told and can ask for is in `runtime/goblish/editor.goblish`, and `plugins/tidy.goblish` has more examples.
+To see what's wrong while you write one, and what can come next, have `goblish` on your `PATH`: goblin uses it as a
+[language server](#language-servers). It knows goblin's own modules from `goblish.api`, which goblin writes next to your
+plugin when you open or save it. `goblish check` uses that file too. `goblish lsp` takes Goblish 0.6.0.
+
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.
 
@@ -234,8 +239,8 @@ get if it has no more than those. goblin remembers which, in its settings.
 
 ## Syntax colours
 
-Blood, C, Go, JSON, JavaScript, TypeScript (also with JSX), Python, Rust, Markdown, TOML and YAML are built in, using
-Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it with three changes: the scanners that some of the
+Blood, C, Go, JSON, JavaScript, TypeScript (also with JSX), Python, Rust, Markdown, TOML, YAML and Goblish are built in,
+using Blood's `tree_sitter` package. `vendor/tree_sitter` is a copy of it with three changes: the scanners that some of the
 grammars need (`scanner_*.blood`), how far the parser looked ahead (`last_seen`), and queries that stay quick when a node
 has thousands of others in it (`named_known`). `tools/grammars/build.py` turns a grammar's generated C into a table in
 `runtime/grammars`. If it has a `scanner.c` of its own, that has to be written in Blood first. The package stops at the
@@ -259,7 +264,7 @@ let plugin = [Language { extensions = ["ini"], highlight = highlight, parts = No
 fails or takes over half a second, there are no colours until the plugin changes. With `parts = Some f` it also has a
 function for the keys that go by syntax, which says what the whole file consists of. That's only asked when one of those
 keys is pressed, and then has two seconds. `runtime/goblish/syntax.goblish` lists what it can say, and
-`plugins/goblish-syntax.goblish` does both for Goblish itself. In Roc the same goes by the platforms `highlighter.roc` and
+`plugins/roc-syntax.goblish` does both for Roc. In Roc the same goes by the platforms `highlighter.roc` and
 `language.roc` in `extensions/platform`.
 
 What a function, an argument or a string is in the built-in languages is in `runtime/grammars/NAME.objects.scm`: Helix's

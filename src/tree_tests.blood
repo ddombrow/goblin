@@ -154,12 +154,12 @@ test "selecting in Roc, with a plugin" {
     }
 }
 
-test "selecting in Goblish, with a plugin in it" {
+test "selecting in Goblish, with code in a text" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let text = "let f a (b: Int) =\n    let c = g a 1\n    match b with\n    | 1 -> $$\"x{h c}\"\n    | _ ->\n        if a then c\n        else d\n\nlet e = 2\n"
-        for (keys, wanted) in [("/1<ret><A-o>", "[g a 1]"), ("/1<ret><A-o><A-o>", "[let c = g a 1]"), ("/h c<ret><A-o>", "[$$\"x{h c}\"]"),
+        for (keys, wanted) in [("/1<ret><A-o>", "[g a 1]"), ("/1<ret><A-o><A-o>", "[c = g a 1]"), ("/h c<ret><A-o>", "[{h c}]"),
             ("/else<ret><A-o>", "[if a then c\n        else d]"), ("/else<ret><A-o><A-o>", "[_ ->\n        if a then c\n        else d]"), ("/Int<ret>maa", "[(b: Int)]"),
-            ("/g<ret>maf", "[${text[0..text.len() - 12]}]"), ("/2<ret><A-o>", "[let e = 2]")] {
+            ("/g<ret>maf", "[${text[4..text.len() - 12]}]"), ("/2<ret><A-o>", "[e = 2]")] {
             assert "$keys ${selected_in("a.goblish", text, keys)}" == "$keys $wanted"
         }
         // Cases that start on the line of the `match`, and one inside another.

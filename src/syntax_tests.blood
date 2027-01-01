@@ -232,6 +232,7 @@ test "changes give the same colours as a fresh start" (seed: u64) {
         keeps_up("a.py", "import a\n\n# one\ndef f(x, y=1):\n    \"\"\"two\n    three\"\"\"\n    if x:\n        for z in y:\n            print(f\"a{z}b\")\n    return 1\n\nclass T:\n    def g(self):\n        pass\n", seed, 12)?
         keeps_up("a.ts", "let a = `b$${c}d`\nfunction f(x?: number): string { return /r/g.test(x) ? \"a\" : \"b\" }\n// one\nclass T<U> { m(): void { f(1) } }\ninterface I { k: string }\n", seed, 12)?
         keeps_up("a.tsx", "const a = (p: P) => <b c=\"d\">it's {p.x} <i/></b>\nfunction f(x: number) { return x }\n// one\n", seed, 12)?
+        keeps_up("a.goblish", "import A\n\n// one\ntype T = B of Int | C\nlet f (x: Int) =\n    match g x with\n    | 1 -> $$\"a{x}b\"\n    | _ ->\n        if x < 2 then \"c\"\n        else \"\"\"d\n\"\"\"\n\nlet h = [{ i = 1, j = -2 }]\n", seed, 12)?
         keeps_up("a.json", "{ \"a\": [1, 2, { \"b\": null }], \"c\": \"d\", \"e\": { \"f\": true } }\n", seed, 12)?
         keeps_up("a.toml", "# one\na = 1\n[b.c]\nd = \"e\"\nf = \"\"\"g\nh\"\"\"\n[[i]]\nj = [1, { k = true }]\n", seed, 12)?
         keeps_up("a.yaml", "# one\na: 1\nb:\n  - c\n  - d: 'e'\n    f: [1, {g: h}]\ni: |\n  j\n   k\n---\nl: &m n\n", seed, 12)?
