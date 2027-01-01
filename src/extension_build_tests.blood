@@ -81,11 +81,11 @@ priv fn try_builds(dir: str, start: str, mut all: Plugins, mut beside: Plugins) 
     beside.dirs = ["$dir/out", "$dir/extensions"]
     e = build_from("$dir/three", "$start|_| [] }]\n", mut beside)?
     assert e.status == "built three: :hello" && std.sys.Fs.exists("$dir/extensions/three.extension")?
-    // One in Heme with the same name is used instead.
-    std.sys.Fs.write("$dir/out/three.heme", std.bytes.of_str("let plugin = []\n"))?
+    // One in Goblish with the same name is used instead.
+    std.sys.Fs.write("$dir/out/three.goblish", std.bytes.of_str("let plugin = []\n"))?
     e = build_from("$dir/three", "$start|_| [] }]\n", mut beside)?
-    std.sys.Fs.remove("$dir/out/three.heme")?
-    assert e.status == "built three: :hello; $dir/out/three.heme goes before it"
+    std.sys.Fs.remove("$dir/out/three.goblish")?
+    assert e.status == "built three: :hello; $dir/out/three.goblish goes before it"
     e = build_from("$dir/two", "app [main!] { pf: platform \"none.roc\" }\n", mut all)?
     assert e.is_error && e.status.starts_with("two wasn't built: ")
     // Starting again, or quitting, stops the one that was going on.

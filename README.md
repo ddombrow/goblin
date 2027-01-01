@@ -94,7 +94,7 @@ Inside rex it does both, as the screen may be on another machine.
 
 ## Plugins
 
-A **plugin** is a text file in Heme: save it as `NAME.heme` in `~/.config/goblin/plugins`, and its commands are there.
+A **plugin** is a text file in Goblish: save it as `NAME.goblish` in `~/.config/goblin/plugins`, and its commands are there.
 An **extension** can do the same, but is written in Roc and compiled. That takes longer to make, and pays off where
 there's much to work out: saying what a file of 400 KB consists of takes 0.04 seconds instead of 0.4.
 
@@ -102,16 +102,16 @@ These come with goblin:
 
 | Plugin | What it does |
 | --- | --- |
-| `comment.heme` | `Ctrl-c` and `Space c` turn line comments on and off |
-| `increment.heme` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
-| `reflow.heme` | `:reflow 100` breaks lines again to fit 100 columns |
-| `tidy.heme` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
-| `heme-syntax.heme` | Colours and syntax for Heme files |
-| `roc-syntax.heme` | The same for Roc files |
+| `comment.goblish` | `Ctrl-c` and `Space c` turn line comments on and off |
+| `increment.goblish` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
+| `reflow.goblish` | `:reflow 100` breaks lines again to fit 100 columns |
+| `tidy.goblish` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
+| `goblish-syntax.goblish` | Colours and syntax for Goblish files |
+| `roc-syntax.goblish` | The same for Roc files |
 
-### Plugins, in Heme
+### Plugins, in Goblish
 
-Heme is a small typed language without side effects. This gives you `:shout`, which puts the selections in capitals:
+Goblish is a small typed language without side effects. This gives you `:shout`, which puts the selections in capitals:
 
 ```fsharp
 let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.texts)]
@@ -119,7 +119,7 @@ let shout (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.tex
 let plugin = [Command { name = "shout", doc = "Put the selections in capitals", gets = Selections, run = shout }]
 ```
 
-What a command is told and can ask for is in `runtime/heme/editor.heme`, and `plugins/tidy.heme` has more examples.
+What a command is told and can ask for is in `runtime/goblish/editor.goblish`, and `plugins/tidy.goblish` has more examples.
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.
 
@@ -162,7 +162,7 @@ this `./build.sh` fetches and builds [musl](https://musl.libc.org) the first tim
 program afresh for each command. One that crashes, takes over two seconds or (on Linux) wants over 512 MB is stopped,
 and the text is left alone.
 
-`extensions` has goblin's own plugins in Roc as well, as examples. goblin uses those in Heme instead, unless you put one
+`extensions` has goblin's own plugins in Roc as well, as examples. goblin uses those in Goblish instead, unless you put one
 of these in your folder.
 
 ### Both
@@ -172,7 +172,7 @@ says so when you use it.
 
 goblin looks in `~/.config/goblin/plugins` and `~/.config/goblin/extensions`, and then in `plugins` and
 `extensions/build` beside the program for those that came with it. One of yours with the same name replaces goblin's,
-and `NAME.heme` goes before `NAME.extension` in the same place. If `$GOBLIN_PLUGINS` is set, it's only the ones in
+and `NAME.goblish` goes before `NAME.extension` in the same place. If `$GOBLIN_PLUGINS` is set, it's only the ones in
 there.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter
@@ -247,7 +247,7 @@ a macro in Rust or C consists of, and JSON in a JavaScript template. That goes b
 in `src/nested.blood`. Code in Markdown can be called by a language's name or by an ending such as `rs`. Selecting by
 syntax doesn't look into such text yet.
 
-Plugins can colour other languages. In Heme such a plugin has a `Language` in its list:
+Plugins can colour other languages. In Goblish such a plugin has a `Language` in its list:
 
 ```fsharp
 let highlight line = [{ len = Str.len line, tone = if Str.starts_with ";" line then Comment else Plain }]
@@ -258,8 +258,8 @@ let plugin = [Language { extensions = ["ini"], highlight = highlight, parts = No
 `highlight` only sees the lines on screen, one at a time, so it can't know about a comment that started above. If it
 fails or takes over half a second, there are no colours until the plugin changes. With `parts = Some f` it also has a
 function for the keys that go by syntax, which says what the whole file consists of. That's only asked when one of those
-keys is pressed, and then has two seconds. `runtime/heme/syntax.heme` lists what it can say, and
-`plugins/heme-syntax.heme` does both for Heme itself. In Roc the same goes by the platforms `highlighter.roc` and
+keys is pressed, and then has two seconds. `runtime/goblish/syntax.goblish` lists what it can say, and
+`plugins/goblish-syntax.goblish` does both for Goblish itself. In Roc the same goes by the platforms `highlighter.roc` and
 `language.roc` in `extensions/platform`.
 
 What a function, an argument or a string is in the built-in languages is in `runtime/grammars/NAME.objects.scm`: Helix's
@@ -289,5 +289,5 @@ it runs on any distribution, which makes it a little slower than one you build y
 
 [MPL-2.0](LICENSE), as much of the editing code, its tests and most of the highlight queries are ported or taken from
 [Helix](https://github.com/helix-editor/helix). `vendor/tree_sitter`, the grammar tables and Blood's highlight query are
-MIT, with their licences beside them. So is [Heme](https://github.com/ddombrow/heme), which `package.blood` pins; its
-licence is in `vendor/heme`.
+MIT, with their licences beside them. So is [Goblish](https://github.com/ddombrow/goblish), which `package.blood` pins; its
+licence is in `vendor/goblish`.

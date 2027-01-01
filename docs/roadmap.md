@@ -1,7 +1,7 @@
 # Roadmap
 
 The aim is **basic parity with Helix**: someone who uses Helix for everyday coding could switch to goblin for a day and
-not have to go back. And **whatever isn't core to the editor should be a plugin** in Heme, or an
+not have to go back. And **whatever isn't core to the editor should be a plugin** in Goblish, or an
 extension in Roc where it needs the speed.
 
 ## What is core?
@@ -16,7 +16,7 @@ Everything else is a plugin. Where a feature is part one and part the other, the
 (a list to pick from) and a plugin the rest (which files are in it). If a plugin can't do something, the first question
 is what the plugin API lacks, not how to add it to the core.
 
-| Core (Blood) | Plugins (Heme) and extensions (Roc) |
+| Core (Blood) | Plugins (Goblish) and extensions (Roc) |
 | --- | --- |
 | Search, regex selection, match mode, macros, jumps | Comments, increment, sort, reflow (all done), case styles |
 | Open files, and the picker's list and matching | What's in each picker: files, open files, text in files, symbols |
@@ -73,17 +73,17 @@ who only use goblin should need neither Roc nor Blood.
 - [ ] **Ask for things:** a plugin asks for something (run this program, a line from the user), and is run again from the
       start with the answers so far. What it may ask for is declared, and approved when it's first used. Then shell
       pipes (`|` `!` `$`) and formatters (`=`).
-- [ ] **Plugins in Heme,** a small typed language without side effects, made to be embedded. A plugin is then a text file:
+- [ ] **Plugins in Goblish,** a small typed language without side effects, made to be embedded. A plugin is then a text file:
       no Roc, no building, and well under 0.1 ms to run on a few lines. They run in a plugin host (`src/sidecar.blood`),
       which is goblin started once more and confined like extensions, and on Linux more tightly, as it can't start any program. It
       stays running, and if it crashes or hangs goblin starts another. This is instead of keeping each extension running.
       - [x] A prototype: the host, confined, with `comment` run in it and killed in the middle of a call
-      - [x] Heme in a repository of its own, with a version to depend on: `package.blood` pins it
-      - [x] goblin uses the host: `.heme` files in the plugins folder, read again when they change, and what's wrong in
+      - [x] Goblish in a repository of its own, with a version to depend on: `package.blood` pins it
+      - [x] goblin uses the host: `.goblish` files in the plugins folder, read again when they change, and what's wrong in
             one shown with its line. Typing waits 50 ms for a plugin at most, and an answer for text that has changed is dropped.
-      - [x] Try to break out of the host, as `extensions/check_confined.sh` does for the others, and fuzz Heme: by hand, on Linux
-      - [x] `comment`, `increment`, `reflow` and `tidy` in Heme. The ones in Roc are only there to compare them with.
-      - [x] Colours and syntax from Heme, for Roc and for Heme itself. For Roc it says the same as the one in Roc did: in
+      - [x] Try to break out of the host, as `extensions/check_confined.sh` does for the others, and fuzz Goblish: by hand, on Linux
+      - [x] `comment`, `increment`, `reflow` and `tidy` in Goblish. The ones in Roc are only there to compare them with.
+      - [x] Colours and syntax from Goblish, for Roc and for Goblish itself. For Roc it says the same as the one in Roc did: in
             0.6 ms rather than 1.0 for the colours of 50 lines, and 23 ms rather than 5 for what 1,175 lines consist of.
       - [x] Plugins in Roc are now **extensions,** for what needs the speed: language servers and heavy computing
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
@@ -128,7 +128,7 @@ only running the server and drawing what comes back.
 - [ ] Completion of words in open files and of paths, and entries with places to fill in (snippets)
 - [ ] Core: marks beside the text for git changes
 - [ ] Extension: `gr`, the lists of problems and symbols, rename, formatting
-- [ ] Then the host for plugins in Heme as an extension like that, written in Blood and using Heme as it is. The core is left
+- [ ] Then the host for plugins in Goblish as an extension like that, written in Blood and using Goblish as it is. The core is left
       with one kind of thing outside it, and another language can be added without changing it.
 
 If typing can't stay quick this way, the protocol moves to the core and the choices about it stay in the extension.

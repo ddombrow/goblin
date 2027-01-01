@@ -1,5 +1,5 @@
-/// The plugin host: goblin started once more, as `goblin --host-plugins`, to run plugins written in Heme. It's confined
-/// before it's given anything, so that even a plugin that breaks out of Heme's machine has nowhere to go, and if it
+/// The plugin host: goblin started once more, as `goblin --host-plugins`, to run plugins written in Goblish. It's confined
+/// before it's given anything, so that even a plugin that breaks out of Goblish's machine has nowhere to go, and if it
 /// crashes that costs one answer. goblin reads the files and sends them, as the host can't.
 ///
 /// Both sides are the same program, so what they say can change freely. A message is its length in 4 bytes and then a list
@@ -19,19 +19,19 @@ pub const CONFINED: str = "confined"
 /// Longer than any message should be.
 priv const MAX_MESSAGE: u64 = 268435456
 /// What one command may do and hold. Steps should run out before goblin's own limit on the time does, as that costs the host.
-priv const RUN_LIMITS: heme.Limits = heme.Limits { max_steps: 200000000, max_bytes: 268435456 }
+priv const RUN_LIMITS: goblish.Limits = goblish.Limits { max_steps: 200000000, max_bytes: 268435456 }
 /// The same for colours, which goblin waits for less long.
-priv const TONES_LIMITS: heme.Limits = heme.Limits { max_steps: 50000000 }
-/// What a part can be, in the order of `number` in `runtime/heme/driver.heme`.
+priv const TONES_LIMITS: goblish.Limits = goblish.Limits { max_steps: 50000000 }
+/// What a part can be, in the order of `number` in `runtime/goblish/driver.goblish`.
 priv const PART_NAMES: [str; 16] = ["named", "mark", "text", "code", "+f", "+t", "+a", "+c", "+T", "+e", "-f", "-t", "-a", "-c", "-T", "-e"]
 
 // The host's side.
 
-priv struct Hosted { host: heme.Host, programs: Vec<(str, heme.Program)> }
+priv struct Hosted { host: goblish.Host, programs: Vec<(str, goblish.Program)> }
 
 /// What the host does until goblin goes away.
 /// `again` is whether it's confined already, as on macOS it has to start itself once more for that.
-pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel, heme.Natives } {
+pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Kernel, goblish.Natives } {
     let own = ""
     if !std.os.linux() && !again {
         own = std.os.self_path() catch { std.os.Errno { .. } => "" }
@@ -40,7 +40,7 @@ pub fn host_plugins(again: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os
     }
     let trouble = confine_self(own, [HOST_PLUGINS.clone(), CONFINED.clone()], again)
     if trouble != "" { let _ = try { std.sys.Stdio.write_out(framed(["problem", trouble.clone()]))?; true } catch { std.sys.IoError { .. } => false }; return 1 }
-    let all = Hosted { host: heme.Host.new(), programs: [] }
+    let all = Hosted { host: goblish.Host.new(), programs: [] }
     let input = std.bytes.Bytes.new()
     let used = 0u64
     try {
@@ -67,11 +67,11 @@ priv fn framed(list: Vec<str>) -> Vec<u8> {
 
 priv fn has_message(b: [u8]) -> bool { b.len() >= 4 && b.len() - 4 >= std.bytes.load_u32_le(b, 0).to_u64() }
 
-priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { heme.Natives } fails { PluginFault } {
+priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { goblish.Natives } fails { PluginFault } {
     if asked.len() < 2 { fail PluginFault { why: "it was asked nothing" } }
     match asked[0] {
         "start" => {
-            all.host = heme.Host.new()
+            all.host = goblish.Host.new()
             all.programs = []
             for i in 0..(asked.len() - 1) / 2 {
                 let (name, source) = (asked[i * 2 + 1].clone(), asked[i * 2 + 2].clone())
@@ -86,7 +86,7 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { heme
                 .Ok(p) => p.clone()
                 .Err(wrong) => fail PluginFault { why: "line ${wrong[0].span.line}, column ${wrong[0].span.col}: ${wrong[0].message}" }
             }
-            let info = program.call("info", [], heme.Limits {}) catch { e => fail PluginFault { why: e.fault.message.clone() } }
+            let info = program.call("info", [], goblish.Limits {}) catch { e => fail PluginFault { why: e.fault.message.clone() } }
             let out: Vec<str> = ["ok"]
             if info is .List(list) { for x in list { out.push(x.text() ?? "") } }
             for i in 0..all.programs.len() { if all.programs[i].0 == asked[1] { all.programs[i] = (asked[1].clone(), move program); return out } }
@@ -98,7 +98,7 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { heme
             actions_out(all.call(asked[1], "run", [.Str(command), move context], RUN_LIMITS)?)
         }
         "colours" if asked.len() > 2 => {
-            let lines: Vec<heme.Value> = []
+            let lines: Vec<goblish.Value> = []
             for i in 3..asked.len() { lines.push(.Str(asked[i].clone())) }
             let out: Vec<str> = ["ok"]
             if all.call(asked[1], "colours", [.Str(asked[2].clone()), .List(move lines)], TONES_LIMITS)? is .List(list) { for x in list { out.push(x.text() ?? "") } }
@@ -115,7 +115,7 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> needs { heme
     }
 }
 
-priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [heme.Value], limits: heme.Limits) -> heme.Value needs { heme.Natives } fails { PluginFault } {
+priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [goblish.Value], limits: goblish.Limits) -> goblish.Value needs { goblish.Natives } fails { PluginFault } {
     for p in all.programs {
         if p.0 != plugin { continue }
         return p.1.call(name, args, limits) catch { e => fail PluginFault { why: "${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}" } }
@@ -123,12 +123,12 @@ priv fn Hosted.call(all: Hosted, plugin: str, name: str, args: [heme.Value], lim
     fail PluginFault { why: "the host doesn't have it" }
 }
 
-priv fn number_of(text: str) -> heme.Value { .Int(std.num.parse_i64(text) ?? 0) }
+priv fn number_of(text: str) -> goblish.Value { .Int(std.num.parse_i64(text) ?? 0) }
 
 /// The command and its `Context`, from what `Editor.input_for` says after the plugin's name.
-priv fn told_to(asked: Vec<str>) -> (str, heme.Value) fails { PluginFault } {
+priv fn told_to(asked: Vec<str>) -> (str, goblish.Value) fails { PluginFault } {
     let command = ""
-    let fields: Vec<(str, heme.Value)> = []
+    let fields: Vec<(str, goblish.Value)> = []
     let at = 2u64
     while at < asked.len() {
         let (what, v) = next_of(asked, mut at)?
@@ -137,12 +137,12 @@ priv fn told_to(asked: Vec<str>) -> (str, heme.Value) fails { PluginFault } {
             "command" => command = one
             "count" | "tab" => fields.push((what.clone(), number_of(one)))
             "comment" => {
-                let marks: Vec<heme.Value> = []
+                let marks: Vec<goblish.Value> = []
                 for i in 2..v.len() { marks.push(.Str(v[i].clone())) }
                 fields.push(("comment", .Record([("line", .List(move marks)), ("open", .Str(one)), ("close", .Str(if v.len() > 1 { v[1].clone() } else { "" }))])))
             }
             "selections" | "texts" => {
-                let list: Vec<heme.Value> = []
+                let list: Vec<goblish.Value> = []
                 for i in 0..v.len() / 3 {
                     let (a, b, c) = (number_of(v[i * 3]), number_of(v[i * 3 + 1]), v[i * 3 + 2].clone())
                     list.push(.Record(if what == "texts" { [("from", move a), ("line", move b), ("text", .Str(c))] } else { [("from", move a), ("to", move b), ("back", .Bool(c == "back"))] }))
@@ -156,7 +156,7 @@ priv fn told_to(asked: Vec<str>) -> (str, heme.Value) fails { PluginFault } {
 }
 
 /// The actions, as other plugins answer them.
-priv fn actions_out(done: heme.Value) -> Vec<str> {
+priv fn actions_out(done: goblish.Value) -> Vec<str> {
     let out: Vec<str> = ["ok"]
     let .List(list) = done else { return out }
     for one in list {

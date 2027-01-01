@@ -6,7 +6,7 @@ priv const SECOND: u64 = 1000000000
 /// What a host is told first.
 priv fn api() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let api: Vec<str> = ["start"]
-    for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] { api.push("$name"); api.push(lossy(std.sys.Fs.read("runtime/heme/$file.heme")?)) }
+    for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] { api.push("$name"); api.push(lossy(std.sys.Fs.read("runtime/goblish/$file.goblish")?)) }
     api
 }
 
@@ -35,7 +35,7 @@ priv fn run_with_nothing() -> Vec<str> {
     ctx
 }
 
-test "a plugin in Heme does what the one in Roc does" {
+test "a plugin in Goblish does what the one in Roc does" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let e = Editor.new(std.bytes.of_str("  a\n\n    b\n"))
         e.path = "a.c"
@@ -43,7 +43,7 @@ test "a plugin in Heme does what the one in Roc does" {
         let spans = e.touched_spans()
         let input: Vec<str> = ["run", "comment"]
         for x in e.input_for("comment", "", 1, "\"", spans) ?? [] { input.push(x.clone()) }
-        let got = asked([["load", "comment", lossy(std.sys.Fs.read("plugins/comment.heme")?)], input], 5 * SECOND)?
+        let got = asked([["load", "comment", lossy(std.sys.Fs.read("plugins/comment.goblish")?)], input], 5 * SECOND)?
         assert got == ["command|3|comment|lines|Turn line comments on or off|", "replace|3|  // a||  //   b|"]
         e.perform(decode_actions(["replace", "3", "  // a", "", "  //   b"])?, spans, .Lines)
         assert lossy(e.text()) == "  // a\n\n  //   b\n"

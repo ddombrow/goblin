@@ -74,9 +74,9 @@ def main():
         version = subprocess.check_output([goblin, "--version"], text=True).split()[1]
         if f"goblin-{version}-" not in name:
             sys.exit(f"{name} has goblin {version} in it")
-        # One in Heme needs nothing but its text.
+        # One in Goblish needs nothing but its text.
         os.makedirs(os.path.join(home, ".config/goblin/plugins"))
-        with open(os.path.join(home, ".config/goblin/plugins/hello.heme"), "w") as f:
+        with open(os.path.join(home, ".config/goblin/plugins/hello.goblish"), "w") as f:
             f.write('let plugin = [Command { name = "hello", doc = "", gets = Selections, run = fun _ -> [Insert "hello "] }]\n')
         server = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "extensions/blood/lsp/fake_server.py")
         with open(os.path.join(home, ".config/goblin/config.toml"), "w") as f:
@@ -85,7 +85,7 @@ def main():
         for what, file, text, keys, wanted in [
             ("a plugin", "a.txt", "a 1\n", [b"%", b":shout\r"], "A 1\n"),
             ("another", "b.txt", "7\n", [b"\x01"], "8\n"),
-            ("a plugin in Heme", "h.txt", "you\n", [b":hello\r"], "hello you\n"),
+            ("a plugin in Goblish", "h.txt", "you\n", [b":hello\r"], "hello you\n"),
             ("a grammar", "c.c", "int f(void) { return a + b; }\n", [b"fa", b";", b"\x1bo", b"d"], "int f(void) { return ; }\n"),
             ("a plugin's syntax", "d.roc", "x = [1, 2]\n", [b"f1", b";", b"mdm"], "x = 1, 2\n"),
             ("a language server", "f.go", "one\nfunc one\n", [b"gd", b"d"], "one\nfunc ne\n"),

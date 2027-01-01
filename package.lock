@@ -26,13 +26,13 @@ Lock {
       path: "pkg/git/config"
     }
     LockedDep {
-      name: "heme"
-      url: "https://github.com/ddombrow/heme.git"
-      version: "0.1.1"
-      ref: "refs/tags/v0.1.1"
-      commit: "e3d50ea8f17e024edb8737d3a87842cb9f62761a"
-      hash: "blake3:1976d6fa5a1a5f1b086c4f15440320dd169ab5eceffc79e8f42784e45dff2cb6"
-      path: "heme"
+      name: "goblish"
+      url: "https://github.com/ddombrow/goblish.git"
+      version: "0.5.0"
+      ref: "refs/tags/v0.5.0"
+      commit: "3865c74e279843d13f84f69838bb70439b87e2e1"
+      hash: "blake3:5af695c57d8fbe7835719c8c2edc2f62ec8adc3480b137c5b062a70258d697cb"
+      path: "lang"
     }
     LockedDep {
       name: "regex"

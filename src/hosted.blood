@@ -1,4 +1,4 @@
-/// Plugins in Heme, which are text files that the plugin host (`src/sidecar.blood`) runs. goblin starts that before the first
+/// Plugins in Goblish, which are text files that the plugin host (`src/sidecar.blood`) runs. goblin starts that before the first
 /// command, gives it each plugin when it's new or has changed, and starts another if anything happens to it.
 namespace goblin
 
@@ -29,7 +29,7 @@ pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins) needs { std.sys.Pro
         let has = false
         for c in p.commands { if c.name == run.name { has = true } }
         if !has { continue }
-        if !p.is_heme { e.run_program_plugin(all, run.name, told); return }
+        if !p.is_goblish { e.run_program_plugin(all, run.name, told); return }
         path = p.path.clone()
         break
     }
@@ -79,19 +79,19 @@ pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Proce
     if all.is_waiting() { return }
     if all.is_hostless && !asked {
         let is_new = false
-        for p in all.loaded { if p.is_heme && p.problem == "" { is_new = true } }
+        for p in all.loaded { if p.is_goblish && p.problem == "" { is_new = true } }
         if !is_new { return }
     }
     for i in 0..all.loaded.len() {
         let one = (all.loaded[i].path.clone(), all.loaded[i].modified)
-        if !all.loaded[i].is_heme || all.loaded[i].is_bad { continue }
+        if !all.loaded[i].is_goblish || all.loaded[i].is_bad { continue }
         if all.hosted is .None {
             let trouble = all.start_hosting()
             all.is_hostless = trouble != ""
             if trouble != "" {
                 // It would be the same for the others.
                 for k in 0..all.loaded.len() {
-                    if !all.loaded[k].is_heme || all.loaded[k].is_bad { continue }
+                    if !all.loaded[k].is_goblish || all.loaded[k].is_bad { continue }
                     all.loaded[k].commands = []
                     all.loaded[k].syntaxes = []
                     all.loaded[k].trees = []
@@ -130,9 +130,9 @@ pub fn Plugins.give_plugins(mut all: Plugins, asked: bool) needs { std.sys.Proce
 /// Asks the plugin at `i`, which is for the open file, something about its language.
 pub fn Editor.ask_language(e: Editor, mut all: Plugins, i: u64, what: str, rest: Vec<str>, timeout_ns: u64) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     let input: Vec<str> = [what.clone()]
-    if all.loaded[i].is_heme { input.push(all.loaded[i].path.clone()); input.push(e.ending_for(if what == "parts" { all.loaded[i].trees.clone() } else { all.loaded[i].syntaxes.clone() }) ?? "") }
+    if all.loaded[i].is_goblish { input.push(all.loaded[i].path.clone()); input.push(e.ending_for(if what == "parts" { all.loaded[i].trees.clone() } else { all.loaded[i].syntaxes.clone() }) ?? "") }
     for x in rest { input.push(x.clone()) }
-    if !all.loaded[i].is_heme { return unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), timeout_ns)?)? }
+    if !all.loaded[i].is_goblish { return unpack(ask_plugin(all.helper, all.loaded[i].path, "run", pack(input), timeout_ns)?)? }
     if all.running is .Some(r) { fail PluginFault { why: "${r.name} is still running" } }
     let .Some(s) = std.mem.replace(mut all.hosted, .None) else { fail PluginFault { why: "there's no plugin host" } }
     let fault: Option<HostFault> = .None
@@ -156,7 +156,7 @@ priv fn Plugins.start_hosting(mut all: Plugins) -> str needs { std.sys.Process, 
     let input: Vec<str> = ["start"]
     for (name, file) in [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")] {
         input.push("$name")
-        input.push(lossy(std.sys.Fs.read("${all.api}/$file.heme") catch { std.sys.IoError { kind, .. } => return "${all.api}/$file.heme: ${why(kind)}" }))
+        input.push(lossy(std.sys.Fs.read("${all.api}/$file.goblish") catch { std.sys.IoError { kind, .. } => return "${all.api}/$file.goblish: ${why(kind)}" }))
     }
     let s = start_sidecar(all.helper) catch { std.sys.IoError { kind, .. } => return why(kind) }
     let trouble = try { let _ = s.ask(input, PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, .. } => if why == "" { "it said nothing" } else { why.clone() } }
