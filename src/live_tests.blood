@@ -26,7 +26,7 @@ priv fn Serving.new(name: str, options: str, texts: Vec<str>) -> Serving needs {
     let args = ""
     for x in options.split(" ") { if x != "" { args.push(", \"$x\"") } }
     let (e, d) = open_file("$dir/a.go")?
-    let s = Serving { e: move e, d: move d, dir: dir.clone(), plugins: Plugins { dirs: ["extensions/build"], helper: built_goblin(), api: "runtime/heme" } }
+    let s = Serving { e: move e, d: move d, dir: dir.clone(), plugins: Plugins { dirs: ["extensions/build"], helper: built_goblin(), api: "runtime/goblish" } }
     s.e.file = s.files.add_front()
     s.e.use_settings(read_settings("[language.go]\nserver = [\"python3\", \"$server\", \"--dump\", \"$dir/dump\"$args]\n[language.c]\nserver = [\"/no/such/server\"]\n[language.typescript]\nserver = [\"python3\", \"$server\", \"--dump\", \"$dir/dump\"$args]\n[keys.normal]\nX = ['goto_definition', 'extend_to_line_bounds']\n"))
     s.live.step(mut s.e, mut s.d, mut s.files, mut s.plugins)

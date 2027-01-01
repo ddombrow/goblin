@@ -129,8 +129,8 @@ def measure(command, env, folder):
     source("large C file with errors", path("errors.c", c_file(1500, True)))
 
     # Coloured by a plugin, which has to start first.
-    with open(os.path.join(HOME, "plugins/heme-syntax.heme")) as f:
-        source("Heme file", path("a.heme", "// stdio\n" + f.read()))
+    with open(os.path.join(HOME, "plugins/goblish-syntax.goblish")) as f:
+        source("Goblish file", path("a.goblish", "// stdio\n" + f.read()))
 
     e = Editor(command, path("cursors.txt", "some words on a line\n" * 20000), env)
     e.opened(b"words")
@@ -192,10 +192,10 @@ LIMITS = {
     "large C file with errors: move down": 6,
     "large C file with errors: type a letter": 8,
     "large C file with errors: memory": 80,
-    "Heme file: open": 50,
-    "Heme file: move down": 10,
-    "Heme file: type a letter": 10,
-    "Heme file: memory": 80,
+    "Goblish file: open": 50,
+    "Goblish file: move down": 10,
+    "Goblish file: type a letter": 10,
+    "Goblish file: memory": 80,
     "20,000 cursors: make them": 200,
     "20,000 cursors: type a letter": 50,
     "20,000 cursors: memory": 200,

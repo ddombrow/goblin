@@ -4,7 +4,7 @@ namespace goblin
 priv struct Listing { e: Editor, d: Disk = Disk {}, files: Files = Files {}, plugins: Plugins, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "" } }
 
 priv fn Listing.new(settings: str, text: str, dir: str) -> Listing needs { std.sys.Fs } {
-    let l = Listing { e: Editor.new(std.bytes.of_str(text)), plugins: Plugins { dirs: [dir.clone()], helper: built_goblin(), api: "runtime/heme" } }
+    let l = Listing { e: Editor.new(std.bytes.of_str(text)), plugins: Plugins { dirs: [dir.clone()], helper: built_goblin(), api: "runtime/goblish" } }
     l.e.file = l.files.add_front()
     l.e.use_settings(read_settings(settings))
     l

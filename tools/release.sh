@@ -24,18 +24,18 @@ if [ "$(uname -s)" = Linux ]; then
 else
     cp goblin "$to/goblin"
 fi
-cp plugins/*.heme "$to/plugins/"
-# Extensions that aren't there as plugins in Heme too.
+cp plugins/*.goblish "$to/plugins/"
+# Extensions that aren't there as plugins in Goblish too.
 for f in extensions/*.roc; do
     name_of=$(basename "$f" .roc)
-    [ -e "plugins/$name_of.heme" ] || { mkdir -p "$to/extensions/build"; cp "extensions/build/$name_of.extension" "$to/extensions/build/"; }
+    [ -e "plugins/$name_of.goblish" ] || { mkdir -p "$to/extensions/build"; cp "extensions/build/$name_of.extension" "$to/extensions/build/"; }
 done
 mkdir -p "$to/extensions/build"
 cp extensions/build/lsp.extension "$to/extensions/build/"
 cp -R runtime "$to/"
 cp LICENSE "$to/"
 cp vendor/tree_sitter/LICENSE "$to/licences/tree_sitter.txt"
-cp vendor/heme/LICENSE "$to/licences/heme.txt"
+cp vendor/goblish/LICENSE "$to/licences/goblish.txt"
 cp .tools/blood/LICENSE "$to/licences/blood.txt"
 cp .tools/blood/UNICODE-LICENSE.txt "$to/licences/unicode.txt"
 cp "$roc/LICENSE" "$to/licences/roc.txt"

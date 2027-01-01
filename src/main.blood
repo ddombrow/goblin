@@ -1,7 +1,7 @@
 namespace goblin
 
 pub const VERSION: str = "0.1.0"
-priv const USAGE: str = "usage: goblin [FILE]...\n       goblin FOLDER      to pick a file in it\n\nPlugins are .heme files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
+priv const USAGE: str = "usage: goblin [FILE]...\n       goblin FOLDER      to pick a file in it\n\nPlugins are .goblish files in ~/.config/goblin/plugins, and extensions .extension files in\n~/.config/goblin/extensions. Others came with goblin. If $$GOBLIN_PLUGINS is set, it's only those in there.\n"
 /// How long after the last key the recovery file is written.
 priv const IDLE_NS: u64 = 1000000000
 /// How often to look whether an extension has been built.
@@ -35,20 +35,20 @@ priv fn own_program() -> str needs { std.os.Libc } {
     std.os.self_path() catch { std.os.Errno { .. } => "" }
 }
 
-/// Where the grammars and what plugins in Heme can use are: next to the program unless told otherwise.
+/// Where the grammars and what plugins in Goblish can use are: next to the program unless told otherwise.
 priv fn runtime_dir() -> str needs { std.sys.Env, std.os.Libc } { std.sys.Env.var_non_empty("GOBLIN_RUNTIME") ?? "${program_dir()}/runtime" }
 
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, heme.Natives.None,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, goblish.Natives.None,
     } {
         try { start()? } catch { std.sys.IoError { .. } => 1 }
     }
 }
 
 priv fn start() -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, heme.Natives }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Kernel, goblish.Natives }
     fails { std.sys.IoError }
 {
     let args = std.os.args()
@@ -88,7 +88,7 @@ priv fn start() -> u8
         return 1
     }
     let clipboard = find_clipboard()
-    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/heme" }
+    let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/goblish" }
     let live = Live {}
     run(mut host, mut e, mut d, mut files, mut plugins, mut live, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
     live.stop()

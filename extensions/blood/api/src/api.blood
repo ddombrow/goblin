@@ -39,7 +39,7 @@ pub struct Language { pub extensions: Vec<str>, pub highlight: fn(str) -> Vec<Sp
 @derive(Copy, Eq, Show) pub struct Span { pub len: u64, pub tone: Tone }
 
 @derive(Copy, Eq, Show) pub enum Thing { Function, Type, Argument, Comment, Test, Entry }
-/// What a part can be. `runtime/heme/syntax.heme` says more about each.
+/// What a part can be. `runtime/goblish/syntax.goblish` says more about each.
 @derive(Copy, Eq, Show) pub enum Is { Named, Mark, All { thing: Thing }, Inside { thing: Thing }, Quoted, Code }
 /// Something in the text, from the byte `from` up to `to`.
 @derive(Copy, Eq, Show) pub struct Part { pub from: u64, pub to: u64, pub is: Is }

@@ -6,12 +6,12 @@ namespace goblin
 pub struct Language { pub name: str, pub indent: str, pub tab: u64 }
 
 /// From Helix's `languages.toml`: the name, spaces to a level (0 for a tab), how wide a tab is, and then endings, and
-/// whole file names after a `=`. Where it differs: `.h` is C, as goblin has a grammar for that, and Blood, Roc, Heme
+/// whole file names after a `=`. Where it differs: `.h` is C, as goblin has a grammar for that, and Blood, Roc, Goblish
 /// and Emacs Lisp are ours.
 priv const LANGUAGES: [str; 68] = [
     "blood 4 4 blood",
     "roc 0 4 roc",
-    "heme 4 4 heme",
+    "goblish 4 4 goblish",
     "c 2 2 c h",
     "cpp 2 2 cc hh c++ cpp hpp ipp tpp cxx hxx ixx txx ino C H cu cuh cppm h++ ii inl",
     "go 0 4 go",
@@ -89,7 +89,7 @@ pub struct Marks { pub line: Vec<str> = [], pub open: str = "", pub close: str =
 priv const MARKS: [str; 31] = [
     "blood : // /// :",
     "roc : # ## :",
-    "json heme : // :",
+    "json goblish : // :",
     "c cpp : // /// //! : /* */",
     "go javascript jsx typescript tsx java kotlin typst scala odin d protobuf jsonc scss : // : /* */",
     "rust : // /// //! : /* */",

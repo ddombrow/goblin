@@ -1,6 +1,6 @@
 /// Plugins, and extensions, which are the same in Roc: small programs that turn a command and some text into a list of things
 /// to do. Each command starts one afresh, so one that crashes or hangs costs nothing but its
-/// own answer, and a rebuilt one is used straight away. `extensions/host` is their side of this. Plugins in Heme
+/// own answer, and a rebuilt one is used straight away. `extensions/host` is their side of this. Plugins in Goblish
 /// are found here too, but `src/hosted.blood` runs them. Where the two do the same, both are called plugins in the code.
 namespace goblin
 
@@ -38,8 +38,8 @@ pub struct Plugin {
     pub trees: Vec<str> = []
     /// Why it couldn't be used, if it couldn't.
     pub problem: str = ""
-    /// Whether it's in Heme. Then the plugin host says what its commands are, before the first command after a change.
-    pub is_heme: bool = false
+    /// Whether it's in Goblish. Then the plugin host says what its commands are, before the first command after a change.
+    pub is_goblish: bool = false
     /// Whether the host was lost over reading it, so that it isn't tried again until it changes.
     is_bad: bool = false
     /// The same for what it was asked about its language: `colours` or `parts`.
@@ -57,7 +57,7 @@ pub struct Plugins {
     pub loaded: Vec<Plugin> = []
     /// One to build.
     pub to_build: Option<Job> = .None
-    /// Where what plugins in Heme can use is: `runtime/heme`.
+    /// Where what plugins in Goblish can use is: `runtime/goblish`.
     pub api: str = ""
     /// What runs those. `Plugins.stop` ends it.
     pub hosted: Option<Sidecar> = .None
@@ -250,23 +250,23 @@ pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
         let names: Vec<(str, bool)> = []
         try {
             for f in std.sys.Fs.list(dir)? {
-                for (ending, in_roc) in [(".heme", false), (".extension", true)] {
+                for (ending, in_roc) in [(".goblish", false), (".extension", true)] {
                     if f.name.ends_with(ending) && f.name != ending { names.push((f.name[0..f.name.len() - ending.len()].clone(), in_roc)) }
                 }
             }
         } catch { std.sys.IoError { .. } => {} }
-        // Where two have the same command, it's the first by folder and then by name. One in Heme comes before the same in
+        // Where two have the same command, it's the first by folder and then by name. One in Goblish comes before the same in
         // Roc, and takes its place.
         names.sort()
         for (stem, in_roc) in names {
             if seen.contains(stem) { continue }
-            let path = "$dir/$stem${if in_roc { ".extension" } else { ".heme" }}"
+            let path = "$dir/$stem${if in_roc { ".extension" } else { ".goblish" }}"
             // One that can't be read, such as a dead link, doesn't stop the others.
             let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
             seen.push(stem.clone())
             let known: Option<Plugin> = .None
             for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
-            found.push(known ?? if !in_roc { Plugin { path: path.clone(), modified, commands: [], is_heme: true } } else { inspect(all.helper, path, modified) })
+            found.push(known ?? if !in_roc { Plugin { path: path.clone(), modified, commands: [], is_goblish: true } } else { inspect(all.helper, path, modified) })
         }
     }
     all.loaded = move found
@@ -363,11 +363,11 @@ pub fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: st
     .Some(move input)
 }
 
-/// Runs a plugin command on the editor. What it does is one undo step. If there are plugins in Heme, that's left to the next
+/// Runs a plugin command on the editor. What it does is one undo step. If there are plugins in Goblish, that's left to the next
 /// `go_on_hosting`.
 pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
-    for p in all.loaded { if p.is_heme { all.to_run = .Some(Run { name: name.clone(), arg: arg.clone(), count, register: register.clone() }); return } }
+    for p in all.loaded { if p.is_goblish { all.to_run = .Some(Run { name: name.clone(), arg: arg.clone(), count, register: register.clone() }); return } }
     if e.input_of(all, name, arg, count, register) is .Some(told) { e.run_program_plugin(all, name, told) }
 }
 
@@ -433,7 +433,7 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
         if all.tones_of == wanted { return all.tones.clone() }
         let lines: Vec<str> = []
         // They come with the next text or the next key.
-        if all.loaded[i].is_heme && all.is_waiting() { return [] }
+        if all.loaded[i].is_goblish && all.is_waiting() { return [] }
         for l in text.split("\n") { lines.push("$l") }
         let out: Vec<Tone> = []
         try {

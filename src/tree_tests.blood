@@ -13,7 +13,7 @@ priv fn selected_in(name: str, text: str, keys: str) -> str needs { std.sys.Fs, 
 
 priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process } {
     let d = Disk {}
-    let plugins = Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/heme" }
+    let plugins = Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/goblish" }
     let clipboard = Clipboard {}
     let files = Files {}
     let grammar = Grammar { dir: "runtime/grammars" }
@@ -154,19 +154,19 @@ test "selecting in Roc, with a plugin" {
     }
 }
 
-test "selecting in Heme, with a plugin in it" {
+test "selecting in Goblish, with a plugin in it" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let text = "let f a (b: Int) =\n    let c = g a 1\n    match b with\n    | 1 -> $$\"x{h c}\"\n    | _ ->\n        if a then c\n        else d\n\nlet e = 2\n"
         for (keys, wanted) in [("/1<ret><A-o>", "[g a 1]"), ("/1<ret><A-o><A-o>", "[let c = g a 1]"), ("/h c<ret><A-o>", "[$$\"x{h c}\"]"),
             ("/else<ret><A-o>", "[if a then c\n        else d]"), ("/else<ret><A-o><A-o>", "[_ ->\n        if a then c\n        else d]"), ("/Int<ret>maa", "[(b: Int)]"),
             ("/g<ret>maf", "[${text[0..text.len() - 12]}]"), ("/2<ret><A-o>", "[let e = 2]")] {
-            assert "$keys ${selected_in("a.heme", text, keys)}" == "$keys $wanted"
+            assert "$keys ${selected_in("a.goblish", text, keys)}" == "$keys $wanted"
         }
         // Cases that start on the line of the `match`, and one inside another.
         let cases = "let f a b = match a with 1 -> match b with 5 -> 6\n                                    | _ -> 7\n    | 2 -> 3\n"
         let inner = "match b with 5 -> 6\n                                    | _ -> 7"
         for (keys, wanted) in [("/3<ret><A-o>", "[2 -> 3]"), ("/3<ret><A-o><A-o>", "[${cases[12..cases.len() - 1]}]"), ("/7<ret><A-o><A-o>", "[$inner]")] {
-            assert "$keys ${selected_in("a.heme", cases, keys)}" == "$keys $wanted"
+            assert "$keys ${selected_in("a.goblish", cases, keys)}" == "$keys $wanted"
         }
     }
 }

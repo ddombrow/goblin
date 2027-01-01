@@ -1,4 +1,4 @@
-// Colours and syntax for Heme itself. Its texts and comments end with the line, so each line can be coloured by itself.
+// Colours and syntax for Goblish itself. Its texts and comments end with the line, so each line can be coloured by itself.
 
 let is_lower c = c >= 'a' && c <= 'z' || c = '_'
 let is_upper c = c >= 'A' && c <= 'Z'
@@ -163,7 +163,7 @@ let highlight text =
         i <- i + len
     out
 
-// What a file consists of, for selecting by syntax. This follows `parser.blood` in Heme's source, but it never gives up.
+// What a file consists of, for selecting by syntax. This follows `parser.blood` in Goblish's source, but it never gives up.
 // Brackets are paired first, and columns say how far each statement goes, so a mistake only makes a difference where it is.
 
 // `Name` starts with a small letter, `Big` with a capital. `Op` is any operator between two things, and `Minus` a `-` in front
@@ -652,4 +652,4 @@ let parts text =
     let (t, out) = tokens text (Str.bytes text)
     (statements { t = t, ends = pair_up t } (List.len t) { i = 0, cases = -1, out = out }).out
 
-let plugin = [Language { extensions = ["heme"], highlight = highlight, parts = Some parts }]
+let plugin = [Language { extensions = ["goblish"], highlight = highlight, parts = Some parts }]
