@@ -94,7 +94,7 @@ fn Syntax.nested(mut x: Syntax, from: u64, to: u64) -> Vec<Nested> {
         let p = x.pieces[i]
         if p.to <= from || p.shown >= to { continue }
         let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, (std.num.max(from, p.shown) - p.from).to_u32(), (std.num.min(to, p.to) - p.from).to_u32())
-        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        tree_sitter.query_cursor_exec(mut x.cursor, p.tree)
         let src = x.text.view_of()[p.from..x.text.len()]
         while tree_sitter.query_cursor_next_match(mut x.cursor, q, p.tree, x.lang) is .Some(m) {
             let captures = tree_sitter.query_cursor_captures(x.cursor, m)

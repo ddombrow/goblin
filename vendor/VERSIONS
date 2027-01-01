@@ -1,1 +1,1 @@
-tree_sitter blood v0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211 pkg/tree_sitter, plus scanner_blood.blood and its lines in scanner.blood, and last_seen in parser.blood
+tree_sitter blood v0.0.30 c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 pkg/tree_sitter, plus scanner_blood.blood and its lines in scanner.blood, and last_seen in parser.blood

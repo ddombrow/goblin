@@ -107,7 +107,7 @@ pub fn load_grammar(dir: str, name: str) -> Option<Syntax> needs { std.sys.Fs } 
     let lang = tree_sitter.load_language(std.sys.Fs.read("$dir/$name.bstb")?)?
     let parser = tree_sitter.parser_new()
     let _ = tree_sitter.parser_set_scanner(mut parser, lang)
-    let query = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.scm")?, key())?
+    let query = tree_sitter.query_new_with_key(lang, std.sys.Fs.read("$dir/$name.scm")?, key())?
     let errors = tree_sitter.query_new_with_key(lang, "(ERROR) @stop", key())?
     let every = tree_sitter.query_new_with_key(lang, "_ @it (ERROR) @it", key())?
     let tones: Vec<Option<Tone>> = []
@@ -119,7 +119,7 @@ pub fn load_grammar(dir: str, name: str) -> Option<Syntax> needs { std.sys.Fs } 
             else if capture == "variable.other.member" && (name == "json" || name == "toml" || name == "yaml" || name == "css") { .Some(.Attribute) }
             else { .Some(tone_of(capture)) })
     }
-    let objects = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.objects.scm")?, key())?
+    let objects = tree_sitter.query_new_with_key(lang, std.sys.Fs.read("$dir/$name.objects.scm")?, key())?
     // Grammars such as C's say which reading to prefer, for one that `f(x);` calls something and isn't a macro for a type.
     // That's only taken into account in a tree with room for it.
     let scratch = tree_sitter.tree_new(0, 0, true)
@@ -129,7 +129,7 @@ pub fn load_grammar(dir: str, name: str) -> Option<Syntax> needs { std.sys.Fs } 
     let inside_patterns = Patterns { by_id: [] }
     let insides: Vec<Inside> = []
     if std.sys.Fs.exists("$dir/$name.injections.scm")? {
-        let q = tree_sitter.query_new_bytes_with_key(lang, std.sys.Fs.read("$dir/$name.injections.scm")?, key())?
+        let q = tree_sitter.query_new_with_key(lang, std.sys.Fs.read("$dir/$name.injections.scm")?, key())?
         inside_patterns = patterns_in(q)
         insides = insides_in(mut q, name)
         inside = .Some(move q)
@@ -324,7 +324,7 @@ priv fn Syntax.piece(mut x: Syntax, from: u64, shown: u64) -> Piece {
 priv fn Syntax.stopped_at(mut x: Syntax, tree: tree_sitter.Tree, len: u64) -> Option<u64> {
     tree_sitter.query_cursor_set_max_start_depth(mut x.cursor, .Some(1))
     let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, 0, std.u32.MAX)
-    tree_sitter.query_cursor_exec_root(mut x.cursor, tree)
+    tree_sitter.query_cursor_exec(mut x.cursor, tree)
     let last: Option<u64> = .None
     let errors = 0u64
     while tree_sitter.query_cursor_next_match(mut x.cursor, x.errors, tree, x.lang) is .Some(m) {
@@ -348,7 +348,7 @@ pub fn Syntax.tones(mut x: Syntax, from: u64, to: u64) -> Vec<Tone> {
         let found: Vec<(u64, u64, u16, Tone)> = []
         let a = std.num.max(from, p.shown) - p.from
         let _ = tree_sitter.query_cursor_set_byte_range(mut x.cursor, a.to_u32(), (std.num.min(to, p.to) - p.from).to_u32())
-        tree_sitter.query_cursor_exec_root(mut x.cursor, p.tree)
+        tree_sitter.query_cursor_exec(mut x.cursor, p.tree)
         let src = x.text.view_of()[p.from..x.text.len()]
         while tree_sitter.query_cursor_next_match(mut x.cursor, x.query, p.tree, x.lang) is .Some(m) {
             let captures = tree_sitter.query_cursor_captures(x.cursor, m)

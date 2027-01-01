@@ -12,7 +12,8 @@ macOS and on ARM Linux its tests pass, but nobody has tried it yet.
 
 The [releases](https://github.com/ddombrow/goblin/releases), once there are any, need nothing else. To build it you need
 `clang`, `curl`, `make` (on Linux) and [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) (`roc` on your
-`PATH`; `tools/get-roc.sh` downloads it into `.tools/roc`).
+`PATH`; `tools/get-roc.sh` downloads it into `.tools/roc`). On ARM, Blood needs Clang 18 or newer, or Apple's
+Clang 17.
 
 ```sh
 tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), once
