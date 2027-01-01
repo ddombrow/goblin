@@ -162,7 +162,15 @@ worth = |b| if is_digit(b) {
 
 ## `text` with `amount` added, if it's a number. It keeps its leading zeros, and its `_`s. Only decimal ones can go below 0.
 add : Str, I64 -> Try(Str, [NotANumber])
-add = |text, amount| {
+add = |text, amount| match I64.from_str(text) {
+	# Most are like this, and it's much quicker. If it's written in any other way, such as with zeros before it, it has to keep that.
+	Ok(n) => if (n > -1000000000000000000 and n < 1000000000000000000 and n.to_str() == text) Ok((n + amount).to_str()) else add_digits(text, amount)
+	Err(_) => add_digits(text, amount)
+}
+
+## The same for any number, digit by digit.
+add_digits : Str, I64 -> Try(Str, [NotANumber])
+add_digits = |text, amount| {
 	bytes = text.to_utf8()
 	base = base_of(bytes)
 	is_negative = base == 10 and bytes.first() == Ok('-')
@@ -486,6 +494,8 @@ expect ["0000-00-00", "1980-2-21", "1980-12-1", "12345", "2020-02-30", "1999-12-
 
 expect ["9_", "_9", "_9_", "", "-", "0x", "0xg", "0b2", "1.5", "a", "+1", "--1", "-_1"].keep_if(|text| add(text, 1) != Err(NotANumber)) == []
 
+# It makes no difference which way a number is added.
+expect ["0", "-0", "1", "-1", "9", "-9", "10", "-10", "99", "100", "-100", "007", "-007", "+1", "999999999999999999", "-999999999999999999", "1000000000000000000", "-1000000000000000000", "9223372036854775807", "-9223372036854775808"].keep_if(|text| [0, 1, -1, 9, -10, 101, 1000000000000, -1000000000000].any(|amount| add(text, amount) != add_digits(text, amount))) == []
 expect add("0_001", 1) == Ok("0_002")
 expect add("-001", 2) == Ok("001")
 expect add("001", -2) == Ok("-001")
