@@ -1,0 +1,124 @@
+/// The usual language servers, so that one that's installed works without anything in the settings. goblin has one for a file,
+/// where Helix starts all there are, so the order says which comes first.
+namespace goblin
+
+/// The languages and what starts their server, the first choice first. From Helix, without those that don't work without
+/// settings or that take a command with blanks in an argument. Python has Pyright too, and Ruff last, as that only finds mistakes.
+const SERVERS: [str; 54] = [
+    "goblish : goblish lsp",
+    "rust : rust-analyzer",
+    "go : gopls",
+    "c cpp : clangd",
+    "typescript tsx javascript jsx : typescript-language-server --stdio",
+    "python : ty server",
+    "python : basedpyright-langserver --stdio",
+    "python : pyright-langserver --stdio",
+    "python : pylsp",
+    "python : jedi-language-server",
+    "python : ruff server",
+    "json jsonc : vscode-json-language-server --stdio",
+    "html : vscode-html-language-server --stdio",
+    "html : superhtml lsp",
+    "css scss : vscode-css-language-server --stdio",
+    "toml : taplo lsp stdio",
+    "toml : tombi lsp",
+    "yaml : yaml-language-server --stdio",
+    "markdown : marksman server",
+    "markdown : markdown-oxide",
+    "bash : bash-language-server start",
+    "fish : fish-lsp start",
+    "lua : lua-language-server",
+    "zig : zls",
+    "ruby : ruby-lsp",
+    "ruby : solargraph stdio",
+    "java : jdtls",
+    "kotlin : kotlin-language-server",
+    "scala : metals",
+    "c-sharp : csharp-ls",
+    "c-sharp : OmniSharp --languageserver",
+    "swift : sourcekit-lsp",
+    "dart : dart language-server --client-id=goblin",
+    "php : intelephense --stdio",
+    "perl : perlnavigator --stdio",
+    "elixir : elixir-ls",
+    "elixir : expert --stdio",
+    "erlang : erlang_ls",
+    "erlang : elp server",
+    "gleam : gleam lsp",
+    "haskell : haskell-language-server-wrapper --lsp",
+    "ocaml : ocamllsp",
+    "elm : elm-language-server",
+    "clojure : clojure-lsp",
+    "nix : nil",
+    "nix : nixd",
+    "nim : nimlangserver",
+    "crystal : crystalline --stdio",
+    "odin : ols",
+    "d : serve-d",
+    "latex : texlab",
+    "typst : tinymist",
+    "svelte : svelteserver --stdio",
+    "dockerfile : docker-langserver --stdio",
+]
+
+/// The commands for the servers that are usual for `language`.
+pub fn usual_servers(language: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for row in SERVERS {
+        let command: Vec<str> = []
+        let (is_it, is_after) = (false, false)
+        for w in row.split(" ") { if is_after { command.push(w.clone()) } else if w == ":" { is_after = true } else if w == language { is_it = true } }
+        if is_it { out.push(move command) }
+    }
+    out
+}
+
+/// Where the program `name` is in the folders of `path`, as a shell finds it. One that isn't a whole path is left out, so that
+/// nothing in the folder goblin runs in is ever started just because a file was opened.
+fn program_in(path: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    for dir in path.split(":") {
+        if !dir.starts_with("/") { continue }
+        let whole = "$dir/$name"
+        let s = try { std.sys.Fs.stat(std.sys.Fs.resolve(whole)?)? } catch { std.sys.IoError { .. } => continue }
+        if s.kind is .File && s.mode & 0o111 != 0 { return .Some(whole) }
+    }
+    .None
+}
+
+/// Looks for a server for the language of the file in front, unless the settings have one. `again` if one that wasn't there
+/// may be by now.
+fn Editor.find_server(mut e: Editor, path: str, again: bool) needs { std.sys.Fs } {
+    let language = e.language()
+    if language == "" || !e.settings.has_servers || e.settings.languages.any({ x => x.name == language && x.server is .Some(_) }) { return }
+    for (name, command) in e.settings.found_servers { if name == language && (!again || command.len() > 0) { return } }
+    e.settings.found_servers.retain { x => x.0 != language }
+    let found: Vec<str> = []
+    for command in usual_servers(language) {
+        if program_in(path, command[0]) is .Some(whole) { found = command.clone(); found[0] = whole; break }
+    }
+    e.settings.found_servers.push((language, move found))
+}
+
+/// What starts the server for the file, if there is one: as in the settings, where an empty list is for none, or else a usual
+/// one that's there.
+fn Editor.server(e: Editor) -> Vec<str> { e.server_by(e.settings) }
+
+/// The same by other settings, as only the file in front has them.
+fn Editor.server_by(e: Editor, s: Settings) -> Vec<str> {
+    if !s.has_servers { return [] }
+    let language = e.language_by(s)
+    for x in s.languages { if x.name == language && x.server is .Some(command) { return command.clone() } }
+    for (name, command) in s.found_servers { if name == language { return command.clone() } }
+    []
+}
+
+/// Why there's no server for the file in front.
+fn Editor.why_no_server(e: Editor) -> str {
+    let language = e.language()
+    if language == "" { return "goblin doesn't know this file's language" }
+    if !e.settings.has_servers { return "language servers are off in the settings" }
+    if e.server().len() > 0 { return "there's no extension running for the $language server" }
+    let names = ""
+    for x in usual_servers(language) { names.push("${if names == "" { "" } else { ", " }}${x[0]}") }
+    if names == "" || e.settings.languages.any({ x => x.name == language && x.server is .Some(_) }) { "there's no server for $language in the settings" } else { "no server for $language is installed; goblin looks for $names" }
+}

@@ -89,7 +89,8 @@ priv fn start() -> u8
     }
     let clipboard = find_clipboard()
     let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: "${runtime_dir()}/goblish" }
-    let live = Live { home: std.sys.Env.var_non_empty("HOME") ?? "" }
+    let live = Live { home: std.sys.Env.var_non_empty("HOME") ?? "", search_path: std.sys.Env.var_non_empty("PATH") ?? "" }
+    files.home = live.home.clone()
     let git = Git { env: git_env() }
     run(mut host, mut e, mut d, mut files, mut plugins, mut live, mut git, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
     live.stop()
@@ -147,6 +148,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         draw(mut screen.grid, e, tones, theme)
         draw_popup(mut screen.grid, mut e, theme)
         draw_help(mut screen.grid, e, theme)
+        draw_hints(mut screen.grid, e, theme)
         draw_completion(mut screen.grid, e, theme)
         files.draw_picker(mut screen.grid, mut e, mut preview, theme)
         let cursor = if e.prompt is .Some(_) || e.picker is .Some(_) { Mode.Insert } else { e.mode }
@@ -248,6 +250,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .Jump { file } => files.jump(mut e, mut d, file)
             .GoTo { file } => if file != e.file { files.show(mut e, mut d, file, false); files.list_again(mut e) }
             .OpenAt { path, line, last } => files.open_at(mut e, mut d, path, line, last)
+            .OpenNamed { names } => files.open_named(mut e, mut d, names)
             .Pick { what } => files.pick(mut e, what)
             .PickCommand { count, register } => e.pick_command(mut plugins, count, register)
             .Close { what, force } => files.close(mut e, mut d, what, force)

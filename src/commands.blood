@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 214] = [
+pub const NAMED: [Named; 215] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -66,6 +66,7 @@ pub const NAMED: [Named; 214] = [
     Named { name: "goto_prev_test", cmd: .GoThing { kind: 'T', back: true }, extend: .None, doc: "Go to the previous test" },
     Named { name: "goto_next_entry", cmd: .GoThing { kind: 'e', back: false }, extend: .None, doc: "Go to the next entry of a list or the like" },
     Named { name: "goto_prev_entry", cmd: .GoThing { kind: 'e', back: true }, extend: .None, doc: "Go to the previous entry of a list or the like" },
+    Named { name: "goto_file", cmd: .GoFile, extend: .None, doc: "Open the file whose name is at the cursor or selected" },
     Named { name: "goto_definition", cmd: .Definition, extend: .None, doc: "Go to where this is defined (language server)" },
     Named { name: "goto_declaration", cmd: .Declaration, extend: .None, doc: "Go to where this is declared (language server)" },
     Named { name: "goto_type_definition", cmd: .TypeDefinition, extend: .None, doc: "Go to where the type of this is defined (language server)" },
@@ -276,13 +277,7 @@ priv struct Use { keys: str, step: Step }
 
 /// Tries all that can be typed, so that it can't differ from what the keys do.
 priv fn default_keys(mode: Mode) -> Vec<(str, Cmd)> {
-    let names: Vec<str> = []
-    for start in ["", "C-", "A-"] {
-        for c in 0x21..0x7Fu32 { let one = ""; one.push_char(std.text.Char(c)); names.push("$start$one") }
-    }
-    for start in ["", "S-", "A-", "A-S-"] {
-        for x in ["space", "ret", "esc", "tab", "del", "up", "down", "left", "right", "home", "end", "backspace", "pageup", "pagedown"] { names.push("$start$x") }
-    }
+    let names = key_names()
     let out: Vec<(str, Cmd)> = []
     let menus: Vec<str> = [""]
     let i = 0u64
@@ -297,8 +292,20 @@ priv fn default_keys(mode: Mode) -> Vec<(str, Cmd)> {
     out
 }
 
+/// Every key there could be something for.
+fn key_names() -> Vec<str> {
+    let names: Vec<str> = []
+    for start in ["", "C-", "A-"] {
+        for c in 0x21..0x7Fu32 { let one = ""; one.push_char(std.text.Char(c)); names.push("$start$one") }
+    }
+    for start in ["", "S-", "A-", "A-S-"] {
+        for x in ["space", "ret", "esc", "tab", "del", "up", "down", "left", "right", "home", "end", "backspace", "pageup", "pagedown"] { names.push("$start$x") }
+    }
+    names
+}
+
 /// Whether a key of your own does something before you get to the end of `path`, which takes all that was in that menu.
-priv fn Editor.is_cut_off(e: Editor, path: str) -> bool {
+fn Editor.is_cut_off(e: Editor, path: str) -> bool {
     for i in 0..path.len() { if path.byte(i) == ' ' && e.bound(path[0..i].clone()) is .Some(.Steps { .. }) { return true } }
     false
 }
@@ -325,14 +332,14 @@ priv fn Editor.uses(e: Editor) -> Vec<Use> {
     out
 }
 
-priv fn shown_keys(path: str) -> str {
+fn shown_keys(path: str) -> str {
     let out = ""
     for x in path.split(" ") { out.push(notation(x)) }
     out
 }
 
 /// Whether a key with a `use` is for `n`. The usual keys extend in select mode, and only then.
-priv fn Named.is_for(n: Named, use: Step) -> bool {
+fn Named.is_for(n: Named, use: Step) -> bool {
     if use is .Do { cmd, extend } { cmd == n.cmd && (extend == n.extend || n.extend is .None) } else { false }
 }
 

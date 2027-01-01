@@ -31,9 +31,9 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
 - [x] **Indentation:** a new line goes in after a bracket, `:` in Python and the like, and comes back out
 - [ ] **Small things:**
       - [x] Automatic pairs, by language
-      - [ ] `gf`, which opens the file whose name the cursor is on
-      - [ ] What can follow a key such as `space` or `g`, shown while it's waited for
-      - [ ] The usual language server for each language, without naming it in the settings
+      - [x] `gf`, which opens the file whose name the cursor is on
+      - [x] What can follow a key such as `space` or `g`, shown while it's waited for
+      - [x] The usual language server for each language, without naming it in the settings
       - [ ] Keys: `gw`, `space j`, `space h`, `[D` and `]D`, `Ctrl-z`
       - [ ] Commands: `:reload-all`, `:cd`, `:update`, `:move`, `:earlier`, `:later`, `:lsp-restart`, `:set`
       - [ ] Settings: relative line numbers, the margin when scrolling, rulers, blanks at the ends of lines and the last line's

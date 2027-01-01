@@ -25,6 +25,8 @@ pub struct Files {
     step: u64 = 0
     /// What git ignores everywhere.
     pub ignore: Option<str> = .None
+    /// For `~` in a name.
+    pub home: str = ""
 }
 
 /// The file itself, whatever links and dots are in `path`. It may not be there yet.

@@ -1,0 +1,161 @@
+/// `gf`: opens the files whose names are at the cursor or selected. Like Helix it looks beside the open file, and unlike Helix
+/// also where goblin runs, as that's what names in notes and in what a compiler says start from. A line after the name counts
+/// too, as in `main.c:12:5`, and so does a name at the end of a sentence.
+namespace goblin
+
+/// How far from the cursor a name can start and end, as in Helix.
+priv const AROUND: u64 = 1000
+
+/// A file to go to, and where in it. Lines and columns count from 1, and 0 is for none.
+@derive(Eq, Show)
+pub struct Pointed { pub path: str, pub line: u64 = 0, pub col: u64 = 0 }
+
+/// What can be in a name without a backslash, as in Helix.
+priv fn is_in_name(c: u32) -> bool {
+    if c >= 128 { return is_word(c) }
+    is_word(c) || match c { '/' | '~' | '@' | '.' | '-' | '+' | '#' | '$' | '%' | '?' | '!' | ',' | ';' | '&' => true, _ => false }
+}
+
+/// The names that `gf` is for: what's at the cursor, or each selection if there's more than that. One selection in a longer name
+/// stands for all of that, as `w` selects only the `src` of `src/a.c`. Helix would then go to that folder.
+pub fn Editor.names_to_open(e: Editor) -> Vec<str> {
+    let out: Vec<str> = []
+    let all = e.selection.ranges
+    if all.len() == 1 {
+        let r = all[0]
+        let is_cursor = e.store.next_grapheme(e.root, r.from()) >= r.to()
+        if e.name_at(r.cursor(e.store, e.root)) is .Some((from, to)) {
+            let end = r.to()
+            while end > r.from() && is_blank_byte(e.store.byte(e.root, end - 1)) { end -= 1 }
+            if is_cursor || (from <= r.from() && end <= to) { return [e.store.string(e.root, from, to).replace("\\ ", " ")] }
+        }
+        if is_cursor { return out }
+    }
+    for r in all {
+        let x = e.store.string(e.root, r.from(), r.to()).trim().clone()
+        if x != "" && !out.contains(x) { out.push(x) }
+    }
+    out
+}
+
+priv fn is_blank_byte(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+/// The name that `at` is in, or right after, or else right before, so that it works on the quotes around it.
+priv fn Editor.name_at(e: Editor, at: u64) -> Option<(u64, u64)> {
+    let line = e.store.line_of(e.root, at)
+    let pos = std.num.max(e.store.line_start(e.root, line), at - std.num.min(at, AROUND))
+    let end = std.num.min(e.store.line_end(e.root, line), at + AROUND)
+    let after = e.store.next_grapheme(e.root, at)
+    while pos < end && pos <= after {
+        let to = e.end_of_name(pos, end)
+        if to > pos && at <= to { return .Some((pos, to)) }
+        pos = if to > pos { to } else { let c = e.store.char_at(e.root, pos) ?? break; pos + c.len }
+    }
+    .None
+}
+
+/// Where the name that starts at `from` ends, with the line after it. `from` if there's none.
+priv fn Editor.end_of_name(e: Editor, from: u64, end: u64) -> u64 {
+    let at = from
+    let has_slash = false
+    while at < end {
+        let c = e.store.char_at(e.root, at) ?? break
+        if is_in_name(c.code) || (c.code == '=' && has_slash) { has_slash = has_slash || c.code == '/'; at += c.len } else if c.code == '\\' && at + 1 < end && e.store.byte(e.root, at + 1) == ' ' { at += 2 } else if c.code == ':' && at > from && at + 2 < end && e.store.byte(e.root, at + 1) == '/' && e.store.byte(e.root, at + 2) == '/' {
+            // An address.
+            has_slash = true
+            at += 3
+        } else { break }
+    }
+    if at == from { return at }
+    for _ in 0..2 {
+        let to = at + 1
+        while to < end && e.store.byte(e.root, to) >= '0' && e.store.byte(e.root, to) <= '9' { to += 1 }
+        if at >= end || e.store.byte(e.root, at) != ':' || to == at + 1 { break }
+        at = to
+    }
+    at
+}
+
+priv fn is_sentence_end(b: u8) -> bool { b == '.' || b == ',' || b == ';' || b == '!' || b == '?' }
+
+/// What `name` can stand for, the likeliest first: all of it, or without what a sentence, a line number or a part of a page adds.
+pub fn readings(name: str) -> Vec<Pointed> {
+    let out: Vec<Pointed> = [Pointed { path: name.clone() }]
+    let (rest, line, col) = (name.clone(), 0u64, 0u64)
+    for _ in 0..2 {
+        let cut = rest.rfind(":") catch { std.NotFound { .. } => break }
+        let n = std.num.parse_u64(rest[cut + 1..rest.len()]) ?? break
+        if cut == 0 { break }
+        col = line
+        line = n
+        rest = rest[0..cut].clone()
+    }
+    if rest != name { out.push(Pointed { path: rest.clone(), line, col }) }
+    let bare = rest.clone()
+    while bare.len() > 1 && is_sentence_end(bare.byte(bare.len() - 1)) { bare = bare[0..bare.len() - 1].clone() }
+    if bare != rest { out.push(Pointed { path: bare.clone(), line, col }) }
+    let mark = bare.find("#") ?? 0
+    if mark > 0 { out.push(Pointed { path: bare[0..mark].clone(), line, col }) }
+    out
+}
+
+/// `path` without the `.` and `..` in it, if that's the same file. It isn't always, as a folder can be a link.
+priv fn tidy(path: str) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = []
+    for x in path.split("/") {
+        if x == "." || (x == "" && parts.len() > 0) { continue }
+        if x == ".." && parts.len() > 0 && parts[parts.len() - 1] != ".." && parts[parts.len() - 1] != "" { parts.truncate(parts.len() - 1) } else { parts.push(x.clone()) }
+    }
+    let out = ""
+    for i in 0..parts.len() { out.push("${if i > 0 { "/" } else { "" }}${parts[i]}") }
+    if out != "" && real_path(out) == real_path(path) { out } else { path.clone() }
+}
+
+/// The file or folder that `name` is about. What's neither, such as a device, could keep us reading forever.
+priv fn Files.find_named(f: Files, e: Editor, name: str) -> Option<Pointed> needs { std.sys.Fs } {
+    let beside = try { e.path[0..e.path.rfind("/")? + 1].clone() } catch { std.NotFound { .. } => "" }
+    for x in readings(name) {
+        let path = if f.home != "" && x.path.starts_with("~/") { "${f.home}${x.path[1..x.path.len()]}" } else if f.home != "" && x.path.starts_with("$$HOME/") { "${f.home}${x.path[5..x.path.len()]}" } else { x.path.clone() }
+        // A `~` or `$` can also be in the name of a file.
+        for whole in ["$beside${x.path}", x.path.clone(), path] {
+            if x.path.starts_with("/") && whole != x.path { continue }
+            let kind = try { std.sys.Fs.stat(std.sys.Fs.resolve(whole)?)?.kind } catch { std.sys.IoError { .. } => continue }
+            if kind is .File || kind is .Dir { return .Some(Pointed { path: tidy(whole), line: x.line, col: x.col }) }
+        }
+    }
+    .None
+}
+
+/// Opens the files that `names` are about. Helix starts a new one for a name without a file, but a word that isn't a name is
+/// likelier than that, and there's `:o` for it.
+pub fn Files.open_named(mut f: Files, mut e: Editor, mut d: Disk, names: Vec<str>) needs { std.sys.Fs } {
+    if names.len() == 0 { e.complain("there's no file name here"); return }
+    let found: Vec<Pointed> = []
+    let trouble = ""
+    for x in names {
+        let name = if x.starts_with("file://") { x[7..x.len()].clone() } else { x.clone() }
+        if f.find_named(e, name) is .Some(p) { found.push(p) } else if trouble == "" {
+            let said = start_of(x, 200)
+            trouble = if name.contains("://") { "goblin can't open web addresses, such as ${clean_line(said)}" } else { "there's no file ${clean_line(said)}" }
+        }
+    }
+    for p in found {
+        if is_folder(p.path) { f.pick(mut e, .In { dir: p.path.clone() }); continue }
+        let was = e.file
+        let is_this = e.path != "" && real_path(e.path) == real_path(p.path)
+        if !is_this { f.open(mut e, mut d, p.path, false); if e.file == was { return } }
+        if p.line > 0 { if is_this { let _ = e.save_jump() }; e.go_to_column(p.line, p.col) } else if is_this { e.say("this is ${shown_name(e)}") }
+    }
+    if trouble != "" { e.complain(trouble) }
+}
+
+/// Puts the cursor on a line and column as someone else counted them, or as near as there is.
+priv fn Editor.go_to_column(mut e: Editor, line: u64, col: u64) {
+    let last = e.store.lines(e.root) - 1
+    if last > 0 && e.store.line_start(e.root, last) == e.store.len(e.root) { last -= 1 }
+    let n = std.num.min(line - 1, last)
+    let at = e.store.line_start(e.root, n)
+    if col > 1 { at = std.num.min(e.store.skip_graphemes(e.root, at, std.num.min(col - 1, 1000000)), e.store.line_end(e.root, n)) }
+    e.select([Range.point(at)], 0)
+    e.run(.ViewCenter)
+}

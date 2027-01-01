@@ -1,0 +1,98 @@
+/// `gf`, with files in memory.
+namespace goblin
+
+/// What `gf` takes for names where `|` is in `text`.
+priv fn named_at(text: str) -> str {
+    let at = text.find("|") ?? 0
+    let e = Editor.new(std.bytes.of_str(text.replace("|", "")))
+    e.select([Range.point(at)], 0)
+    let all = e.names_to_open()
+    if all.len() == 1 { all[0].clone() } else { "${all.len()}" }
+}
+
+test "the name at the cursor" {
+    assert named_at("import |'one.js';\n") == "one.js" && named_at("import 'one.js|';\n") == "one.js" && named_at("import 'o|ne.js';\n") == "one.js"
+    assert named_at("#include <sys/|x.h>\n") == "sys/x.h" && named_at("[a](b/|c.md#d)") == "b/c.md#d"
+    assert named_at("a=/b/|c=d") == "/b/c=d" && named_at("x my\\ f|ile.c y") == "my file.c" && named_at("«é/|ü.c»\n") == "é/ü.c"
+    // On a quote of any width.
+    assert named_at("|«é/ü.c»\n") == "é/ü.c" && named_at("«é/ü.c|»\n") == "é/ü.c" && named_at("|“b.c”") == "b.c" && named_at("|x «b.c»") == "x" && named_at("| «b.c»") == "0"
+    // With a line, and a column.
+    assert named_at("  --> src/m|ain.c:12:5\n") == "src/main.c:12:5" && named_at("main.c:|12: error") == "main.c:12" && named_at("a.c|: b") == "a.c"
+    assert named_at("see http|s://a.b/c?d=e.\n") == "https://a.b/c?d=e."
+    assert named_at("  (|  )") == "0" && named_at("|") == "0" && named_at("|\n") == "0"
+}
+
+test "what a name can stand for" {
+    let all = ""
+    for x in readings("a/b.md#c:12:5") { all.push("${x.path} ${x.line} ${x.col}, ") }
+    assert all == "a/b.md#c:12:5 0 0, a/b.md#c 12 5, a/b.md 12 5, "
+    let all = ""
+    for x in readings("b.md.") { all.push("${x.path} ${x.line}, ") }
+    assert all == "b.md. 0, b.md 0, "
+    assert readings("é").len() == 1 && readings("é.").len() == 2 && readings("é:5.").len() == 2 && readings("«").len() == 1
+    assert readings(":5").len() == 1 && readings("..").len() == 2
+}
+
+/// A session at /p/src/a with `text`, and files around it.
+priv fn beside(text: str) -> Session needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/p/src/sub")?
+    std.sys.Fs.make_dir_all("/h")?
+    for x in ["/p/src/b.c", "/p/c.c", "/h/d", "/p/src/$$e"] { std.sys.Fs.write(x, std.bytes.of_str("one\ntwo\n"))? }
+    std.sys.Fs.write("/p/src/a", std.bytes.of_str(text))?
+    let (e, d) = open_file("/p/src/a")?
+    let s = Session { e: move e, d: move d }
+    s.e.file = s.files.add_front()
+    s.files.home = "/h"
+    s
+}
+
+/// Where `gf` goes from `text`.
+priv fn gone_to(text: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let s = beside(text)?
+    s.keys("gf")
+}
+
+test "opening the file at the cursor" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        assert gone_to("b.c\n")? == "/p/src/b.c one|two| 0-1"
+        assert gone_to("b.c:2:2\n")? == "/p/src/b.c one|two| 5-6" && gone_to("b.c:99.\n")? == "/p/src/b.c one|two| 4-5"
+        assert gone_to("../c.c, b\n")? == "/p/c.c one|two| 0-1"
+        assert gone_to("~/d\n")? == "/h/d one|two| 0-1" && gone_to("$$HOME/d\n")? == "/h/d one|two| 0-1"
+        assert gone_to("$$e\n")? == "/p/src/$$e one|two| 0-1" && gone_to("file:///h/d\n")? == "/h/d one|two| 0-1"
+        // With a part of it selected, as `w` does, and with just what's selected if that isn't in a name.
+        let s = beside("x sub/../b.c y\n")?
+        assert s.keys("wwgf") == "/p/src/b.c one|two| 0-1"
+        let s = beside("(b.c)\n")?
+        assert s.keys("lv3lgf").starts_with("/p/src/a") && s.e.status == "there's no file b.c)"
+        // Back again, and to a place in the same file.
+        let s = beside("b.c a:2\nx\n")?
+        assert s.keys("gf<C-o>") == "/p/src/a b.c a:2|x| 0-1" && s.keys("WWgf") == "/p/src/a b.c a:2|x| 8-9" && s.keys("<C-o>") == "/p/src/a b.c a:2|x| 4-7"
+        // Each of several, and the last one is in front.
+        let s = beside("b.c\n/h/d\n/h/d\n")?
+        assert s.keys("%<A-s>gf") == "/h/d one|two| 0-1" && s.files.others.len() == 2
+    }
+}
+
+test "names without a file" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        // Cut off between characters.
+        for start in ["", "a", "ab"] {
+            let s = beside("$start${"漢".repeat(150)}\n")?
+            let _ = s.keys("gf")
+            assert s.e.status.starts_with("there's no file $start漢") && s.e.status.ends_with("漢…") && !s.e.status.contains("\u{FFFD}")
+        }
+        let s = beside("nope b.c https://x.y/z ( )\n")?
+        assert s.keys("gf") == "/p/src/a nope b.c https://x.y/z ( )| 0-1" && s.e.is_error && s.e.status == "there's no file nope"
+        let _ = s.keys("gl<esc>gf")
+        assert s.e.status == "there's no file name here"
+        let s = beside("https://x.y/z\n")?
+        let _ = s.keys("gf")
+        assert s.e.is_error && s.e.status == "goblin can't open web addresses, such as https://x.y/z"
+        // The others are opened all the same.
+        let s = beside("nope\nb.c\n")?
+        assert s.keys("%<A-s>gf") == "/p/src/b.c one|two| 0-1" && s.e.status == "there's no file nope"
+        let s = beside("sub\n")?
+        let _ = s.keys("gf")
+        assert s.e.picker is .Some(_)
+    }
+}

@@ -1,0 +1,81 @@
+/// What's shown while a key is waited for.
+namespace goblin
+
+/// The box after `keys`: its title, and its lines.
+priv fn hinted(settings: str, keys: str) -> str {
+    let e = Editor.new(b"one two\n")
+    e.use_settings(read_settings(settings))
+    e.keys(keys)
+    let h = e.hints() ?? return ""
+    let out = h.title.clone()
+    for (k, doc) in h.rows { out.push("|$k: $doc") }
+    out
+}
+
+test "hints for keys" {
+    assert hinted("", "[").starts_with("[|")
+    let goto = hinted("", "g")
+    assert goto.starts_with("g|g: Go to the start of the file, or to the line that the count says|") && goto.contains("|f: Open the file whose name") && !goto.contains("language server")
+    // In select mode the same key extends.
+    assert hinted("", "vg").contains("|g: Extend to the start of the file") && hinted("", "gd") == "" && hinted("", "w") == ""
+    // Keys that do the same are on one line, and a menu that stays is shown for as long.
+    assert hinted("", "z").contains("|c z: ") && hinted("", "Zj").starts_with("Z|") && hinted("", "Z<esc>") == ""
+    assert hinted("", "<space>").starts_with("<space>|") && hinted("", "mi").starts_with("Select inside|w: Word|") && hinted("", "md").starts_with("Delete the pair|m: ")
+    assert hinted("auto-info = false", "g") == "" && hinted("", ":g") == ""
+}
+
+test "hints for keys in the settings" {
+    let own = "[keys.normal]\nX = { a = ':w', b = ['yank', ':q'], c = { d = 'undo' } }\n[keys.normal.g]\ng = 'redo'\nz = '@wd'\n"
+    assert hinted(own, "X") == "X|a: :w|b: yank, :q|c: …" && hinted(own, "Xc") == "Xc|d: Undo"
+    let goto = hinted(own, "g")
+    assert !goto.contains("start of the file") && goto.contains("|g: Redo") && goto.contains("|z: @wd")
+}
+
+test "hints for keys that do nothing" {
+    let own = "[keys.normal.g]\nf = 'no_op'\ne = ['no_op']\nx = ['no_op', 'undo']\n"
+    let goto = hinted(own, "g")
+    assert !goto.contains("?") && !goto.contains("|f: ") && !goto.contains("|e: ") && goto.contains("|x: no_op, undo")
+    assert hinted("[keys.normal.X]\na = 'no_op'\n", "X") == "X"
+}
+
+test "drawing hints before the screen has been fitted" {
+    let e = Editor.new(b"one\ntwo\n")
+    e.top = 1
+    e.left = 5
+    e.keys("g")
+    let g = terminal.new_grid(80, 24)
+    draw_hints(mut g, e, sixteen())
+    assert row_of(g, 22).contains("───")
+}
+
+test "hints for registers" {
+    let all = hinted("", "wy\"")
+    assert all == "Registers|\": one"
+    assert hinted("", "i<C-r>") == "" || hinted("", "i<C-r>") == "Registers"
+    assert start_of("éé漢x", 4) == "éé漢…" && start_of("éé漢", 4) == "éé漢" && start_of("", 4) == ""
+}
+
+test "drawing hints" {
+    for (cols, rows) in [(80u64, 24u64), (200, 8), (40, 10), (12, 5), (11, 5), (30, 4), (300, 90)] {
+        for keys in ["g", "<space>", "mi", "Z", "\"", "]"] {
+            let e = Editor.new(b"one two\nthree\n")
+            e.fit(rows)
+            e.fit_columns(cols)
+            e.keys("wy$keys")
+            let g = terminal.new_grid(cols, rows)
+            draw(mut g, e, [], sixteen())
+            draw_hints(mut g, e, sixteen())
+            // It never takes the bottom line.
+            assert row_of(g, rows - 1).contains("NOR")
+        }
+    }
+    let e = Editor.new(b"one\n")
+    e.fit(24)
+    e.fit_columns(80)
+    e.use_settings(read_settings("[keys.normal.X]\na = 'undo'\nb = 'redo'\n"))
+    e.keys("X")
+    let g = terminal.new_grid(80, 24)
+    draw(mut g, e, [], sixteen())
+    draw_hints(mut g, e, sixteen())
+    assert row_of(g, 19).contains("X") && row_of(g, 20).contains("│ a  Undo │") && row_of(g, 21).contains("│ b  Redo │") && row_of(g, 22).contains("───")
+}

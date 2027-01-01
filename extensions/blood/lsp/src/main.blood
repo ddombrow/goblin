@@ -218,9 +218,14 @@ priv fn Client.hello(mut c: Client) needs { std.sys.Stdio } {
     c.request(.Initialize, 0, "initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"goblin\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"symbol\":{},\"applyEdit\":true,\"executeCommand\":{},\"workspaceEdit\":{\"documentChanges\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"declaration\":{\"linkSupport\":true},\"typeDefinition\":{\"linkSupport\":true},\"implementation\":{\"linkSupport\":true},\"references\":{},\"rename\":{},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"\",\"quickfix\",\"refactor\",\"refactor.extract\",\"refactor.inline\",\"refactor.rewrite\",\"source\",\"source.organizeImports\"]}},\"isPreferredSupport\":true,\"disabledSupport\":true,\"dataSupport\":true,\"resolveSupport\":{\"properties\":[\"edit\",\"command\"]}},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"formatting\":{},\"rangeFormatting\":{},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true},\"activeParameterSupport\":true,\"noActiveParameterSupport\":true}},\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"plaintext\"],\"resolveSupport\":{\"properties\":[\"documentation\",\"detail\",\"additionalTextEdits\"]}}}}}}")
 }
 
+/// What servers call a language that goblin has another name for.
+priv fn id_of(language: str) -> str {
+    match language { "bash" => "shellscript", "tsx" => "typescriptreact", "jsx" => "javascriptreact", "c-sharp" => "csharp", "hcl" => "terraform", "make" => "makefile", _ => language.clone() }
+}
+
 priv fn Client.open(mut c: Client, i: u64) needs { std.sys.Stdio } {
     let f = c.files[i].clone()
-    c.notify("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri_of(f.path))},\"languageId\":${quoted(f.language)},\"version\":${f.version},\"text\":${quoted(f.text())}}}")
+    c.notify("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri_of(f.path))},\"languageId\":${quoted(id_of(f.language))},\"version\":${f.version},\"text\":${quoted(f.text())}}}")
 }
 
 priv fn File.text(f: File) -> str { lossy(f.doc.b) }

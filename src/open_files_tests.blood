@@ -1,7 +1,7 @@
 /// Several open files, as the main loop goes about them. The names are in a folder in memory.
 namespace goblin
 
-priv struct Session { e: Editor, d: Disk, files: Files = Files {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "" }, is_over: bool = false }
+struct Session { e: Editor, d: Disk, files: Files = Files {}, clipboard: Clipboard = Clipboard {}, grammar: Grammar = Grammar { dir: "" }, is_over: bool = false }
 
 /// One with /a open, and /b and /c there too. Their text is their name.
 priv fn Session.new() -> Session needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -13,7 +13,7 @@ priv fn Session.new() -> Session needs { std.sys.Fs } fails { std.sys.IoError } 
 }
 
 /// Presses `keys`, and tells which file is in front, its text, and the main selection in it.
-priv fn Session.keys(mut s: Session, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
+fn Session.keys(mut s: Session, keys: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let plugins = Plugins.new("/nothing", "")
     for k in parse_keys(keys) {
         s.e.key(k)

@@ -42,6 +42,11 @@ Backspace right after the first takes both. Which ones there are depends on the 
 `<`. Unlike in Helix, the third quote of a `"""` doesn't bring a fourth, one after a backslash stays by itself, and
 a language's `auto-pairs` in the settings also counts where they're off for the others.
 
+While a key such as `space`, `g` or `mi` waits for another, a box shows what can follow, with your own keys too.
+
+`gf` opens the file whose name is at the cursor, or each one that's selected, and goes to the line in `main.c:12:5`. It looks beside
+the open file, and then where goblin runs. Unlike in Helix, a name without a file doesn't start a new one.
+
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
 `:o` keeps the other files open, and `goblin A B` opens several. `gn` and `gp` go to the next and the one before, `ga` to
@@ -70,17 +75,20 @@ another file.
 
 ## Language servers
 
-goblin starts the language server that `~/.config/goblin/config.toml` has for a file's language:
+goblin starts the usual language server for a file's language if it's on your `PATH`, such as `gopls`, `rust-analyzer`, `clangd`
+or `typescript-language-server`. Where there are several, such as for Python, it's the first one in
+[the list](src/servers.blood) that's there. `~/.config/goblin/config.toml` can name another, or none:
 
 ```toml
-[language.go]
-server = ["gopls"]
+[language.python]
+server = ["pylsp", "-v"]
 
-[language.rust]
-server = ["rust-analyzer"]
+[language.markdown]
+server = []
 ```
 
-It knows one by itself: `goblish lsp` for Goblish, if that's on your `PATH`. `server = []` is for none.
+`lsp = { enable = false }` is for none at all. Some servers run what's in a project, as `rust-analyzer` does with build scripts,
+so that's for when you open code you don't trust.
 
 Lines with a problem get a `●`, and the bottom line says what it is when you're there. `]d` and `[d` go to the next one
 and the one before, `gd` to where something is defined, and `space k` says what it is, in a box that `Ctrl-d` and
@@ -256,6 +264,8 @@ continue-comments = true                            # Enter, `o` and `O` in a co
 auto-completion = true                              # offer completions while you type
 path-completion = true                              # names of files among them
 word-completion = { enable = true, trigger-length = 7 }   # and words, after so many letters
+auto-info = true                                    # show what can follow a key such as `space` or `g`
+lsp = { enable = true }                             # start language servers
 auto-signature-help = true                          # show what a function takes while you type its arguments
 display-signature-help-docs = true                  # and what's said about it
 auto-format = false                                 # format files when they're saved, if the language server can

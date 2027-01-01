@@ -1179,3 +1179,19 @@ test "commands that do more than change something, or do it at another time" {
         }
     }
 }
+
+test "a server that's installed while a file is open" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-later", "", ["one\n"])?
+        s.live.search_path = s.dir.clone()
+        s.keys(":lang zig<ret>")
+        let before = s.e.server().len()
+        sh("printf '#!/bin/sh\nexit 1\n' > '${s.dir}/zls' && chmod +x '${s.dir}/zls'")
+        s.keys(":lang text<ret>")
+        s.keys(":lang zig<ret>")
+        let after = s.e.server()
+        let wanted = ["${s.dir}/zls"].to_vec()
+        s.end()
+        assert before == 0 && after == wanted
+    }
+}
