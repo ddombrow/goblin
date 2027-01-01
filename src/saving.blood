@@ -34,12 +34,14 @@ pub fn Files.save_changed(mut f: Files, mut e: Editor, mut d: Disk) needs { std.
             let path = f.others[i].e.path.clone()
             if path == "" || f.others[i].d.leftover { continue }
             let (said, was_error) = (f.others[i].e.status.clone(), f.others[i].e.is_error)
-            if save_file(mut f.others[i].e, mut f.others[i].d, path, false, how) { f.others[i].e.status = said; f.others[i].e.is_error = was_error } else { let trouble = f.others[i].e.status.clone(); e.complain(trouble) }
+            if save_file(mut f.others[i].e, mut f.others[i].d, path, false, how) { f.others[i].e.status = said; f.others[i].e.is_error = was_error } else { let trouble = f.others[i].e.status.clone(); f.others[i].e.status = ""; f.others[i].e.is_error = false; e.complain(trouble) }
         } else {
             let path = e.path.clone()
             if path == "" || d.leftover { continue }
             let (said, was_error) = (e.status.clone(), e.is_error)
-            if save_file(mut e, mut d, path, false, how) { e.status = said; e.is_error = was_error }
+            // What you're typing is saved as it is: Helix takes out the blanks before the cursor here too.
+            let as_is = Tidying { trims: false, cuts_end: false, ends_line: false, by_project: false }
+            if save_file(mut e, mut d, path, false, if e.mode == .Insert { as_is } else { how }) { e.status = said; e.is_error = was_error }
         }
     }
 }

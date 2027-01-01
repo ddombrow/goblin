@@ -43,7 +43,9 @@ pub fn Editor.read_in(mut e: Editor, path: str) needs { std.sys.Fs } {
         e.complain(if is_folder(path) { "$path is a folder" } else if is_bigger(path, MOST_READ_IN) { "$path is too big" } else { "couldn't read $path: ${why(kind)}" })
         return
     } }
-    if !is_text(text.view_of()) || std.bytes.of_str(lossy(text.view_of())) != text.view_of().to_vec() { e.complain("$path isn't text"); return }
+    let is_fine = is_text(text.view_of())
+    let _ = text.view_of().to_str() catch { std.Malformed { .. } => { is_fine = false; "" } }
+    if !is_fine { e.complain("$path isn't text"); return }
     if text.len() == 0 { e.say("$path is empty"); return }
     let clean = with_endings(text.view_of().to_vec(), e.crlf)
     let edits: Vec<Edit> = []

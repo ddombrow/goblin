@@ -87,11 +87,13 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
         terminal.put_str_clipped(mut g, x0 + if gutter > number.len() + 1 { gutter - number.len() - 1 } else { 0 }, y0 + row, gutter, number, if line == main_line { base } else { theme.hush() })
         let start = e.store.line_start(e.root, line)
         let end = e.store.line_end(e.root, line)
-        for p in e.problems { if p.from > end { break }; if p.from >= start { terminal.put_str_clipped(mut g, x0, y0 + row, gutter, "●", if p.is_error { theme.error } else { theme.hush() }); if p.is_error { break } } }
+        for p in e.problems { if p.from > end { break }; if p.from >= start { terminal.put_str_clipped(mut g, x0, y0 + row, gutter, "●", if p.is_error { theme.error } else { terminal.style_fg_bg(theme.quiet, base.bg) }); if p.is_error { break } } }
         if gutter > 1 && e.mark_of(line, last_line) is .Some((mark, hunk)) { terminal.put_str_clipped(mut g, x0 + gutter - 1, y0 + row, 1, mark, terminal.style_fg_bg(theme.of_hunk(hunk), base.bg)) }
         let text = e.store.slice(e.root, start, end)
         let col = 0u64
         let i = 0u64
+        // Where the end of the line is shown.
+        let shown_end = std.u64.MAX
         while true {
             let at = start + i
             let last = i >= text.len()
@@ -106,7 +108,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             }
             let blank = if last || !shows_blanks { "" } else { blanks.mark_at(text, i) }
             if last && blanks.newline && start + i < e.store.line_start(e.root, line + 1) { blank = blanks.marks.newline.clone() }
-            if blank != "" { style = base; style.fg = theme.quiet }
+            if blank != "" { style = base; style.fg = theme.quiet; if at < problem_end { style.attr = terminal.ATTR_UNDERLINE } }
             if marked.len() > 0 && marked.any({ m => m.0 <= at && at < m.1 }) { style.bg = theme.ruler }
             let picked = false
             if next_range < e.selection.ranges.len() {
@@ -123,6 +125,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
                 }
             }
             if last {
+                if blank != "" { shown_end = col; if style.bg == base.bg && ruled.any({ r => r == col }) { style.bg = theme.ruler } }
                 if (picked || blank != "") && col >= left && col - left < width { terminal.put_str(mut g, x0 + gutter + col - left, y0 + row, if blank != "" { blank } else { " " }, style) }
                 break
             }
@@ -137,7 +140,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
                 if is_ruled && bytes[0] != '\t' { style.bg = theme.ruler }
                 terminal.put_str_clipped(mut g, x0 + x, y0 + row, cols - x, shown, style)
                 // Of a tab only that column.
-                if is_ruled && bytes[0] == '\t' { for r in ruled { if r >= col && r < col + w { terminal.put_str(mut g, x0 + gutter + r - left, y0 + row, " ", ruler) } } }
+                if is_ruled && bytes[0] == '\t' { for r in ruled { if r >= col && r < col + w { terminal.put_str(mut g, x0 + gutter + r - left, y0 + row, if blank == "" { " " } else if r == col { blank } else { blanks.marks.tabpad }, terminal.style_full(style.fg, theme.ruler, style.attr)) } } }
             }
             col += w
             i = next
@@ -148,17 +151,24 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
             let step = std.num.max(e.indent_width(), 1)
             for k in guides.skip..level / step {
                 let x = k * step
-                if x < left { continue }
+                // The end of an empty line stays.
+                if x < left || x == shown_end { continue }
                 if x - left >= width { break }
                 let style = terminal.cell_style(g, x0 + gutter + x - left, y0 + row)
                 if style == theme.cursor { continue }
-                style.fg = if style.bg == theme.quiet { theme.text.fg } else { theme.quiet }
+                style.fg = if style.bg == theme.selected { theme.text.fg } else { theme.quiet }
                 terminal.put_str(mut g, x0 + gutter + x - left, y0 + row, guides.mark, style)
             }
         }
         // Skip what a long line left behind.
         while next_range < e.selection.ranges.len() && e.selection.ranges[next_range].to() <= end { next_range += 1 }
     }
+}
+
+/// How many lines there are to see: what's after the last line's end isn't one, where Helix's bottom line counts that too.
+pub fn Editor.line_count(e: Editor) -> u64 {
+    let n = e.store.lines(e.root)
+    if n > 1 && e.store.line_start(e.root, n - 1) == e.store.len(e.root) { n - 1 } else { n }
 }
 
 /// How many columns the blanks at the start of a line take, and whether there's nothing else in it.

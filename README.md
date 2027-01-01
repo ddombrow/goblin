@@ -365,6 +365,7 @@ comment-tokens = ["#", "#:"]                        # the first is what `Ctrl-c`
 Besides those above, `statusline` can have `file-base-name`, `file-type`, `file-line-ending`, `file-indent-style`, `file-encoding`,
 `total-line-numbers`, `diagnostics`, `primary-selection-length`, `position-percentage`, `version-control`, `register`, `separator`
 and `spacer`. The keys you've typed and a macro being recorded are always shown.
+Unlike in Helix, what comes after the end of the last line isn't counted as one.
 
 `auto-save` saves all files that have changed and a name, without formatting them. It doesn't replace one that
 something else has changed, and says so. After a delay it only saves once you've stopped typing and left insert mode.

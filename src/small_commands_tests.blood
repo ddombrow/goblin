@@ -20,6 +20,8 @@ priv fn with_parts(text: str, keys: str) -> str {
 test "parts of words" {
     assert with_parts("someLongName x\n", "ed") == "LongName x\n" && with_parts("someLongName x\n", "eed") == "someName x\n" && with_parts("some_long_name\n", "wd") == "long_name\n"
     assert with_parts("someLongName\n", "glbd") == "someLong\n" && with_parts("someLongName\n", "veed") == "Name\n" && with_parts("someLongName\n", "glvbbd") == "some\n"
+    // As in Helix it has to be a small letter before the capital.
+    assert with_parts("utf8String x\n", "ed") == " x\n"
     assert with_parts("one two three\n", "glQd") == "one two\n"
 }
 
@@ -40,7 +42,7 @@ test "what lines end with" {
 test "what a level of indent is" {
     assert after_typing("a\n", ":indent-style 2<ret><gt>") == "  a| " && after_typing("  a\n", ":indent-style t<ret><gt>") == "\t  a| " && after_typing("a\n", ":indent-style 0<ret><gt>") == "\ta| "
     assert after_typing("a\n", ":indent-style<ret>") == "a| a level of indent is tabs" && after_typing("a\n", ":indent-style 1<ret>") == "a| a level of indent is 1 space"
-    assert after_typing("a\n", ":indent-style 17<ret>") == "a| it has to be t for tabs, or a number of spaces from 1 to 16" && after_typing("a\n", ":indent-style x<ret><gt>") == "\ta| "
+    assert after_typing("a\n", ":indent-style 17<ret>") == "a| it has to be t for tabs, or a number of spaces from 1 to 16" && after_typing("a\n", ":indent-style 2<ret>:indent-style x<ret>") == "a| it has to be t for tabs, or a number of spaces from 1 to 16"
     // It stays when something else about the file is read again.
     let e = Editor.new(std.bytes.of_str("a\n"))
     e.keys(":indent-style 3<ret>:lang python<ret>")
@@ -49,6 +51,8 @@ test "what a level of indent is" {
 
 test "yanking selections as one text" {
     assert "${after_typing("a b c\n", "xs\\w<ret>:yank-join -<ret>,glp")}?" == "a b ca-b-c| ?"
+    // A blank can go between them too.
+    assert after_typing("a b c\n", "xs\\w<ret>:yank-join , <ret>,glp") == "a b ca, b, c| " && after_typing("a b c\n", "xs\\w<ret>:yank-join  <ret>,glp") == "a b ca b c| "
     assert after_typing("a b\n", "xs\\w<ret>:yank-join<ret>") == "a b| joined and yanked 2 selections" && after_typing("a b\n", "xs\\w<ret>:yank-join<ret>,glp") == "a ba|b| "
     let e = Editor.new(std.bytes.of_str("a b\n"))
     e.keys("xs\\w<ret>\"k:yank-join +<ret>")

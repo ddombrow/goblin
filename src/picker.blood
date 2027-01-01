@@ -341,6 +341,7 @@ priv fn Preview.clear(mut v: Preview) {
     v.file = []
     v.said = ""
     v.shown = 0
+    v.is_folder = false
     v.lines = .None
     v.grammar = Grammar { dir: v.grammar.dir.clone() }
 }
@@ -362,6 +363,7 @@ priv fn Preview.fit(mut v: Preview, f: Files, e: Editor, p: Picker) needs { std.
     // One without a name is only known by its number.
     if p.places.len() > 0 && p.places[i].path == "" {
         let file = p.places[i].file
+        v.is_folder = false
         if v.of == "#$file" { return }
         v.of = "#$file"
         v.file = []
@@ -489,7 +491,7 @@ fn draw_list(mut g: terminal.Grid, mut p: Picker, theme: Theme) -> Option<ui.tok
     let left = x + 2
     let room = wide - 4
     // Which folder it is, or as much of the end as fits. Helix doesn't say.
-    if p.is_folder { terminal.put_str_clipped(mut g, left, y, room, " ${fit_end(p.root, room - 2)} ", theme.hush()) }
+    if p.is_folder { terminal.put_str_clipped(mut g, left, y, room, " ${fit_end(one_line_of(p.root), room - 2)} ", theme.hush()) }
     let counted = p.counted()
     let for_typed = if room > counted.len() + 8 { room - counted.len() - 1 } else { room }
     if for_typed < room { terminal.put_str(mut g, left + room - counted.len(), y + 1, counted, theme.hush()) }

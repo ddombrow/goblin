@@ -46,7 +46,7 @@ priv fn flag(place: str, value: toml.Value, now: bool, mut problems: Vec<str>) -
 
 /// One character that takes up one cell.
 priv fn one_mark(place: str, value: toml.Value, now: str, mut problems: Vec<str>) -> str {
-    if value is .Str { v } { if v != "" && std.text.next_grapheme(v, 0) == v.len() && std.bytes.of_str(v)[0] >= 0x20 && width_of(v) == 1 { return v.clone() } }
+    if value is .Str { v } { if v != "" && std.text.next_grapheme(v, 0) == v.len() && std.bytes.of_str(v)[0] >= 0x20 && v != "\u{7F}" && width_of(v) == 1 { return v.clone() } }
     problems.push("$place: it has to be one character, as wide as a letter")
     now.clone()
 }
@@ -63,7 +63,7 @@ priv fn read_parts(place: str, value: toml.Value, now: Vec<str>, mut problems: V
     let out: Vec<str> = []
     for x in items {
         if x is .Str { v } {
-            if v != "" && KNOWN_PARTS.contains(" $v ") { out.push(v.clone()) } else { problems.push("$place: there's no '$v' here, only ${KNOWN_PARTS.trim().replace(" ", ", ")}") }
+            if v != "" && !v.contains(" ") && KNOWN_PARTS.contains(" $v ") { out.push(v.clone()) } else { problems.push("$place: there's no '$v' here, only ${KNOWN_PARTS.trim().replace(" ", ", ")}") }
         } else { problems.push("$place: they have to be names in quotes") }
     }
     out

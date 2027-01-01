@@ -50,3 +50,27 @@ test "a folder that isn't there, and a file without a name" {
         assert s.e.picker is .Some(_)
     }
 }
+
+test "what's beside the list, and a folder with an odd name" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = in_folders()?
+        s.e.use_settings(read_settings("whitespace.render = 'all'"))
+        let v = Preview { grammar: Grammar { dir: "" } }
+        let _ = s.keys("<space>.")
+        let g = terminal.new_grid(100, 20)
+        s.files.draw_picker(mut g, mut s.e, mut v, sixteen())
+        assert row_of(g, 2).contains(".git/") && !row_of(g, 2).contains("⏎")
+        // Blanks are shown again in what comes after it, here a place in a file without a name.
+        let _ = s.keys("<esc>:new<ret>ione<esc><C-s>gg<space>j")
+        let g = terminal.new_grid(100, 20)
+        s.files.draw_picker(mut g, mut s.e, mut v, sixteen())
+        assert s.e.picker is .Some(p) && p.places[p.nth(p.at)].path == ""
+        assert !v.is_folder
+        std.sys.Fs.make_dir_all("/p/a\u{1B}b")?
+        std.sys.Fs.write("/p/a\u{1B}b/x", [])?
+        let _ = s.keys("<esc>:o /p/a\u{1B}b/x<ret><space>.")
+        let g = terminal.new_grid(100, 20)
+        s.files.draw_picker(mut g, mut s.e, mut v, sixteen())
+        assert row_of(g, 0).contains("/p/a␛b") || row_of(g, 1).contains("/p/a␛b")
+    }
+}

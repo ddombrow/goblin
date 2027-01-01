@@ -15,7 +15,7 @@ priv fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
         "file-indent-style" => e.indent_said()
         // There's no other here.
         "file-encoding" => "UTF-8"
-        "total-line-numbers" => "${e.store.lines(e.root)}"
+        "total-line-numbers" => "${e.line_count()}"
         "diagnostics" => {
             let (errors, others) = (0u64, 0u64)
             for p in e.problems { if p.is_error { errors += 1 } else { others += 1 } }
@@ -31,7 +31,7 @@ priv fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
             "$n char${if n == 1 { "" } else { "s" }}"
         }
         "position" => "${e.main_line() + 1}:${col + 1}"
-        "position-percentage" => "${(e.main_line() + 1) * 100 / e.store.lines(e.root)}%"
+        "position-percentage" => { let n = e.line_count(); "${std.num.min(e.main_line() + 1, n) * 100 / n}%" }
         "version-control" => e.changes.branch.clone()
         "register" => if e.register != "\"" { "reg=${e.register}" } else { "" }
         "separator" => s.separator.clone()
@@ -79,7 +79,7 @@ pub fn status_line(mut g: terminal.Grid, e: Editor, row: u64, cols: u64, col: u6
 }
 
 /// Without what a name or a branch could have in it that isn't for a line, and with the blanks it has at its ends.
-priv fn one_line_of(text: str) -> str {
+fn one_line_of(text: str) -> str {
     let out = ""
     let i = 0u64
     while i < text.len() {

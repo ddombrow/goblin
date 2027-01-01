@@ -1482,6 +1482,9 @@ pub fn Editor.command(mut e: Editor, line: str) {
     let space = text.find(" ") ?? text.len()
     let name = text[0..space].clone()
     let arg = text[space..text.len()].trim()
+    // What goes between yanked texts can have blanks at its ends.
+    let rest = line.trim_start()
+    let between = if rest.len() > name.len() + 1 { rest[name.len() + 1..rest.len()].clone() } else { e.eol() }
     let path = if arg == "" { e.path.clone() } else { arg.clone() }
     match name {
         "w" | "write" => e.requests.push(.Save { path: move path, force: false })
@@ -1537,14 +1540,14 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "read" | "r" => if arg == "" { e.complain("read what?") } else { e.requests.push(.ReadIn { path: move arg }) }
         "line-ending" => e.change_line_ends(arg)
         "indent-style" => e.change_indent(arg)
-        "yank-join" => { let register = e.register.clone(); e.yank_joined(if arg == "" { e.eol() } else { arg.clone() }, register) }
+        "yank-join" => { let register = e.register.clone(); e.yank_joined(between, register) }
         "clipboard-yank" => e.yank_main("+")
-        "clipboard-yank-join" => e.yank_joined(if arg == "" { e.eol() } else { arg.clone() }, "+")
+        "clipboard-yank-join" => e.yank_joined(between, "+")
         "clipboard-paste-after" => e.run(.ClipboardPasteAfter)
         "clipboard-paste-before" => e.run(.ClipboardPasteBefore)
         "clipboard-paste-replace" => e.run(.ClipboardReplace)
         "primary-clipboard-yank" => e.yank_main("*")
-        "primary-clipboard-yank-join" => e.yank_joined(if arg == "" { e.eol() } else { arg.clone() }, "*")
+        "primary-clipboard-yank-join" => e.yank_joined(between, "*")
         "primary-clipboard-paste-after" => e.run(.PrimaryPasteAfter)
         "primary-clipboard-paste-before" => e.run(.PrimaryPasteBefore)
         "primary-clipboard-paste-replace" => e.run(.PrimaryReplace)

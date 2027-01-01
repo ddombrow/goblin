@@ -110,7 +110,7 @@ test "showing blanks" {
 
 test "guides for how far text goes in" {
     let text = "a\n    b\n        c\n\n    d\n"
-    let (_, g) = looking("indent-guides.render = true\nlanguage.c = { indent = '    ' }", text, "")
+    let (_, g) = looking("indent-guides.render = true\nlanguage.c.indent = 4", text, "")
     assert row_of(g, 0) == "   1 a" && row_of(g, 1) == "   2 │   b" && row_of(g, 2) == "   3 │   │   c" && row_of(g, 3) == "   4 │   │" && row_of(g, 4) == "   5 │   d"
     let (e, g) = looking("indent-guides = { render = true, skip-levels = 1, character = ':' }", text, "")
     assert row_of(g, 1) == "   2     b" && row_of(g, 2) == "   3     :   c"
@@ -136,17 +136,17 @@ test "what the bottom line says" {
     e.say("hi")
     assert row_of(redrawn(mut e, 30, 6), 5) == " NOR  /a/b.c [+]  hi      1:2"
     let (e, g) = looking("[statusline]\nleft = ['file-base-name', 'mode']\ncenter = ['file-type']\nright = ['separator', 'position-percentage', 'total-line-numbers']\nseparator = '|'\nmode.normal = 'N'", "one\ntwo\n", "")
-    assert row_of(g, 5) == " b.c N        c     |  33%  3"
+    assert row_of(g, 5) == " b.c N        c     |  50%  2"
     // Something to tell goes before what's in the middle.
     e.say("hi")
-    assert row_of(redrawn(mut e, 30, 6), 5) == " b.c N   hi         |  33%  3"
+    assert row_of(redrawn(mut e, 30, 6), 5) == " b.c N   hi         |  50%  2"
     // The register being typed goes away with the next key, and a count is always shown.
     let (_, g) = looking("statusline.left = []\nstatusline.right = ['register', 'file-line-ending', 'file-indent-style', 'file-encoding']\nlanguage.c.indent = \"\\t\"", "", "\"a3")
     assert row_of(g, 5).ends_with("3  reg=a  LF  tabs  UTF-8")
     let (_, g) = looking("statusline = { left = [], right = [] }", "a\n", "")
     assert row_of(g, 5) == ""
-    let (_, g) = looking("statusline.right = ['selections', 'primary-selection-length']", "añb\nb\n", "xC")
-    assert row_of(g, 5).ends_with("2/2 sel  2 chars") || row_of(g, 5).ends_with("4 chars")
+    let (_, g) = looking("statusline.left = []\nstatusline.right = ['selections', 'primary-selection-length']", "ab\nñb\n", "vlC")
+    assert row_of(g, 5).ends_with("2/2 sel  2 chars")
 }
 
 test "listing the open files at the top" {
@@ -232,4 +232,49 @@ test "the settings in the README are fine, and are the usual ones" {
         }
         assert e.settings.looks.blanks.marks.newline == usual.settings.looks.blanks.marks.newline
     }
+}
+
+test "guides and marks for blanks where there's something else" {
+    let t = forest()
+    let (_, g) = looking("indent-guides.render = true", "a\n    b\n", "jx")
+    assert row_of(g, 1).starts_with("   2 │") && style_at(g, 5, 1).bg == t.selected && style_at(g, 5, 1).fg == t.text.fg
+    // The end of an empty line can be seen, with the guides further on.
+    let (_, g) = looking("indent-guides.render = true\nwhitespace.render = 'all'\nlanguage.c.indent = 4", "    a\n        b\n\n", "")
+    assert row_of(g, 2) == "   3 ⏎   │"
+    // A marked column goes behind the marks.
+    let (_, g) = looking("rulers = [1, 2, 4]\nwhitespace = { render = 'all', characters = { tab = '>', tabpad = '-' } }\nlanguage.c.indent = \"\\t\"\nlanguage.c.tab-width = 4", "x\n\ta\nabc\n", "")
+    assert row_of(g, 1) == "   2 >---a⏎" && style_at(g, 5, 1).bg == t.ruler && style_at(g, 6, 1).bg == t.ruler && style_at(g, 7, 1).bg == t.text.bg && style_at(g, 8, 1).bg == t.ruler
+    assert row_of(g, 2) == "   3 abc⏎" && style_at(g, 8, 2).bg == t.ruler
+}
+
+test "problems under blanks, and on the line you're on" {
+    let e = Editor.new(std.bytes.of_str("a b\n"))
+    e.use_settings(read_settings("whitespace.render = 'all'\ncursorline = true"))
+    e.problems = [Problem { from: 0, to: 3, is_error: false, text: "no" }]
+    let g = redrawn(mut e, 30, 6)
+    for x in 5..8 { assert terminal.attr_has(style_at(g, x, 0).attr, terminal.ATTR_UNDERLINE) }
+    assert row_of(g, 0).starts_with("●") && style_at(g, 0, 0).bg == forest().line
+    // Also through a tab with a marked column in it, whether blanks are shown or not.
+    for how in ["all", "none"] {
+        let e = Editor.new(std.bytes.of_str("\ta\n"))
+        e.use_settings(read_settings("whitespace.render = '$how'\nrulers = [1, 2]"))
+        e.problems = [Problem { from: 0, to: 2, is_error: false, text: "no" }]
+        let g = redrawn(mut e, 30, 6)
+        for x in 5..7 { assert terminal.attr_has(style_at(g, x, 0).attr, terminal.ATTR_UNDERLINE) && style_at(g, x, 0).bg == forest().ruler }
+    }
+}
+
+/// What the bottom line says of how many lines there are, from as far down as there is.
+priv fn counted_in(text: str) -> str {
+    let (_, g) = looking("statusline = { left = [], right = ['position-percentage', 'total-line-numbers'] }", text, "gej")
+    row_of(g, 5).trim().clone()
+}
+
+test "how many lines the bottom line counts" {
+    assert counted_in("one\ntwo\n") == "100%  2" && counted_in("one\ntwo") == "100%  2" && counted_in("") == "100%  1" && counted_in("\n") == "100%  1"
+}
+
+test "names with blanks in them, and a mark that's a control character" {
+    assert read_settings("statusline.left = ['mode file-name']").problems.len() == 1 && read_settings("statusline.left = ['']").problems.len() == 1
+    assert read_settings("indent-guides.character = \"\\u007F\"").problems.len() == 1
 }
