@@ -1,0 +1,51 @@
+namespace tree_sitter
+
+// ---- tree-sitter-css external scanner (port of src/scanner.c) ----
+//
+// Added by goblin. It has the same order as there, so the two can be compared.
+
+priv const CS_DESCENDANT_OP: u16 = 0
+priv const CS_PSEUDO_CLASS_SELECTOR_COLON: u16 = 1
+priv const CS_ERROR_RECOVERY: u16 = 2
+
+priv fn css_scan(lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let mask = bl_valid_mask(lang, ext_lex_state)
+    if bl_has(mask, CS_ERROR_RECOVERY) { return false }
+    if is_c_wspace(lex.lookahead) && bl_has(mask, CS_DESCENDANT_OP) {
+        lex.result_symbol = CS_DESCENDANT_OP
+        while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) }
+        ext_mark_end(mut lex)
+        let c = lex.lookahead
+        if c == '#' || c == '.' || c == '[' || c == '-' || c == '*' || is_c_walpha(c) || is_c_wdigit(c) { return true }
+        if c == ':' {
+            ext_advance(mut lex, src, false)
+            if is_c_wspace(lex.lookahead) { return false }
+            loop {
+                if lex.lookahead == ';' || lex.lookahead == '}' || lex.at_eof { return false }
+                if lex.lookahead == '{' { return true }
+                ext_advance(mut lex, src, false)
+            }
+        }
+    }
+    if !bl_has(mask, CS_PSEUDO_CLASS_SELECTOR_COLON) { return false }
+    while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) }
+    if lex.lookahead != ':' { return false }
+    ext_advance(mut lex, src, false)
+    if lex.lookahead == ':' { return false }
+    ext_mark_end(mut lex)
+    lex.result_symbol = CS_PSEUDO_CLASS_SELECTOR_COLON
+    // With a `{` to come it's for a selector, and with a `;` for a property, unless these are in a comment.
+    let in_comment = false
+    while lex.lookahead != ';' && lex.lookahead != '}' && !lex.at_eof {
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == '{' && !in_comment { return true }
+        if lex.lookahead == '/' && !in_comment {
+            ext_advance(mut lex, src, false)
+            if lex.lookahead == '*' { in_comment = true }
+        } else if lex.lookahead == '*' && in_comment {
+            ext_advance(mut lex, src, false)
+            if lex.lookahead == '/' { in_comment = false }
+        }
+    }
+    lex.at_eof
+}

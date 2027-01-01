@@ -74,6 +74,14 @@ test "names by syntax in Goblish and markup" {
     }
 }
 
+test "names by syntax in shell, HTML and CSS" {
+    provide { std.sys.SystemFs } {
+        assert names_in("a.sh", "a=1\nexport b=2\nf() {\n  c=3\n}\nfunction g { :; }\nd=4 h\n") == "variable a 1|variable b 2|function f 3|function g 6|"
+        assert names_in("a.html", "<title>A b</title>\n<h1 id=\"c\">D</h1>\n<p class=\"e\" id=f>g</p>\n<h2>H <b>i</b> j</h2>\n") == "section A b 1|id c 2|section D 2|id f 3|section H 4|"
+        assert names_in("a.css", "a, b > c {}\n@media print { .d {} }\n@keyframes e { from { f: 1 } }\n") == "rule a, b > c 1|rule .d 2|animation e 3|"
+    }
+}
+
 test "no names by syntax" {
     provide { std.sys.SystemFs } {
         assert names_in("a.go", "package a\n") == "no names here"

@@ -114,7 +114,7 @@ test "colours from a plugin" {
 
 test "a part from a plugin" {
     assert decode_part("named 2 10", "0123456789")? == (2, 10, "named") && decode_part("+f 0 1", "0123456789")? == (0, 1, "+f")
-    for bad in ["", "mark", "mark 2", "mark 2 11", "mark 3 3", "mark 4 3", "mark a 3", "mark 2 b", "12 3", "x 0 1", "+x 0 1", "f 0 1", "+ 0 1", " 0 1", "\u{e9} 0 1"] {
+    for bad in ["", "mark", "mark 2", "mark 2 11", "mark 3 3", "mark 4 3", "mark a 3", "mark 2 b", "12 3", "x 0 1", "+z 0 1", "f 0 1", "+ 0 1", " 0 1", "\u{e9} 0 1"] {
         assert (try { let _ = decode_part(bad, "0123456789")?; false } catch { PluginFault { .. } => true })
     }
     // Not half a character.

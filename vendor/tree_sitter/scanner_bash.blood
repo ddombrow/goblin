@@ -1,0 +1,613 @@
+namespace tree_sitter
+
+// ---- tree-sitter-bash external scanner (port of src/scanner.c) ----
+//
+// Added by goblin. It has the same order as there, so the two can be compared, except that the parts it jumps to have become
+// functions. Each of these says `None` where it would go on with the next. The state is how many `(` are open in a pattern,
+// how many here-documents are, and of each whether it's raw, has started and may be indented, and the word that ends it.
+
+priv const BA_HEREDOC_START: u16 = 0
+priv const BA_SIMPLE_HEREDOC_BODY: u16 = 1
+priv const BA_HEREDOC_BODY_BEGINNING: u16 = 2
+priv const BA_HEREDOC_CONTENT: u16 = 3
+priv const BA_HEREDOC_END: u16 = 4
+priv const BA_FILE_DESCRIPTOR: u16 = 5
+priv const BA_EMPTY_VALUE: u16 = 6
+priv const BA_CONCAT: u16 = 7
+priv const BA_VARIABLE_NAME: u16 = 8
+priv const BA_TEST_OPERATOR: u16 = 9
+priv const BA_REGEX: u16 = 10
+priv const BA_REGEX_NO_SLASH: u16 = 11
+priv const BA_REGEX_NO_SPACE: u16 = 12
+priv const BA_EXPANSION_WORD: u16 = 13
+priv const BA_EXTGLOB_PATTERN: u16 = 14
+priv const BA_BARE_DOLLAR: u16 = 15
+priv const BA_BRACE_START: u16 = 16
+priv const BA_IMMEDIATE_DOUBLE_HASH: u16 = 17
+priv const BA_EXPANSION_SYM_HASH: u16 = 18
+priv const BA_EXPANSION_SYM_BANG: u16 = 19
+priv const BA_EXPANSION_SYM_EQUAL: u16 = 20
+priv const BA_CLOSING_BRACE: u16 = 21
+priv const BA_CLOSING_BRACKET: u16 = 22
+priv const BA_HEREDOC_ARROW: u16 = 23
+priv const BA_HEREDOC_ARROW_DASH: u16 = 24
+priv const BA_NEWLINE: u16 = 25
+priv const BA_OPENING_PAREN: u16 = 26
+priv const BA_ERROR_RECOVERY: u16 = 28
+
+priv const BA_MOST_STATE: u64 = 1024
+
+/// `delimiter` has the lowest byte of each character, which is enough to find the end.
+priv struct Heredoc { is_raw: bool = false, started: bool = false, allows_indent: bool = false, delimiter: Vec<u8> = [] }
+
+priv struct Bash { depth: u32 = 0, heredocs: Vec<Heredoc> = [] }
+
+priv fn ba_serialize(s: Bash, mut state: Vec<u8>) {
+    state.clear()
+    state.push((s.depth & 0xFF).to_u8())
+    state.push((s.heredocs.len() & 0xFF).to_u8())
+    for h in s.heredocs {
+        // As there, where it's forgotten if there's no room.
+        if state.len() + 9 + h.delimiter.len() >= BA_MOST_STATE { state.clear(); return }
+        state.push(if h.is_raw { 1u8 } else { 0u8 })
+        state.push(if h.started { 1u8 } else { 0u8 })
+        state.push(if h.allows_indent { 1u8 } else { 0u8 })
+        state.push((h.delimiter.len() & 0xFF).to_u8())
+        state.push((h.delimiter.len() >> 8).to_u8())
+        state.push_bytes(h.delimiter)
+    }
+}
+
+priv fn ba_deserialize(state: Vec<u8>) -> Bash {
+    let s = Bash {}
+    if state.len() < 2 { return s }
+    s.depth = state[0].to_u32()
+    let i = 2u64
+    for _ in 0..state[1].to_u64() {
+        let n = state[i + 3].to_u64() | (state[i + 4].to_u64() << 8)
+        s.heredocs.push(Heredoc { is_raw: state[i] != 0, started: state[i + 1] != 0, allows_indent: state[i + 2] != 0, delimiter: state.view_of()[i + 5..i + 5 + n].to_vec() })
+        i += 5 + n
+    }
+    s
+}
+
+priv fn ba_is_alnum(c: u32) -> bool { is_c_walpha(c) || is_c_wdigit(c) }
+priv fn ba_at_line_start(lex: ExtLexer, src: [u8]) -> bool { lex.pos == 0 || src[lex.pos.to_u64() - 1] == '\n' }
+
+/// Ends here, as `symbol`.
+priv fn ba_end(mut lex: ExtLexer, symbol: u16) -> bool {
+    ext_mark_end(mut lex)
+    lex.result_symbol = symbol
+    true
+}
+
+priv fn ba_skip_space(mut lex: ExtLexer, src: [u8]) { while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, true) } }
+
+priv fn ba_advance_word(mut lex: ExtLexer, src: [u8], mut word: Vec<u8>) -> bool {
+    let (empty, quote) = (true, 0u32)
+    if lex.lookahead == '\'' || lex.lookahead == '"' {
+        quote = lex.lookahead
+        ext_advance(mut lex, src, false)
+    }
+    while lex.lookahead != 0 && !(if quote != 0 { lex.lookahead == quote || lex.lookahead == '\r' || lex.lookahead == '\n' } else { is_c_wspace(lex.lookahead) }) {
+        if lex.lookahead == '\\' {
+            ext_advance(mut lex, src, false)
+            if lex.lookahead == 0 { return false }
+        }
+        empty = false
+        word.push((lex.lookahead & 0xFF).to_u8())
+        ext_advance(mut lex, src, false)
+    }
+    if quote != 0 && lex.lookahead == quote { ext_advance(mut lex, src, false) }
+    !empty
+}
+
+priv fn ba_bare_dollar(mut lex: ExtLexer, src: [u8]) -> bool {
+    while is_c_wspace(lex.lookahead) && lex.lookahead != '\n' && !lex.at_eof { ext_advance(mut lex, src, true) }
+    if lex.lookahead != '$' { return false }
+    ext_advance(mut lex, src, false)
+    let _ = ba_end(mut lex, BA_BARE_DOLLAR)
+    is_c_wspace(lex.lookahead) || lex.at_eof || lex.lookahead == '"'
+}
+
+priv fn ba_heredoc_start(mut s: Bash, mut lex: ExtLexer, src: [u8]) -> bool {
+    ba_skip_space(mut lex, src)
+    lex.result_symbol = BA_HEREDOC_START
+    let last = s.heredocs.len() - 1
+    s.heredocs[last].is_raw = lex.lookahead == '\'' || lex.lookahead == '"' || lex.lookahead == '\\'
+    ba_advance_word(mut lex, src, mut s.heredocs[last].delimiter)
+}
+
+/// Whether the word that ends it is here.
+priv fn ba_heredoc_end_identifier(h: Heredoc, mut lex: ExtLexer, src: [u8]) -> bool {
+    if h.delimiter.len() == 0 { return false }
+    let n = 0u64
+    while n < h.delimiter.len() && lex.lookahead != 0 && lex.lookahead != '\n' && h.delimiter[n].to_u32() == lex.lookahead & 0xFF {
+        ext_advance(mut lex, src, false)
+        n += 1
+    }
+    n == h.delimiter.len()
+}
+
+priv fn ba_heredoc_content(mut s: Bash, mut lex: ExtLexer, src: [u8], middle: u16, end: u16) -> bool {
+    let did_advance = false
+    let last = s.heredocs.len() - 1
+    loop {
+        let c = lex.lookahead
+        if c == 0 {
+            if !(lex.at_eof && did_advance) { return false }
+            s.heredocs[last] = Heredoc {}
+            lex.result_symbol = end
+            return true
+        }
+        if c == '\\' {
+            did_advance = true
+            ext_advance(mut lex, src, false)
+            ext_advance(mut lex, src, false)
+        } else if c == '$' {
+            if s.heredocs[last].is_raw {
+                did_advance = true
+                ext_advance(mut lex, src, false)
+            } else if did_advance {
+                let _ = ba_end(mut lex, middle)
+                s.heredocs[last].started = true
+                ext_advance(mut lex, src, false)
+                if is_c_walpha(lex.lookahead) || lex.lookahead == '{' || lex.lookahead == '(' { return true }
+            } else if middle == BA_HEREDOC_BODY_BEGINNING && ba_at_line_start(lex, src) {
+                lex.result_symbol = middle
+                s.heredocs[last].started = true
+                return true
+            } else { return false }
+        } else if c == '\n' {
+            ext_advance(mut lex, src, !did_advance)
+            did_advance = true
+            if s.heredocs[last].allows_indent { while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, false) } }
+            let _ = ba_end(mut lex, if s.heredocs[last].started { middle } else { end })
+            if ba_heredoc_end_identifier(s.heredocs[last], mut lex, src) {
+                if lex.result_symbol == BA_HEREDOC_END { s.heredocs.truncate(last) }
+                return true
+            }
+        } else {
+            if ba_at_line_start(lex, src) {
+                while is_c_wspace(lex.lookahead) { ext_advance(mut lex, src, !did_advance) }
+                if end == BA_SIMPLE_HEREDOC_BODY { let _ = ba_end(mut lex, end) } else { lex.result_symbol = middle }
+                if ba_heredoc_end_identifier(s.heredocs[last], mut lex, src) { return true }
+            }
+            did_advance = true
+            ext_advance(mut lex, src, false)
+        }
+    }
+}
+
+priv fn ba_scan(mut s: Bash, mask: u32, mut lex: ExtLexer, src: [u8]) -> bool {
+    let is_fine = !bl_has(mask, BA_ERROR_RECOVERY)
+    if bl_has(mask, BA_CONCAT) && is_fine {
+        let c = lex.lookahead
+        if !(c == 0 || is_c_wspace(c) || c == '>' || c == '<' || c == ')' || c == '(' || c == ';' || c == '&' || c == '|'
+            || (c == '}' && bl_has(mask, BA_CLOSING_BRACE)) || (c == ']' && bl_has(mask, BA_CLOSING_BRACKET))) {
+            lex.result_symbol = BA_CONCAT
+            if c == '`' {
+                // It's one for a`b`, if there's nothing after the second of them.
+                ext_mark_end(mut lex)
+                ext_advance(mut lex, src, false)
+                while lex.lookahead != '`' && !lex.at_eof { ext_advance(mut lex, src, false) }
+                if lex.at_eof { return false }
+                ext_advance(mut lex, src, false)
+                return is_c_wspace(lex.lookahead) || lex.at_eof
+            }
+            if c != '\\' { return true }
+            ext_mark_end(mut lex)
+            ext_advance(mut lex, src, false)
+            if lex.lookahead == '"' || lex.lookahead == '\'' || lex.lookahead == '\\' { return true }
+            if lex.at_eof { return false }
+        }
+        if is_c_wspace(lex.lookahead) && bl_has(mask, BA_CLOSING_BRACE) && !bl_has(mask, BA_EXPANSION_WORD) {
+            lex.result_symbol = BA_CONCAT
+            return true
+        }
+    }
+
+    if bl_has(mask, BA_IMMEDIATE_DOUBLE_HASH) && is_fine && lex.lookahead == '#' {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == '#' {
+            ext_advance(mut lex, src, false)
+            if lex.lookahead != '}' { return ba_end(mut lex, BA_IMMEDIATE_DOUBLE_HASH) }
+        }
+    }
+
+    if bl_has(mask, BA_EXPANSION_SYM_HASH) && is_fine && (lex.lookahead == '#' || lex.lookahead == '=' || lex.lookahead == '!') {
+        let symbol = if lex.lookahead == '#' { BA_EXPANSION_SYM_HASH } else if lex.lookahead == '!' { BA_EXPANSION_SYM_BANG } else { BA_EXPANSION_SYM_EQUAL }
+        ext_advance(mut lex, src, false)
+        let _ = ba_end(mut lex, symbol)
+        while lex.lookahead == '#' || lex.lookahead == '=' || lex.lookahead == '!' { ext_advance(mut lex, src, false) }
+        ba_skip_space(mut lex, src)
+        return lex.lookahead == '}'
+    }
+
+    if bl_has(mask, BA_EMPTY_VALUE) && (is_c_wspace(lex.lookahead) || lex.at_eof || lex.lookahead == ';' || lex.lookahead == '&') {
+        lex.result_symbol = BA_EMPTY_VALUE
+        return true
+    }
+
+    let open = s.heredocs.len()
+    if open > 0 {
+        if (bl_has(mask, BA_HEREDOC_BODY_BEGINNING) || bl_has(mask, BA_SIMPLE_HEREDOC_BODY)) && !s.heredocs[open - 1].started && is_fine {
+            return ba_heredoc_content(mut s, mut lex, src, BA_HEREDOC_BODY_BEGINNING, BA_SIMPLE_HEREDOC_BODY)
+        }
+        if bl_has(mask, BA_HEREDOC_END) && ba_heredoc_end_identifier(s.heredocs[open - 1], mut lex, src) {
+            s.heredocs.truncate(open - 1)
+            lex.result_symbol = BA_HEREDOC_END
+            return true
+        }
+        if bl_has(mask, BA_HEREDOC_CONTENT) && s.heredocs[open - 1].started && is_fine {
+            return ba_heredoc_content(mut s, mut lex, src, BA_HEREDOC_CONTENT, BA_HEREDOC_END)
+        }
+        if bl_has(mask, BA_HEREDOC_START) && is_fine { return ba_heredoc_start(mut s, mut lex, src) }
+    }
+
+    if bl_has(mask, BA_TEST_OPERATOR) && !bl_has(mask, BA_EXPANSION_WORD) {
+        while is_c_wspace(lex.lookahead) && lex.lookahead != '\n' { ext_advance(mut lex, src, true) }
+        if lex.lookahead == '\\' {
+            if bl_has(mask, BA_EXTGLOB_PATTERN) { return ba_from_extglob(mut s, mask, mut lex, src) }
+            if bl_has(mask, BA_REGEX_NO_SPACE) { return ba_from_regex(mut s, mask, mut lex, src) }
+            ext_advance(mut lex, src, true)
+            if lex.at_eof { return false }
+            if lex.lookahead == '\r' {
+                ext_advance(mut lex, src, true)
+                if lex.lookahead == '\n' { ext_advance(mut lex, src, true) }
+            } else if lex.lookahead == '\n' { ext_advance(mut lex, src, true) } else { return false }
+            ba_skip_space(mut lex, src)
+        }
+        if lex.lookahead == '\n' && !bl_has(mask, BA_NEWLINE) { ba_skip_space(mut lex, src) }
+        if lex.lookahead == '-' {
+            ext_advance(mut lex, src, false)
+            let advanced_once = false
+            while is_c_walpha(lex.lookahead) {
+                advanced_once = true
+                ext_advance(mut lex, src, false)
+            }
+            if is_c_wspace(lex.lookahead) && advanced_once {
+                ext_mark_end(mut lex)
+                ext_advance(mut lex, src, false)
+                if lex.lookahead == '}' && bl_has(mask, BA_CLOSING_BRACE) { return false }
+                lex.result_symbol = BA_TEST_OPERATOR
+                return true
+            }
+            if is_c_wspace(lex.lookahead) && bl_has(mask, BA_EXTGLOB_PATTERN) {
+                lex.result_symbol = BA_EXTGLOB_PATTERN
+                return true
+            }
+        }
+        if bl_has(mask, BA_BARE_DOLLAR) && is_fine && ba_bare_dollar(mut lex, src) { return true }
+    }
+
+    if (bl_has(mask, BA_VARIABLE_NAME) || bl_has(mask, BA_FILE_DESCRIPTOR) || bl_has(mask, BA_HEREDOC_ARROW)) && !bl_has(mask, BA_REGEX_NO_SLASH) && is_fine {
+        return ba_word(mut s, mask, mut lex, src)
+    }
+    if bl_has(mask, BA_BARE_DOLLAR) && is_fine && ba_bare_dollar(mut lex, src) { return true }
+    ba_from_regex(mut s, mask, mut lex, src)
+}
+
+/// A name, a number before `>`, or the `<<` of a here-document.
+priv fn ba_word(mut s: Bash, mask: u32, mut lex: ExtLexer, src: [u8]) -> bool {
+    let in_word = bl_has(mask, BA_EXPANSION_WORD)
+    loop {
+        let c = lex.lookahead
+        if (c == ' ' || c == '\t' || c == '\r' || (c == '\n' && !bl_has(mask, BA_NEWLINE))) && !in_word { ext_advance(mut lex, src, true); continue }
+        if c != '\\' { break }
+        ext_advance(mut lex, src, true)
+        if lex.at_eof { return ba_end(mut lex, BA_VARIABLE_NAME) }
+        if lex.lookahead == '\r' { ext_advance(mut lex, src, true) }
+        if lex.lookahead == '\n' { ext_advance(mut lex, src, true); continue }
+        return lex.lookahead == '\\' && in_word && ba_from_expansion_word(mask, mut lex, src)
+    }
+
+    // None of '*', '@', '?', '-', '$', '0' and '_'.
+    let c = lex.lookahead
+    if !in_word && (c == '*' || c == '@' || c == '?' || c == '-' || c == '0' || c == '_') {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        let d = lex.lookahead
+        if d == '=' || d == '[' || d == ':' || d == '-' || d == '%' || d == '#' || d == '/' { return false }
+        if bl_has(mask, BA_EXTGLOB_PATTERN) && is_c_wspace(d) { return ba_end(mut lex, BA_EXTGLOB_PATTERN) }
+    }
+
+    if bl_has(mask, BA_HEREDOC_ARROW) && lex.lookahead == '<' {
+        ext_advance(mut lex, src, false)
+        if lex.lookahead != '<' { return false }
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == '<' || lex.lookahead == '=' { return false }
+        let allows_indent = lex.lookahead == '-'
+        if allows_indent { ext_advance(mut lex, src, false) }
+        s.heredocs.push(Heredoc { allows_indent })
+        lex.result_symbol = if allows_indent { BA_HEREDOC_ARROW_DASH } else { BA_HEREDOC_ARROW }
+        return true
+    }
+
+    let is_number = true
+    if is_c_wdigit(lex.lookahead) { ext_advance(mut lex, src, false) } else if is_c_walpha(lex.lookahead) || lex.lookahead == '_' {
+        is_number = false
+        ext_advance(mut lex, src, false)
+    } else {
+        if lex.lookahead == '{' { return ba_from_brace_start(mask, mut lex, src) }
+        if in_word { return ba_from_expansion_word(mask, mut lex, src) }
+        if bl_has(mask, BA_EXTGLOB_PATTERN) { return ba_from_extglob(mut s, mask, mut lex, src) }
+        return false
+    }
+    loop {
+        if is_c_wdigit(lex.lookahead) { ext_advance(mut lex, src, false) } else if is_c_walpha(lex.lookahead) || lex.lookahead == '_' {
+            is_number = false
+            ext_advance(mut lex, src, false)
+        } else { break }
+    }
+    if is_number && bl_has(mask, BA_FILE_DESCRIPTOR) && (lex.lookahead == '>' || lex.lookahead == '<') {
+        lex.result_symbol = BA_FILE_DESCRIPTOR
+        return true
+    }
+    if !bl_has(mask, BA_VARIABLE_NAME) { return false }
+    let closes = bl_has(mask, BA_CLOSING_BRACE)
+    let e = lex.lookahead
+    if e == '+' {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        lex.result_symbol = BA_VARIABLE_NAME
+        return lex.lookahead == '=' || lex.lookahead == ':' || closes
+    }
+    if e == '=' || e == '[' || (e == ':' && !closes && !bl_has(mask, BA_OPENING_PAREN)) || e == '%' || (e == '#' && !is_number) || e == '@' || (e == '-' && closes) { return ba_end(mut lex, BA_VARIABLE_NAME) }
+    if e != '?' { return false }
+    let _ = ba_end(mut lex, BA_VARIABLE_NAME)
+    ext_advance(mut lex, src, false)
+    is_c_walpha(lex.lookahead)
+}
+
+priv fn ba_from_regex(mut s: Bash, mask: u32, mut lex: ExtLexer, src: [u8]) -> bool { ba_regex(mask, mut lex, src) ?? ba_from_extglob(mut s, mask, mut lex, src) }
+priv fn ba_from_extglob(mut s: Bash, mask: u32, mut lex: ExtLexer, src: [u8]) -> bool { ba_extglob(mut s, mask, mut lex, src) ?? ba_from_expansion_word(mask, mut lex, src) }
+priv fn ba_from_expansion_word(mask: u32, mut lex: ExtLexer, src: [u8]) -> bool { if bl_has(mask, BA_EXPANSION_WORD) { ba_expansion_word(mut lex, src) } else { ba_from_brace_start(mask, mut lex, src) } }
+
+priv fn ba_regex(mask: u32, mut lex: ExtLexer, src: [u8]) -> Option<bool> {
+    let (any, no_slash, no_space) = (bl_has(mask, BA_REGEX), bl_has(mask, BA_REGEX_NO_SLASH), bl_has(mask, BA_REGEX_NO_SPACE))
+    if !(any || no_slash || no_space) || bl_has(mask, BA_ERROR_RECOVERY) { return .None }
+    if any || no_space { ba_skip_space(mut lex, src) }
+    if lex.lookahead == '"' || (lex.lookahead == '\'' && !no_slash && !no_space) { return .None }
+    if lex.lookahead == '$' && no_slash {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == '(' { return .Some(false) }
+    }
+    ext_mark_end(mut lex)
+
+    let (done, advanced_once, found_other, was_escape, in_quote) = (false, false, false, false, false)
+    let (parens, brackets, braces) = (0u32, 0u32, 0u32)
+    while !done {
+        if in_quote && lex.lookahead == '\'' {
+            in_quote = false
+            ext_advance(mut lex, src, false)
+            ext_mark_end(mut lex)
+        }
+        let c = lex.lookahead
+        if c == 0 { return .Some(false) }
+        if c == '\'' {
+            in_quote = !in_quote
+            ext_advance(mut lex, src, false)
+            advanced_once = true
+            was_escape = false
+            continue
+        }
+        if c == '(' { parens += 1 } else if c == '[' { brackets += 1 } else if c == '{' { if !was_escape { braces += 1 } }
+            else if c == ')' { if parens == 0 { done = true } else { parens -= 1 } }
+            else if c == ']' { if brackets == 0 { done = true } else { brackets -= 1 } }
+            else if c == '}' { if braces == 0 { done = true } else { braces -= 1 } }
+        was_escape = c == '\\'
+        if done { break }
+
+        let was_space = !in_quote && is_c_wspace(c)
+        if any {
+            ext_advance(mut lex, src, false)
+            advanced_once = true
+            if !was_space || parens > 0 { ext_mark_end(mut lex) }
+        } else if no_slash {
+            if c == '/' { let _ = ba_end(mut lex, BA_REGEX_NO_SLASH); return .Some(advanced_once) }
+            ext_advance(mut lex, src, false)
+            advanced_once = true
+            if c == '\\' {
+                if !lex.at_eof && lex.lookahead != '[' && lex.lookahead != '/' {
+                    ext_advance(mut lex, src, false)
+                    ext_mark_end(mut lex)
+                }
+            } else if !was_space { ext_mark_end(mut lex) }
+        } else if c == '\\' {
+            found_other = true
+            ext_advance(mut lex, src, false)
+            if !lex.at_eof { ext_advance(mut lex, src, false) }
+        } else if c == '$' {
+            ext_mark_end(mut lex)
+            ext_advance(mut lex, src, false)
+            // That's a command's.
+            if lex.lookahead == '(' { return .Some(false) }
+            // And at the end it always is one.
+            if is_c_wspace(lex.lookahead) { return .Some(ba_end(mut lex, BA_REGEX_NO_SPACE)) }
+        } else {
+            if was_space && parens == 0 { let _ = ba_end(mut lex, BA_REGEX_NO_SPACE); return .Some(found_other) }
+            if !ba_is_alnum(c) && c != '-' && c != '_' { found_other = true }
+            ext_advance(mut lex, src, false)
+        }
+    }
+    lex.result_symbol = if no_slash { BA_REGEX_NO_SLASH } else if no_space { BA_REGEX_NO_SPACE } else { BA_REGEX }
+    .Some(!any || advanced_once)
+}
+
+priv fn ba_extglob(mut s: Bash, mask: u32, mut lex: ExtLexer, src: [u8]) -> Option<bool> {
+    if !bl_has(mask, BA_EXTGLOB_PATTERN) || bl_has(mask, BA_ERROR_RECOVERY) { return .None }
+    ba_skip_space(mut lex, src)
+    let c = lex.lookahead
+    if !(c == '?' || c == '*' || c == '+' || c == '@' || c == '!' || c == '-' || c == ')' || c == '\\' || c == '.' || c == '[' || is_c_walpha(c)) { return .Some(false) }
+    if c == '\\' {
+        ext_advance(mut lex, src, false)
+        if (is_c_wspace(lex.lookahead) || lex.lookahead == '"') && lex.lookahead != '\r' && lex.lookahead != '\n' { ext_advance(mut lex, src, false) } else { return .Some(false) }
+    }
+    if lex.lookahead == ')' && s.depth == 0 {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        if is_c_wspace(lex.lookahead) { return .Some(false) }
+    }
+    ext_mark_end(mut lex)
+    let was_non_alpha = !is_c_walpha(lex.lookahead)
+    if lex.lookahead == 'e' {
+        // Not `esac`.
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        let n = 0u64
+        while n < 3 && lex.lookahead == "sac".byte(n).to_u32() {
+            ext_advance(mut lex, src, false)
+            n += 1
+        }
+        if n == 3 && is_c_wspace(lex.lookahead) { return .Some(false) }
+    } else if lex.lookahead != '[' { ext_advance(mut lex, src, false) }
+
+    // `-\w` is just a word.
+    if lex.lookahead == '-' {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        while ba_is_alnum(lex.lookahead) { ext_advance(mut lex, src, false) }
+        if lex.lookahead == ')' || lex.lookahead == '\\' || lex.lookahead == '.' { return .Some(false) }
+        ext_mark_end(mut lex)
+    }
+    // The case `-)` or `*)`.
+    if lex.lookahead == ')' && s.depth == 0 {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        if is_c_wspace(lex.lookahead) {
+            lex.result_symbol = BA_EXTGLOB_PATTERN
+            return .Some(was_non_alpha)
+        }
+    }
+    if is_c_wspace(lex.lookahead) {
+        s.depth = 0
+        return .Some(ba_end(mut lex, BA_EXTGLOB_PATTERN))
+    }
+    if lex.lookahead == '$' {
+        ext_mark_end(mut lex)
+        ext_advance(mut lex, src, false)
+        if lex.lookahead == '{' || lex.lookahead == '(' {
+            lex.result_symbol = BA_EXTGLOB_PATTERN
+            return .Some(true)
+        }
+    }
+    if lex.lookahead == '|' {
+        let _ = ba_end(mut lex, BA_EXTGLOB_PATTERN)
+        ext_advance(mut lex, src, false)
+        return .Some(true)
+    }
+    let d = lex.lookahead
+    if !ba_is_alnum(d) && d != '(' && d != '"' && d != '[' && d != '?' && d != '/' && d != '\\' && d != '_' && d != '*' { return .Some(false) }
+
+    let (done, found_other) = (false, was_non_alpha)
+    let (parens, brackets, braces) = (s.depth, 0u32, 0u32)
+    lex.result_symbol = BA_EXTGLOB_PATTERN
+    while !done {
+        let x = lex.lookahead
+        if x == 0 { return .Some(false) }
+        if x == '(' { parens += 1 } else if x == '[' { brackets += 1 } else if x == '{' { braces += 1 }
+            else if x == ')' { if parens == 0 { done = true } else { parens -= 1 } }
+            else if x == ']' { if brackets == 0 { done = true } else { brackets -= 1 } }
+            else if x == '}' { if braces == 0 { done = true } else { braces -= 1 } }
+        if x == '|' {
+            ext_mark_end(mut lex)
+            ext_advance(mut lex, src, false)
+            if parens == 0 && brackets == 0 && braces == 0 { return .Some(true) }
+        }
+        if done { break }
+        let was_space = is_c_wspace(lex.lookahead)
+        if lex.lookahead == '$' {
+            ext_mark_end(mut lex)
+            found_other = true
+            ext_advance(mut lex, src, false)
+            if lex.lookahead == '(' || lex.lookahead == '{' {
+                s.depth = parens & 0xFF
+                return .Some(found_other)
+            }
+        }
+        if was_space || lex.lookahead == '"' {
+            ext_mark_end(mut lex)
+            s.depth = 0
+            return .Some(found_other)
+        }
+        if lex.lookahead == '\\' {
+            ext_advance(mut lex, src, false)
+            if is_c_wspace(lex.lookahead) || lex.lookahead == '"' { ext_advance(mut lex, src, false) }
+        } else {
+            if !is_c_walpha(lex.lookahead) && lex.lookahead != '.' { found_other = true }
+            ext_advance(mut lex, src, false)
+        }
+        ext_mark_end(mut lex)
+    }
+    s.depth = 0
+    .Some(found_other)
+}
+
+priv fn ba_starts_expansion(c: u32) -> bool { c == '{' || c == '(' || c == '\'' || ba_is_alnum(c) }
+
+priv fn ba_expansion_word(mut lex: ExtLexer, src: [u8]) -> bool {
+    let (advanced_once, had_space) = (false, false)
+    loop {
+        if lex.lookahead == '"' { return false }
+        if lex.lookahead == '$' {
+            let _ = ba_end(mut lex, BA_EXPANSION_WORD)
+            ext_advance(mut lex, src, false)
+            if ba_starts_expansion(lex.lookahead) { return advanced_once }
+            advanced_once = true
+        }
+        if lex.lookahead == '}' {
+            let _ = ba_end(mut lex, BA_EXPANSION_WORD)
+            return advanced_once || had_space
+        }
+        if lex.lookahead == '(' && !(advanced_once || had_space) {
+            ext_mark_end(mut lex)
+            ext_advance(mut lex, src, false)
+            while lex.lookahead != ')' && !lex.at_eof {
+                if lex.lookahead == '$' {
+                    let _ = ba_end(mut lex, BA_EXPANSION_WORD)
+                    ext_advance(mut lex, src, false)
+                    if ba_starts_expansion(lex.lookahead) { return advanced_once }
+                    advanced_once = true
+                } else {
+                    if is_c_wspace(lex.lookahead) { had_space = true } else { advanced_once = true }
+                    ext_advance(mut lex, src, false)
+                }
+            }
+            ext_mark_end(mut lex)
+            if lex.lookahead != ')' { return false }
+            advanced_once = true
+            ext_advance(mut lex, src, false)
+            ext_mark_end(mut lex)
+            if lex.lookahead == '}' { return false }
+        }
+        if lex.lookahead == '\'' || lex.at_eof { return false }
+        if is_c_wspace(lex.lookahead) { had_space = true } else { advanced_once = true }
+        ext_advance(mut lex, src, false)
+    }
+}
+
+/// The `{` of `{1..9}`.
+priv fn ba_from_brace_start(mask: u32, mut lex: ExtLexer, src: [u8]) -> bool {
+    if !bl_has(mask, BA_BRACE_START) || bl_has(mask, BA_ERROR_RECOVERY) { return false }
+    ba_skip_space(mut lex, src)
+    if lex.lookahead != '{' { return false }
+    ext_advance(mut lex, src, false)
+    let _ = ba_end(mut lex, BA_BRACE_START)
+    while is_c_wdigit(lex.lookahead) { ext_advance(mut lex, src, false) }
+    for _ in 0..2 {
+        if lex.lookahead != '.' { return false }
+        ext_advance(mut lex, src, false)
+    }
+    while is_c_wdigit(lex.lookahead) { ext_advance(mut lex, src, false) }
+    lex.lookahead == '}'
+}
+
+priv fn bash_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let s = ba_deserialize(state)
+    let found = ba_scan(mut s, bl_valid_mask(lang, ext_lex_state), mut lex, src)
+    if found { ba_serialize(s, mut state) }
+    found
+}

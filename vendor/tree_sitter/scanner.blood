@@ -62,6 +62,9 @@ pub enum ScannerKind {
     Markdown,
     MarkdownInline,
     Goblish,
+    Bash,
+    Html,
+    Css,
 }
 
 /// `state` is what the scanner remembers from one token to the next, for those that do.
@@ -74,8 +77,9 @@ pub fn ext_scanner_for_lang(lang: Language) -> ExtScanner {
     if lang.external_token_count == 0 {
         return ExtScanner { kind: .None }
     }
-    let kinds: [(str, ScannerKind); 11] = [("javascript", .JavaScript), ("blood", .Blood), ("rust", .Rust), ("python", .Python), ("typescript", .TypeScript), ("tsx", .TypeScript),
-        ("toml", .Toml), ("yaml", .Yaml), ("markdown", .Markdown), ("markdown_inline", .MarkdownInline), ("goblish", .Goblish)]
+    let kinds: [(str, ScannerKind); 14] = [("javascript", .JavaScript), ("blood", .Blood), ("rust", .Rust), ("python", .Python), ("typescript", .TypeScript), ("tsx", .TypeScript),
+        ("toml", .Toml), ("yaml", .Yaml), ("markdown", .Markdown), ("markdown_inline", .MarkdownInline), ("goblish", .Goblish),
+        ("bash", .Bash), ("html", .Html), ("css", .Css)]
     for (name, kind) in kinds {
         if lang_name_eq(lang, name) { return ExtScanner { kind } }
     }
@@ -570,6 +574,9 @@ pub fn ext_scanner_scan(
         .Markdown => markdown_scan(mut s.state, lang, ext_lex_state, mut lex, src),
         .MarkdownInline => markdown_inline_scan(mut s.state, lang, ext_lex_state, mut lex, src),
         .Goblish => goblish_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .Bash => bash_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .Html => html_scan(mut s.state, lang, ext_lex_state, mut lex, src),
+        .Css => css_scan(lang, ext_lex_state, mut lex, src),
     }
 }
 

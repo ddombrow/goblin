@@ -40,7 +40,7 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
             end when saving, `.editorconfig`
 - [x] **Shell commands:** `|` `!` `$` and `:sh`, for what you type yourself. Plugins that ask for a program are in step 4
 - [x] **Snippets** in completion
-- [ ] **Shell, HTML and CSS** syntax
+- [x] **Shell, HTML and CSS** syntax
 
 The steps below are how goblin got here, with what's left of each.
 
@@ -131,7 +131,7 @@ This is the point where goblin is usable for a whole project.
 - [x] Markdown, TOML and YAML, the same way
 - [x] One language in another, such as Rust in a macro call, or code in Markdown
 - [ ] The same for selecting by syntax, and for going to functions and the like
-- [ ] Shell, HTML and CSS. Each needs either its scanner written in Blood, or a plugin.
+- [x] Shell, HTML and CSS, the same way. SCSS has a grammar of its own, which goblin doesn't have.
 - [ ] Highlighter plugins that can follow strings and comments over several lines
 - [x] Indentation, by language
 - [ ] Themes

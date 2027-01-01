@@ -52,14 +52,15 @@ priv fn thing_kind(capture: str) -> Option<(u8, bool)> {
         "comment" => 'c'
         "test" => 'T'
         "entry" => 'e'
+        "xml-element" => 'x'
         _ => return .None
     }
     .Some((kind, whole))
 }
 
-priv fn kind_name(kind: u8) -> str { match kind { 'f' => "function", 't' => "type", 'a' => "argument", 'c' => "comment", 'T' => "test", _ => "entry" } }
+priv fn kind_name(kind: u8) -> str { match kind { 'f' => "function", 't' => "type", 'a' => "argument", 'c' => "comment", 'T' => "test", 'x' => "element", _ => "entry" } }
 
-pub fn is_kind(what: str) -> bool { match what { "f" | "t" | "a" | "c" | "T" | "e" => true, _ => false } }
+pub fn is_kind(what: str) -> bool { match what { "f" | "t" | "a" | "c" | "T" | "e" | "x" => true, _ => false } }
 
 /// What the grammar's query finds in the open file.
 pub fn Syntax.known(mut x: Syntax, e: Editor) -> Known {

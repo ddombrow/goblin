@@ -198,5 +198,5 @@ pub fn grammar_called(word: str) -> str {
 
 /// The grammar for a language, "" if goblin doesn't come with one.
 pub fn grammar_of(language: str) -> str {
-    match language { "blood" | "c" | "go" | "json" | "javascript" | "rust" | "python" | "typescript" | "tsx" | "toml" | "yaml" | "markdown" | "goblish" => language.clone(), "jsx" => "javascript", "jsonc" => "json", _ => "" }
+    match language { "blood" | "c" | "go" | "json" | "javascript" | "rust" | "python" | "typescript" | "tsx" | "toml" | "yaml" | "markdown" | "goblish" | "bash" | "html" | "css" => language.clone(), "jsx" => "javascript", "jsonc" => "json", _ => "" }
 }

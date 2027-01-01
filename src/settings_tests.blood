@@ -238,8 +238,8 @@ test "which language a file is in" {
         assert language_of(path) == name
     }
     assert language_named("go") == .Some(Language { name: "go", indent: "\t", tab: 4 }) && language_named("rust") == .Some(Language { name: "rust", indent: "    ", tab: 4 })
-    assert language_named("nothing") == .None && grammar_of("jsx") == "javascript" && grammar_of("rust") == "rust" && grammar_of("markdown") == "markdown" && grammar_of("lua") == ""
-    assert grammar_called("rs") == "rust" && grammar_called("YML") == "yaml" && grammar_called("Makefile") == "" && grammar_called("") == ""
+    assert language_named("nothing") == .None && grammar_of("jsx") == "javascript" && grammar_of("rust") == "rust" && grammar_of("markdown") == "markdown" && grammar_of("lua") == "" && grammar_of("html") == "html" && grammar_of("scss") == ""
+    assert grammar_called("rs") == "rust" && grammar_called("YML") == "yaml" && grammar_called("sh") == "bash" && grammar_called("Makefile") == "" && grammar_called("") == ""
 }
 
 test "what's wrong is said, and the rest is used" {

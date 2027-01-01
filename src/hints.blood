@@ -5,9 +5,9 @@ namespace goblin
 /// What the box says: a title, and for each line the keys and what they do.
 pub struct Hints { pub title: str, pub rows: Vec<(str, str)> = [] }
 
-priv const OBJECT_HINTS: [(str, str); 12] = [
+priv const OBJECT_HINTS: [(str, str); 13] = [
     ("w", "Word"), ("W", "Long word"), ("p", "Paragraph"), ("f", "Function"), ("t", "Type or class"), ("a", "Argument"), ("c", "Comment"), ("T", "Test"),
-    ("e", "Entry of a list"), ("g", "Change since the last commit"), ("m", "Nearest pair"), ("( [ { \" …", "That pair"),
+    ("e", "Entry of a list"), ("x", "Element of HTML"), ("g", "Change since the last commit"), ("m", "Nearest pair"), ("( [ { \" …", "That pair"),
 ]
 priv const PAIR_HINTS: [(str, str); 2] = [("m", "Nearest pair"), ("( [ { \" …", "That pair")]
 
