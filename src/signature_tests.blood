@@ -108,3 +108,55 @@ test "drawing the help" {
     assert row_of(g, 2).contains("f(a)") && row_of(g, 3).contains("└")
     assert spans_of("one two three", 8) == [(0, 8), (8, 13)] && spans_of("abcdef", 4) == [(0, 4), (4, 6)] && spans_of("", 4) == [(0, 0)]
 }
+
+test "keys for the help while something else waits for one" {
+    let e = helped("x\n")
+    e.use_settings(read_settings("[keys.insert]\nC-g = { A-n = 'insert_newline' }\nC-t = 'command_mode'\n"))
+    e.keys("i(")
+    assert e.answer_help(1, 0, ["one", "two"])
+    // The name of a register, which that isn't.
+    e.keys("<C-r><A-n>")
+    assert e.help() == "one" && !e.is_waiting()
+    // The rest of a longer key.
+    e.keys("<C-g><A-n>")
+    assert e.help() == "one" && lossy(e.text()) == "(\nx\n"
+    e.keys("<C-t><A-n>")
+    assert e.help() != "two"
+}
+
+test "asking for help by hand" {
+    // What you typed since is another question, and nobody asked that one.
+    let e = helped("\n")
+    e.keys("i")
+    e.ask_for_help()
+    e.helping.wanted = .Some(0)
+    assert e.ask_help(1) is .Some(_)
+    e.keys("a")
+    e.take_help(1, 0, [])
+    assert e.answer_help(2, 0, []) && e.status == ""
+    e.ask_for_help()
+    assert e.answer_help(3, 0, []) && e.status == "nothing to say about arguments here"
+    // Also when it isn't the last of what a key does.
+    let e = helped("ab\n")
+    e.use_settings(read_settings("auto-signature-help = false\n[keys.insert]\nC-g = ['signature_help', 'move_char_right']\n"))
+    e.keys("i<C-g>")
+    assert e.helping.wanted is .Some(_)
+}
+
+test "help with too little room for what it says" {
+    let e = Editor.new(std.bytes.of_str("a\nb\nc\nd\ne\nf\ng\nh\n"))
+    e.helping.triggers = .Some(["("])
+    e.keys("6ggA(")
+    for (said, rows) in [("One.", 5u64), ("One.\nTwo.", 3), ("One.\nTwo.\nThree.", 3)] {
+        e.helping.shown = .Some(Signatures { all: [Signature { label: "f(a)", from: 2, to: 3, text: said.clone() }], at: 0, meant: 0, line: 5, col: 0 })
+        // Five lines above it, and fewer below.
+        let g = terminal.new_grid(40, 9)
+        e.fit(9)
+        e.fit_columns(40)
+        e.top = 0
+        draw_help(mut g, e, sixteen())
+        let n = 0u64
+        for y in 0..9u64 { let r = row_of(g, y); if r.contains("│") || r.contains("─") { n += 1 }; assert !r.contains("…") }
+        assert n == rows
+    }
+}

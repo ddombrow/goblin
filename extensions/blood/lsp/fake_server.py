@@ -37,6 +37,7 @@ args.add_argument("--flat", action="store_true", help="list names as older serve
 args.add_argument("--no-names", action="store_true", help="don't list names")
 args.add_argument("--no-actions", action="store_true", help="offer nothing to do")
 args.add_argument("--no-rename", action="store_true", help="don't rename")
+args.add_argument("--no-argument", choices=["own", "all"], help="say that it's at none of the arguments, for each way to call it or for all")
 args.add_argument("--dump", help="write the text there after each change")
 o = args.parse_args()
 docs, versions, languages = {}, {}, {}
@@ -255,11 +256,11 @@ while True:
                     units = [len(at[0][:k].encode("utf-16-le")) // 2 for k in (start, start + len(x))]
                     out.append({"label": units if o.utf16 else x})
                     start += len(x) + 2
-                ways.append({"label": at[0], "parameters": out, "documentation": {"kind": "plaintext", "value": f"Does {call[1]}."}})
+                ways.append({**({"activeParameter": None} if o.no_argument == "own" else {}), "label": at[0], "parameters": out, "documentation": {"kind": "plaintext", "value": f"Does {call[1]}."}})
         time.sleep(o.slow)
         nth = call[2].count(",") if call else 0
         fits = [n for n, x in enumerate(ways) if len(x["parameters"]) > nth]
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"signatures": ways, "activeSignature": fits[0] if fits else 0, "activeParameter": nth} if ways else None})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"signatures": ways, "activeSignature": fits[0] if fits else 0, "activeParameter": None if o.no_argument == "all" else 0 if o.no_argument else nth} if ways else None})
     elif method == "textDocument/codeAction":
         uri, r = p["textDocument"]["uri"], p["range"]
         word, out = word_at(uri, r["start"]), []

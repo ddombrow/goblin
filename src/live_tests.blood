@@ -1061,6 +1061,20 @@ test "help with arguments from a server" {
     }
 }
 
+test "help when the server says it's at none of the arguments" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for which in ["own", "all"] {
+            let s = Serving.new("lsp-no-argument", "--no-argument $which", ["func add(n int)\n\n"])?
+            let is_ready = s.until { s => s.e.helping.triggers is .Some(_) }
+            s.keys("geAadd(")
+            let is_there = s.until { s => s.e.arguments() != "" }
+            let what = s.e.arguments()
+            s.end()
+            assert is_ready && is_there && what == "[]func add(n int) 1/1 Does add."
+        }
+    }
+}
+
 test "commands that do more than change something, or do it at another time" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         for (what, then, text, said) in [
