@@ -136,6 +136,8 @@ pub struct Live {
     lively_until: u64 = 0
     /// What `~` stands for in a path.
     pub home: str = ""
+    /// The `PATH`, for finding servers.
+    pub search_path: str = ""
 }
 
 priv fn start_line(cmd: std.sys.Command) -> Line needs { std.sys.Process } fails { std.sys.IoError } {
@@ -221,6 +223,7 @@ priv fn b(text: str) -> Vec<u8> { std.bytes.of_str(text) }
 pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     // What was typed just before you went to another file.
     if e.file != l.file && l.front != 0 && files.index_of(l.file) is .Some(k) && l.seen != .Some((files.others[k].e.root, files.others[k].e.age)) { l.tell_change(mut files.others[k].e) }
+    e.find_server(l.search_path, e.file != l.file || e.path != l.path || e.language() != l.language)
     let command = e.server()
     // Its age changes when it's read again.
     let is_other = if l.seen is .Some((_, age)) { l.front != 0 && age != e.age } else { false }
@@ -461,21 +464,6 @@ priv fn Live.enter(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<st
     l.note_seen()
 }
 
-/// The only server goblin knows by itself: plugins are in Goblish, so help with that shouldn't take any settings. Nothing is
-/// said if it isn't installed.
-priv const GOBLISH_SERVER: [str; 2] = ["goblish", "lsp"]
-
-/// What starts the server for the file, if there is one: as in the settings, where an empty list is for none.
-fn Editor.server(e: Editor) -> Vec<str> { e.server_by(e.settings) }
-
-/// The same by other settings, as only the file in front has them.
-fn Editor.server_by(e: Editor, s: Settings) -> Vec<str> {
-    let language = e.language_by(s)
-    let out: Vec<str> = if language == "goblish" { GOBLISH_SERVER.to_vec() } else { [] }
-    for x in s.languages { if x.name == language && x.server is .Some(command) { out = command.clone() } }
-    out
-}
-
 /// Starts the extension that keeps running, if there is one. Returns the new session, or 0.
 priv fn Live.start(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<str>, root: str) -> u64 needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
@@ -597,8 +585,7 @@ priv fn Live.cannot_list(l: Live) -> Option<str> {
 /// The session for the file in front, if it may know about `name`. Says why if there's none.
 fn Live.front_for(l: Live, mut e: Editor, name: str) -> Option<u64> {
     let .Some(i) = l.index(l.front) else {
-        let language = e.language()
-        e.complain(if language == "" { "goblin doesn't know this file's language" } else if e.server().len() > 0 { "there's no extension running for the $language server" } else { "there's no server for $language in the settings" })
+        e.complain(e.why_no_server())
         return .None
     }
     if !l.sessions[i].asks.contains(name) { e.complain("${l.sessions[i].name} doesn't know $name"); return .None }
@@ -786,7 +773,7 @@ priv fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Fi
             let cmd = std.sys.command(command[0])
             for k in 1..command.len() { cmd.args.push(command[k].clone()) }
             cmd.cwd = l.sessions[i].root.clone()
-            let s = start_line(cmd) catch { std.sys.IoError { kind, .. } => { l.sessions[i].is_missing = true; if kind != .NotFound || command != GOBLISH_SERVER.to_vec() { e.complain("couldn't start ${command[0]}: ${why(kind)}") }; l.sessions[i].tell([b("stopped")]); return true } }
+            let s = start_line(cmd) catch { std.sys.IoError { kind, .. } => { l.sessions[i].is_missing = true; e.complain("couldn't start ${command[0]}: ${why(kind)}"); l.sessions[i].tell([b("stopped")]); return true } }
             end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s)))
             l.sessions[i].tell([b("started")])
         }

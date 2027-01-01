@@ -1,0 +1,65 @@
+/// Finding the usual language servers.
+namespace goblin
+
+test "the usual servers" {
+    assert usual_servers("rust") == [["rust-analyzer"].to_vec()] && usual_servers("tsx") == [["typescript-language-server", "--stdio"].to_vec()] && usual_servers("nonsense").len() == 0 && usual_servers(":").len() == 0
+    // Each is for languages that goblin knows.
+    for row in SERVERS { for w in row.split(" ") { if w == ":" { break }; assert LANGUAGES.any({ x => x.starts_with("$w ") }) } }
+}
+
+/// A file for a program, with or without leave to run it.
+priv fn program(path: str, can_run: bool) needs { std.sys.Fs, std.sys.Process } {
+    sh("mkdir -p \"$$(dirname '$path')\" && echo > '$path' && chmod ${if can_run { "755" } else { "644" }} '$path'")
+}
+
+test "finding a server" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        sh("rm -rf extensions/build/servers")
+        std.sys.Fs.make_dir_all("extensions/build/servers")?
+        let dir = std.sys.Fs.resolve("extensions/build/servers")?
+        program("$dir/one/pylsp", true)
+        program("$dir/two/ty", true)
+        program("$dir/one/gopls", false)
+        sh("mkdir -p '$dir/one/clangd' && ln -s '$dir/two/ty' '$dir/one/zls'")
+        let path = "extensions/build/servers/two::$dir/none:$dir/one:$dir/two"
+        // The order is that of the list, not of the folders.
+        for (name, wanted) in [("a.py", ["$dir/two/ty", "server"].to_vec()), ("a.go", []), ("a.c", []), ("a.zig", ["$dir/one/zls"].to_vec()), ("a", []), ("a.roc", [])] {
+            let e = Editor.new([])
+            e.path = "$name"
+            e.find_server(path, true)
+            assert e.server() == wanted
+            // What the settings say comes first.
+            for (text, own) in [("[language.python]\nserver = ['x']\n[language.zig]\nserver = ['x']", ["x"].to_vec()), ("[language.python]\nserver = []\n[language.zig]\nserver = []", []), ("lsp = { enable = false }", []), ("[lsp]\nenable = false\n[language.python]\nserver = ['x']", [])] {
+                if wanted.len() == 0 { continue }
+                e.use_settings(read_settings(text))
+                e.find_server(path, true)
+                assert e.server() == own
+            }
+        }
+        // One that's installed later is found with the next file.
+        let e = Editor.new([])
+        e.path = "a.go"
+        e.find_server(path, true)
+        assert e.why_no_server() == "no server for go is installed; goblin looks for gopls"
+        sh("chmod +x '$dir/one/gopls'")
+        e.find_server(path, false)
+        assert e.server().len() == 0
+        e.find_server(path, true)
+        assert e.server() == ["$dir/one/gopls"].to_vec()
+        sh("rm -rf '$dir'")
+    }
+}
+
+test "why there's no server" {
+    let e = Editor.new([])
+    assert e.why_no_server() == "goblin doesn't know this file's language"
+    e.path = "a.roc"
+    assert e.why_no_server() == "there's no server for roc in the settings"
+    e.path = "a.py"
+    assert e.why_no_server().starts_with("no server for python is installed; goblin looks for ty, basedpyright")
+    e.use_settings(read_settings("[language.python]\nserver = []"))
+    assert e.why_no_server() == "there's no server for python in the settings"
+    e.use_settings(read_settings("[lsp]\nenable = false"))
+    assert e.why_no_server() == "language servers are off in the settings"
+    assert read_settings("lsp = 1").problems.len() == 1 && read_settings("[lsp]\nenable = 1\nx = 2").problems.len() == 2
+}

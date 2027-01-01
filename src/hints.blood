@@ -1,0 +1,140 @@
+/// What can follow a key such as `space` or `g`, in a box at the bottom right while it's waited for, as in Helix.
+/// `auto-info = false` in the settings turns it off.
+namespace goblin
+
+/// What the box says: a title, and for each line the keys and what they do.
+pub struct Hints { pub title: str, pub rows: Vec<(str, str)> = [] }
+
+priv const OBJECT_HINTS: [(str, str); 12] = [
+    ("w", "Word"), ("W", "Long word"), ("p", "Paragraph"), ("f", "Function"), ("t", "Type or class"), ("a", "Argument"), ("c", "Comment"), ("T", "Test"),
+    ("e", "Entry of a list"), ("g", "Change since the last commit"), ("m", "Nearest pair"), ("( [ { \" …", "That pair"),
+]
+priv const PAIR_HINTS: [(str, str); 2] = [("m", "Nearest pair"), ("( [ { \" …", "That pair")]
+
+priv fn listed_rows(list: [(str, str)]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (a, b) in list { out.push((a.clone(), b.clone())) }
+    out
+}
+
+/// What there is to say about the next key, if it's only part of something so far.
+pub fn Editor.hints(e: Editor) -> Option<Hints> {
+    if !e.settings.auto_info || e.prompt is .Some(_) || e.picker is .Some(_) || e.is_in_macro() { return .None }
+    match e.wait {
+        .Object { whole } => return .Some(Hints { title: if whole { "Select around" } else { "Select inside" }, rows: listed_rows(OBJECT_HINTS) })
+        .SurroundDelete => return .Some(Hints { title: "Delete the pair", rows: listed_rows(PAIR_HINTS) })
+        .SurroundFrom => return .Some(Hints { title: "Replace the pair", rows: listed_rows(PAIR_HINTS) })
+        .Register | .InsertRegister => return .Some(Hints { title: "Registers", rows: e.register_rows() })
+        .None => {}
+        _ => return .None
+    }
+    let menu = if e.prefix != "" { e.prefix.clone() } else if e.is_sticky { "Z" } else { return .None }
+    .Some(Hints { title: shown_keys(menu), rows: e.menu_rows(menu) })
+}
+
+/// The keys in `menu`, with those that do the same together, in the order of the list of commands, and your own after them.
+priv fn Editor.menu_rows(e: Editor, menu: str) -> Vec<(str, str)> {
+    // Each with its place in the order.
+    let found: Vec<(u64, str, str)> = []
+    let extend: Option<bool> = .Some(e.mode == .Select)
+    for name in key_names() {
+        let cmd = if e.mode == .Insert || e.is_cut_off("$menu $name") { Cmd.Nothing } else { lookup(e.mode, if menu == "Z" { "z" } else { menu.clone() }, name) }
+        let (at, doc) = match e.bound("$menu $name") {
+            .Some(.Steps { steps }) => {
+                // Turned off.
+                if steps.all({ x => is_nothing(x) }) { continue }
+                (NAMED.len(), steps_said(steps))
+            }
+            .Some(.Menu) => (NAMED.len(), "…")
+            .None => {
+                if cmd == .Nothing { continue }
+                if cmd == .Prefix { (NAMED.len(), "…") } else { let i = index_for(.Do { cmd, extend }) ?? continue; (i, NAMED[i].doc.clone()) }
+            }
+        }
+        let doc = doc.replace(" (language server)", "")
+        let is_new = true
+        for i in 0..found.len() { if doc != "…" && found[i].2 == doc { found[i].1.push(" ${shown_keys(name)}"); is_new = false } }
+        if is_new { found.push((at, shown_keys(name), doc)) }
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<(str, str)> = []
+    for (_, keys, doc) in found { out.push((keys.clone(), doc.clone())) }
+    out
+}
+
+/// As much of `text` as is `most` wide, which is how much of a register Helix shows.
+fn start_of(text: str, most: u64) -> str {
+    let (at, wide) = (0u64, 0u64)
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        wide += width_of(text[at..next])
+        if wide > most { return "${text[0..at]}…" }
+        at = next
+    }
+    text.clone()
+}
+
+/// Where in the list of commands the one for `step` is.
+priv fn index_for(step: Step) -> Option<u64> {
+    for i in 0..NAMED.len() { if NAMED[i].doc != "" && NAMED[i].is_for(step) { return .Some(i) } }
+    .None
+}
+
+priv fn is_nothing(x: Step) -> bool { if x is .Do { cmd, .. } { cmd == .Nothing } else { false } }
+
+/// What a key of your own does: what its command is for if there's one, or else the commands as you wrote them.
+priv fn steps_said(steps: Vec<Step>) -> str {
+    if steps.len() == 1 { if index_for(steps[0]) is .Some(i) { return NAMED[i].doc.clone() } }
+    let out = ""
+    for x in steps {
+        if out != "" { out.push(", ") }
+        match x {
+            .Do { .. } => out.push(if index_for(x) is .Some(i) { NAMED[i].name.clone() } else { "no_op" })
+            .Type { line } => out.push(":$line")
+            .Press { typed } => out.push("@${write_macro(typed)}")
+        }
+    }
+    one_line(out)
+}
+
+/// Draws the box above the bottom line. In as many columns as it takes, and at the top if the cursor would be under it.
+pub fn draw_hints(mut g: terminal.Grid, e: Editor, theme: Theme) {
+    let .Some(h) = e.hints() else { return }
+    let (cols, rows) = (g.cols, g.rows)
+    if cols < 12 || rows < 5 || h.rows.len() == 0 { return }
+    // Without the bottom line and the box itself.
+    let each = std.num.min(h.rows.len(), rows - 3)
+    // How wide the keys and the rest are in each column, with what's between them.
+    let parts: Vec<(u64, u64)> = []
+    let wide = 1u64
+    let from = 0u64
+    while from < h.rows.len() {
+        let (keys, said) = (0u64, 0u64)
+        for i in from..std.num.min(from + each, h.rows.len()) { keys = std.num.max(keys, width_of(h.rows[i].0)); said = std.num.max(said, width_of(h.rows[i].1)) }
+        if parts.len() > 0 && wide + keys + said + 5 > cols { break }
+        parts.push((keys, said))
+        wide += keys + said + 4
+        from += each
+    }
+    let left = h.rows.len() - std.num.min(from, h.rows.len())
+    let w = std.num.min(std.num.max(wide + 1, width_of(h.title) + 4), cols)
+    let x = cols - w
+    let top = rows - 1 - (each + 2)
+    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let col = e.gutter() + e.main_column() - std.num.min(e.left, e.main_column())
+    let y = if line >= top && col >= x && line >= each + 2 { 0u64 } else { top }
+    draw_box(mut g, x, y, w, each + 2, theme)
+    let _ = terminal.put_str_clipped(mut g, x + 1, y, w - 2, " ${h.title} ", theme.hush())
+    let at = x + 2
+    for p in 0..parts.len() {
+        let (keys, said) = parts[p]
+        for i in p * each..std.num.min((p + 1) * each, h.rows.len()) {
+            let row = y + 1 + i - p * each
+            if at + 1 < cols { let _ = terminal.put_str_clipped(mut g, at, row, cols - 1 - at, h.rows[i].0, theme.text) }
+            if at + keys + 3 < cols { let _ = terminal.put_str_clipped(mut g, at + keys + 2, row, cols - 1 - at - keys - 2, h.rows[i].1, theme.hush()) }
+        }
+        at += keys + said + 4
+    }
+    let more = " $left more "
+    if left > 0 && more.len() + 2 <= w { let _ = terminal.put_str(mut g, x + w - 1 - more.len(), y + each + 1, more, theme.hush()) }
+}

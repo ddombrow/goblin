@@ -105,15 +105,3 @@ test "what plugins can use is written down" {
         sh("rm -rf '$dir'")
     }
 }
-
-test "the server for Goblish" {
-    let e = Editor.new([])
-    e.path = "a.goblish"
-    assert e.server() == ["goblish", "lsp"].to_vec()
-    for (text, wanted) in [("[language.goblish]\nindent = 2\n", ["goblish", "lsp"].to_vec()), ("[language.goblish]\nserver = [\"x\"]\n", ["x"].to_vec()), ("[language.goblish]\nserver = []\n", [])] {
-        e.use_settings(read_settings(text))
-        assert e.server() == wanted
-    }
-    e.path = "a.go"
-    assert e.server().len() == 0
-}

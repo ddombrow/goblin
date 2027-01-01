@@ -77,7 +77,7 @@ pub fn wrapped(text: str, cols: u64) -> Vec<str> {
 }
 
 /// Without what a terminal can't show in one place.
-priv fn clean_line(raw: str) -> str {
+fn clean_line(raw: str) -> str {
     let out = ""
     for c in raw.trim_end().chars() { if c == 9 { out.push("    ") } else if c < 0x20 || c == 0x7F { out.push(control(c.to_u8())) } else { out.push_char(c) } }
     out

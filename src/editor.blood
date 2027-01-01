@@ -4,14 +4,14 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
 priv struct Revision { root: u32, before: Selection, after: Selection, spans: Vec<Span>, parent: u64 = 0, child: u64 = 0 }
 
 /// What the next key is for.
-@derive(Copy, Eq) priv enum Wait { None, Find { back: bool, till: bool }, Replace, Register, InsertRegister, Object { whole: bool }, Surround, SurroundDelete, SurroundFrom, SurroundTo }
+@derive(Copy, Eq) enum Wait { None, Find { back: bool, till: bool }, Replace, Register, InsertRegister, Object { whole: bool }, Surround, SurroundDelete, SurroundFrom, SurroundTo }
 
 
 pub struct Editor {
@@ -76,7 +76,7 @@ pub struct Editor {
     priv grown_in: Option<(u32, u64)> = .None
     /// The functions, strings and the like in the text, once something has needed them.
     pub known: Known = Known {}
-    priv wait: Wait = .None
+    wait: Wait = .None
     /// What was selected, and the pairs to replace once there's a key for the new ones.
     priv replacing: Option<(Selection, Vec<u64>)> = .None
     /// For `.`.
@@ -539,6 +539,7 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PrevFile => e.requests.push(.Show { which: .Prev, count: n })
         .LastFile => e.requests.push(.Show { which: .Last, count: 1 })
         .LastModifiedFile => e.requests.push(.Show { which: .LastModified, count: 1 })
+        .GoFile => e.requests.push(.OpenNamed { names: e.names_to_open() })
         .PickFile => e.requests.push(.Pick { what: .Project })
         .PickFileHere => e.requests.push(.Pick { what: .Here })
         .PickFileBeside => e.requests.push(.Pick { what: .Beside })
@@ -839,6 +840,20 @@ priv fn Editor.yank(mut e: Editor) {
     let values: Vec<Vec<u8>> = []
     for r in e.selection.ranges { values.push(e.store.slice(e.root, r.from(), r.to())) }
     e.keep(e.register.clone(), move values)
+}
+
+/// What's in each register, for when one is chosen.
+fn Editor.register_rows(e: Editor) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for name in e.registers.keys_view() {
+        let values = e.registers.lookup(name) ?? continue
+        if values.len() == 0 { continue }
+        let start = values[0].view_of()[0..std.num.min(values[0].len(), 200)]
+        let text = one_line(lossy(start))
+        if text != "" { out.push((name.clone(), start_of(text, 30))) }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
 }
 
 /// Puts `values` in a register. Nothing stays in `_`.

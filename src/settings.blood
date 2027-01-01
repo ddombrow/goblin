@@ -36,6 +36,11 @@ pub struct Settings {
     pub path_completion: bool = true
     pub word_completion: bool = true
     pub word_completion_length: u64 = 7
+    /// Whether language servers are used, and for each language the usual one that was found, or nothing if there was none.
+    pub has_servers: bool = true
+    pub found_servers: Vec<(str, Vec<str>)> = []
+    /// Whether what can follow a key is shown while it's waited for.
+    pub auto_info: bool = true
     /// Whether what a function takes is shown while its arguments are typed, and also what's said about it.
     pub auto_signature_help: bool = true
     pub display_signature_help_docs: bool = true
@@ -70,6 +75,12 @@ pub fn read_settings(text: str) -> Settings {
                         }
                     }
                 } else { s.problems.push("word-completion: it has to be a table, such as { enable = true, trigger-length = 4 }") }
+                "lsp" => if x.value is .Table { entries } {
+                    for w in entries {
+                        if w.key != "enable" { s.problems.push("lsp: there's no setting '${w.key}'") } else if w.value is .Bool { v } { s.has_servers = v } else { s.problems.push("lsp.enable: it has to be true or false") }
+                    }
+                } else { s.problems.push("lsp: it has to be a table, such as { enable = false }") }
+                "auto-info" => if x.value is .Bool { v } { s.auto_info = v } else { s.problems.push("auto-info: it has to be true or false") }
                 "auto-signature-help" => if x.value is .Bool { v } { s.auto_signature_help = v } else { s.problems.push("auto-signature-help: it has to be true or false") }
                 "display-signature-help-docs" => if x.value is .Bool { v } { s.display_signature_help_docs = v } else { s.problems.push("display-signature-help-docs: it has to be true or false") }
                 "auto-format" => if x.value is .Bool { v } { s.auto_format = v } else { s.problems.push("auto-format: it has to be true or false") }
