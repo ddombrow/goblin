@@ -1,0 +1,235 @@
+/// The settings for how goblin looks, and what's drawn with them.
+namespace goblin
+
+/// An editor on a screen of 30 by 6 with these settings.
+priv fn looking(settings: str, text: str, keys: str) -> (Editor, terminal.Grid) {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = "/a/b.c"
+    e.use_settings(read_settings(settings))
+    e.keys(keys)
+    let g = redrawn(mut e, 30, 6)
+    (move e, move g)
+}
+
+priv fn redrawn(mut e: Editor, cols: u64, rows: u64) -> terminal.Grid {
+    let g = terminal.new_grid(cols, rows)
+    let files = Files {}
+    e.above = files.rows_above(e, rows)
+    e.fit(rows - e.above)
+    e.fit_columns(cols)
+    draw(mut g, e, [], forest())
+    files.draw_names(mut g, e, forest())
+    g
+}
+
+test "reading the settings for how it looks" {
+    let s = read_settings("cursorline = true\nbufferline = 'multiple'\nsearch = { smart-case = false, wrap-around = false }\nauto-save = { focus-lost = true, after-delay = { enable = true, timeout = 500 } }\n[whitespace]\nrender = { default = 'all', space = 'none' }\ncharacters = { tab = '>' }\n[indent-guides]\nrender = true\ncharacter = '|'\nskip-levels = 1\n[statusline]\nleft = ['mode']\ncenter = []\nmode = { normal = 'N' }\nseparator = '/'")
+    assert s.problems.len() == 0
+    let k = s.looks
+    assert k.cursorline && k.bufferline == "multiple" && !k.smart_case && !k.wrap_around && k.saves_on_leaving && k.saves_later && k.save_after == 500
+    assert !k.blanks.space && k.blanks.tab && k.blanks.newline && k.blanks.nbsp && k.blanks.marks.tab == ">" && k.guides.render && k.guides.skip == 1
+    assert k.status.left == ["mode"] && k.status.right.len() == 2 && k.status.normal == "N" && k.status.insert == "INS"
+    assert read_settings("auto-save = true").looks.saves_on_leaving && read_settings("whitespace.render = 'all'").looks.blanks.space
+}
+
+test "what's wrong in them is said, and changes nothing" {
+    for (text, why) in [
+        ("cursorline = 1", "cursorline: it has to be true or false"),
+        ("bufferline = 'some'", "bufferline: it has to be 'never', 'always' or 'multiple'"),
+        ("bufferline = true", "bufferline: it has to be 'never', 'always' or 'multiple'"),
+        ("search = 1", "search: it has to be a table"),
+        ("search.x = 1", "search: there's no setting 'x'"),
+        ("auto-save.after-delay.timeout = 1", "auto-save.after-delay.timeout: it has to be milliseconds, from 100 to 3600000"),
+        ("whitespace.render = 'some'", "whitespace.render: it has to be 'all' or 'none'"),
+        ("whitespace.render.dot = 'all'", "whitespace.render: there's no setting 'dot'"),
+        ("whitespace.characters.tab = '->'", "whitespace.characters.tab: it has to be one character, as wide as a letter"),
+        ("indent-guides.character = '日'", "indent-guides.character: it has to be one character, as wide as a letter"),
+        ("indent-guides.character = \"\\t\"", "indent-guides.character: it has to be one character, as wide as a letter"),
+        ("indent-guides.skip-levels = -1", "indent-guides.skip-levels: it has to be a number from 0 to 255"),
+        ("statusline.left = 'mode'", "statusline.left: it has to be a list, such as ['mode', 'file-name']"),
+        ("statusline.mode.normal = 1", "statusline.mode.normal: it has to be a text in quotes"),
+    ] {
+        let s = read_settings(text)
+        assert s.problems.len() == 1 && s.problems[0] == why
+        assert s.looks.bufferline == "never" && s.looks.save_after == 3000 && !s.looks.blanks.tab && s.looks.blanks.marks.tab == "→" && s.looks.guides.mark == "│"
+    }
+    let s = read_settings("statusline.left = ['mode', 'mood']")
+    assert s.problems.len() == 1 && s.problems[0].starts_with("statusline.left: there's no 'mood' here, only mode, file-name, ") && s.looks.status.left == ["mode"]
+}
+
+test "changing them while goblin runs" {
+    let e = Editor.new(std.bytes.of_str("a\n"))
+    for (typed, said) in [
+        ("set cursorline true", "cursorline = true"), ("toggle cursorline", "cursorline = false"), ("set bufferline always", "bufferline = always"),
+        ("set search.smart-case false", "search.smart-case = false"), ("set auto-save.after-delay.timeout 200", "auto-save.after-delay.timeout = 200"),
+        ("set whitespace.render all", "whitespace.render = all"), ("toggle whitespace.render", "whitespace.render = none"), ("toggle whitespace.render", "whitespace.render = all"),
+        ("set whitespace.render { space = 'none' }", "whitespace.render = { space = 'none', nbsp = 'all', nnbsp = 'all', tab = 'all', newline = 'all' }"),
+        ("set indent-guides.character |", "indent-guides.character = |"), ("set indent-guides.skip-levels 2", "indent-guides.skip-levels = 2"),
+        ("set statusline.left ['mode']", "statusline.left = ['mode']"), ("set statusline.center []", "statusline.center = []"),
+    ] {
+        e.command(typed)
+        assert e.status == said && !e.is_error
+    }
+    e.command("set bufferline sometimes")
+    assert e.is_error && e.settings.looks.bufferline == "always"
+}
+
+test "the line you're on" {
+    let t = forest()
+    let (e, g) = looking("cursorline = true\nrulers = [8]", "one\ntwo\n", "j")
+    assert style_at(g, 20, 0).bg == t.text.bg && style_at(g, 0, 1).bg == t.line && style_at(g, 5, 1).bg == t.line && style_at(g, 29, 1).bg == t.line && style_at(g, 12, 1).bg == t.ruler
+    // What's selected stays as it was.
+    e.keys("x")
+    let g = redrawn(mut e, 30, 6)
+    assert style_at(g, 6, 1).bg == t.selected && style_at(g, 20, 1).bg == t.line && row_of(g, 1) == "   2 two"
+    let (_, g) = looking("", "one\ntwo\n", "")
+    assert style_at(g, 20, 0).bg == t.text.bg
+}
+
+test "showing blanks" {
+    let (_, g) = looking("whitespace.render = 'all'", "a b\tc\u{A0}d\u{202F}e\nf", "j")
+    assert row_of(g, 0) == "   1 a·b→c⍽d␣e⏎"
+    // The last line has no end, and letters keep their colour.
+    assert row_of(g, 1) == "   2 f"
+    let t = forest()
+    assert style_at(g, 6, 0).fg == t.quiet && style_at(g, 5, 0).fg == t.text.fg
+    // Only those that are asked for, and a tab is as wide as before.
+    let (_, g) = looking("whitespace = { render = { tab = 'all' }, characters = { tab = '>', tabpad = '-' } }\n", "\ta b\n", "")
+    assert row_of(g, 0) == "   1 >-a b"
+    // Scrolled into the tab, there's what's left of it.
+    let (e, _) = looking("scrolloff = 0\nwhitespace = { render = 'all', characters = { tab = '>', tabpad = '-' } }\n", "\tabcdefghijklmnopqrstuvwxyz\n", ":indent-style t<ret>")
+    e.tab = 4
+    e.left = 1
+    let g = terminal.new_grid(30, 6)
+    draw(mut g, e, [], forest())
+    assert row_of(g, 0).starts_with("   1 ---")
+    // Where text is selected it can still be seen.
+    let (_, g) = looking("whitespace.render = 'all'", "a b\n", "x")
+    assert row_of(g, 0) == "   1 a·b⏎" && style_at(g, 6, 0).bg == t.selected && style_at(g, 6, 0).fg == t.text.fg
+}
+
+test "guides for how far text goes in" {
+    let text = "a\n    b\n        c\n\n    d\n"
+    let (_, g) = looking("indent-guides.render = true\nlanguage.c = { indent = '    ' }", text, "")
+    assert row_of(g, 0) == "   1 a" && row_of(g, 1) == "   2 │   b" && row_of(g, 2) == "   3 │   │   c" && row_of(g, 3) == "   4 │   │" && row_of(g, 4) == "   5 │   d"
+    let (e, g) = looking("indent-guides = { render = true, skip-levels = 1, character = ':' }", text, "")
+    assert row_of(g, 1) == "   2     b" && row_of(g, 2) == "   3     :   c"
+    // An empty line at the top goes by the one that isn't on screen.
+    e.top = 3
+    let g = terminal.new_grid(30, 6)
+    draw(mut g, e, [], forest())
+    assert row_of(g, 0) == "   4     :"
+    // Scrolled to the side they stay where they are.
+    e.settings.looks.guides.skip = 0
+    e.top = 0
+    e.left = 2
+    let g = terminal.new_grid(30, 6)
+    draw(mut g, e, [], forest())
+    assert row_of(g, 2) == "   3   :   c" && row_of(g, 1) == "   2   b"
+    let (_, g) = looking("", text, "")
+    assert row_of(g, 2) == "   3         c"
+}
+
+test "what the bottom line says" {
+    let (e, g) = looking("", "one\n", "ix<esc>")
+    assert row_of(g, 5) == " NOR  /a/b.c [+]          1:2"
+    e.say("hi")
+    assert row_of(redrawn(mut e, 30, 6), 5) == " NOR  /a/b.c [+]  hi      1:2"
+    let (e, g) = looking("[statusline]\nleft = ['file-base-name', 'mode']\ncenter = ['file-type']\nright = ['separator', 'position-percentage', 'total-line-numbers']\nseparator = '|'\nmode.normal = 'N'", "one\ntwo\n", "")
+    assert row_of(g, 5) == " b.c N        c     |  33%  3"
+    // Something to tell goes before what's in the middle.
+    e.say("hi")
+    assert row_of(redrawn(mut e, 30, 6), 5) == " b.c N   hi         |  33%  3"
+    // The register being typed goes away with the next key, and a count is always shown.
+    let (_, g) = looking("statusline.left = []\nstatusline.right = ['register', 'file-line-ending', 'file-indent-style', 'file-encoding']\nlanguage.c.indent = \"\\t\"", "", "\"a3")
+    assert row_of(g, 5).ends_with("3  reg=a  LF  tabs  UTF-8")
+    let (_, g) = looking("statusline = { left = [], right = [] }", "a\n", "")
+    assert row_of(g, 5) == ""
+    let (_, g) = looking("statusline.right = ['selections', 'primary-selection-length']", "añb\nb\n", "xC")
+    assert row_of(g, 5).ends_with("2/2 sel  2 chars") || row_of(g, 5).ends_with("4 chars")
+}
+
+test "listing the open files at the top" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        for x in ["a", "b"] { std.sys.Fs.write("/$x.c", std.bytes.of_str("one\ntwo\nthree\nfour\nfive\nsix\nseven\n"))? }
+        let (e, d) = open_file("/a.c")?
+        let s = Session { e: move e, d: move d }
+        s.e.file = s.files.add_front()
+        s.e.use_settings(read_settings("bufferline = 'multiple'\nscrolloff = 0"))
+        let t = forest()
+        assert s.files.rows_above(s.e, 6) == 0
+        let _ = s.keys("ix<esc>:o /b.c<ret>")
+        assert s.files.rows_above(s.e, 6) == 1 && s.files.rows_above(s.e, 5) == 0
+        s.e.above = 1
+        s.e.fit(5)
+        s.e.fit_columns(30)
+        let g = terminal.new_grid(30, 6)
+        draw(mut g, s.e, [], t)
+        s.files.draw_names(mut g, s.e, t)
+        assert row_of(g, 0) == " a.c [+]  b.c" && style_at(g, 1, 0) == t.bar && style_at(g, 10, 0) == t.normal
+        // The text is a row lower, and four lines of it.
+        assert row_of(g, 1) == "   1 one" && row_of(g, 4) == "   4 four" && (g.cursor_col, g.cursor_row) == (5, 1) && row_of(g, 5).contains("NOR")
+        let _ = s.keys("gegk")
+        s.e.fit(5)
+        draw(mut g, s.e, [], t)
+        assert g.cursor_row == s.e.main_line() - s.e.top + 1 && g.cursor_row <= 4
+        // With more than fit, the one you're in can be seen.
+        let g = terminal.new_grid(8, 6)
+        s.files.draw_names(mut g, s.e, t)
+        assert row_of(g, 0) == " b.c"
+    }
+}
+
+test "where things go beside the cursor with a line above" {
+    let e = Editor.new(std.bytes.of_str("a\nb\nc\nd\ne\nf\ng\nh\n"))
+    e.above = 1
+    e.keys("j")
+    e.pop_up("hi")
+    e.fit(11)
+    e.fit_columns(30)
+    let g = terminal.new_grid(30, 12)
+    draw(mut g, e, [], sixteen())
+    draw_popup(mut g, mut e, sixteen())
+    assert row_of(g, 2) == "   2 b" && row_of(g, 3).contains("┌") && row_of(g, 4).contains("hi")
+    let e = Editor.new(std.bytes.of_str("one two\nthree\n"))
+    e.above = 1
+    e.fit(5)
+    e.fit_columns(30)
+    e.keys("gw")
+    let g = terminal.new_grid(30, 6)
+    draw(mut g, e, [], sixteen())
+    draw_labels(mut g, e, sixteen())
+    assert row_of(g, 0) == "" && row_of(g, 2) != "   2 three" && row_of(g, 2).ends_with("ree")
+}
+
+/// Where the main selection is, and whether something was wrong.
+priv fn landed(settings: str, keys: str) -> str {
+    let e = Editor.new(std.bytes.of_str("one One\none\n"))
+    e.use_settings(read_settings(settings))
+    e.keys(keys)
+    "${e.selection.main().from()} ${e.is_error}"
+}
+
+test "searching without smart case, and without going round" {
+    assert landed("", "/one<ret>") == "4 false" && landed("search.smart-case = false", "/one<ret>") == "8 false"
+    assert landed("", "/one<ret>nn") == "0 false" && landed("search.wrap-around = false", "/one<ret>nn") == "8 true"
+    assert landed("search.wrap-around = false", "/one<ret>nnN") == "4 false" && landed("search.wrap-around = false", "/one<ret>NNN") == "0 true"
+}
+
+test "the settings in the README are fine, and are the usual ones" {
+    provide { std.sys.SystemFs } {
+        let readme = lossy(std.sys.Fs.read("README.md")?)
+        let from = readme.find("theme = \"forest\"") ?? 0
+        let to = readme.find_from("```", from) ?? 0
+        assert from > 0 && to > from
+        let s = read_settings(readme[from..to])
+        assert s.problems.len() == 0
+        let usual = Editor.new([])
+        let e = Editor.new([])
+        e.use_settings(move s)
+        for x in ["cursorline", "bufferline", "search.smart-case", "search.wrap-around", "auto-save.focus-lost", "auto-save.after-delay.enable", "auto-save.after-delay.timeout", "whitespace.render", "indent-guides.render", "indent-guides.character", "indent-guides.skip-levels", "statusline.left", "statusline.center", "statusline.right", "scrolloff", "auto-format"] {
+            assert e.option(x) is .Some(a) && usual.option(x) is .Some(b) && a == b
+        }
+        assert e.settings.looks.blanks.marks.newline == usual.settings.looks.blanks.marks.newline
+    }
+}

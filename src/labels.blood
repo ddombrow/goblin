@@ -80,8 +80,8 @@ pub fn draw_labels(mut g: terminal.Grid, e: Editor, theme: Theme) {
     let gutter = e.gutter()
     for i in 0..e.labels.words.len() {
         let x = e.labels.words[i]
-        if x.line < e.top || x.col < e.left || x.line - e.top + 1 >= g.rows || (e.labels.first is .Some(n) && n != i / 26) { continue }
-        let (row, col) = (x.line - e.top, gutter + x.col - e.left)
+        if x.line < e.top || x.col < e.left || x.line - e.top >= e.height || (e.labels.first is .Some(n) && n != i / 26) { continue }
+        let (row, col) = (e.above + x.line - e.top, gutter + x.col - e.left)
         let text = ""
         text.push_char(std.text.Char(label_letter(i / 26).to_u32()))
         text.push_char(std.text.Char(label_letter(i % 26).to_u32()))

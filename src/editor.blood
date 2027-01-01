@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, RunShell { how: Piping, line: str }, StopShell, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, ReadIn { path: str }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, RunShell { how: Piping, line: str }, StopShell, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -58,6 +58,8 @@ pub struct Editor {
     /// What the project's `.editorconfig` says about this file.
     pub project: ProjectStyle = ProjectStyle {}
     pub tab: u64 = 4
+    /// How many rows of the screen are above the text.
+    pub above: u64 = 0
     /// The first line on screen, and how many fit.
     pub top: u64 = 0
     pub height: u64 = 24
@@ -105,6 +107,8 @@ pub struct Editor {
     pub settings: Settings = Settings {}
     /// The language picked with `:lang`, "" for none. Otherwise it goes by the file's name.
     pub chosen_language: Option<str> = .None
+    /// What `:indent-style` has set for this file.
+    pub chosen_indent: Option<str> = .None
     /// What's left to do of what a key in the settings stands for.
     priv steps: Vec<Step> = []
     /// The keys before this one in insert mode that may turn out to be the start of one in the settings.
@@ -473,12 +477,18 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .JumpForward => e.jump_forward(n)
         .NextParagraph => e.each { s, t, r => next_paragraph(s, t, r, n, extend) }
         .PrevParagraph => e.each { s, t, r => prev_paragraph(s, t, r, n, extend) }
-        .WordNext => e.word(.NextStart, false)
-        .WordEnd => e.word(.NextEnd, false)
-        .WordPrev => e.word(.PrevStart, false)
-        .LongNext => e.word(.NextStart, true)
-        .LongEnd => e.word(.NextEnd, true)
-        .LongPrev => e.word(.PrevStart, true)
+        .WordNext => e.word(.NextStart, .Plain)
+        .WordEnd => e.word(.NextEnd, .Plain)
+        .WordPrev => e.word(.PrevStart, .Plain)
+        .WordPrevEnd => e.word(.PrevEnd, .Plain)
+        .LongNext => e.word(.NextStart, .Long)
+        .LongEnd => e.word(.NextEnd, .Long)
+        .LongPrev => e.word(.PrevStart, .Long)
+        .LongPrevEnd => e.word(.PrevEnd, .Long)
+        .SubNext => e.word(.NextStart, .Sub)
+        .SubEnd => e.word(.NextEnd, .Sub)
+        .SubPrev => e.word(.PrevStart, .Sub)
+        .SubPrevEnd => e.word(.PrevEnd, .Sub)
         .Find => e.wait = .Find { back: false, till: false }
         .FindBack => e.wait = .Find { back: true, till: false }
         .Till => e.wait = .Find { back: false, till: true }
@@ -555,6 +565,10 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .PickFile => e.requests.push(.Pick { what: .Project })
         .PickFileHere => e.requests.push(.Pick { what: .Here })
         .PickFileBeside => e.requests.push(.Pick { what: .Beside })
+        .Explore => e.requests.push(.Pick { what: .Folder { dir: "", from: "" } })
+        .ExploreHere => e.requests.push(.Pick { what: .Folder { dir: ".", from: "" } })
+        // The folder of a file is the one it's in.
+        .ExploreBeside => e.requests.push(.Pick { what: .Folder { dir: if e.path == "" { "." } else { "${e.path}/.." }, from: "" } })
         .PickChanged => e.requests.push(.Pick { what: .Changed })
         .PickOpen => e.requests.push(.Pick { what: .Open })
         .PickText => { let register = e.search_register(); e.requests.push(.Pick { what: .Text { dir: ".", register } }) }
@@ -598,16 +612,21 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .Grow | .Shrink | .NextSibling | .PrevSibling | .AllSiblings | .AllChildren | .NodeStart | .NodeEnd => e.requests.push(.Syntax { cmd })
         .Earlier => e.earlier()
         .Later => e.later()
-        .Yank => { e.yank(); let k = e.selection.ranges.len(); e.say("yanked $k selection${if k == 1 { "" } else { "s" }}${if e.register == "+" { " to the clipboard" } else { "" }}"); if e.mode == .Select { e.mode = .Normal } }
+        .Yank => { e.yank(); let k = e.selection.ranges.len(); e.say("yanked $k selection${if k == 1 { "" } else { "s" }}${to_clipboard(e.register)}"); if e.mode == .Select { e.mode = .Normal } }
         .PasteAfter => if !e.awaits_clipboard(cmd) { e.paste(true) }
         .PasteBefore => if !e.awaits_clipboard(cmd) { e.paste(false) }
         .ClipboardYank => { e.register = "+"; e.run(.Yank) }
         .ClipboardYankMain => {
-            let r = e.selection.main()
-            e.keep("+", [e.store.slice(e.root, r.from(), r.to())])
-            e.say("yanked the main selection to the clipboard")
-            e.exit_select()
+            e.yank_main("+")
         }
+        .YankJoined => e.yank_joined(e.eol(), e.register.clone())
+        .ClipboardYankJoined => e.yank_joined(e.eol(), "+")
+        .PrimaryYankJoined => e.yank_joined(e.eol(), "*")
+        .PrimaryYank => { e.register = "*"; e.run(.Yank) }
+        .PrimaryYankMain => e.yank_main("*")
+        .PrimaryPasteAfter => { e.register = "*"; e.run(.PasteAfter) }
+        .PrimaryPasteBefore => { e.register = "*"; e.run(.PasteBefore) }
+        .PrimaryReplace => { e.register = "*"; e.run(.ReplaceYanked) }
         .ClipboardPasteAfter => { e.register = "+"; e.run(.PasteAfter) }
         .ClipboardPasteBefore => { e.register = "+"; e.run(.PasteBefore) }
         .ClipboardReplace => { e.register = "+"; e.run(.ReplaceYanked) }
@@ -641,11 +660,11 @@ pub fn Editor.run(mut e: Editor, cmd: Cmd) {
         .DeleteBack => e.delete_back()
         .DeleteForward => e.delete_in_insert(true) { s, t, r => (r.cursor(s, t), s.skip_graphemes(t, r.cursor(s, t), n)) }
         .DeleteWordBack => e.delete_in_insert(false) { s, t, r =>
-            let from = word_move(s, t, r, n, .PrevStart, false).from()
+            let from = word_move(s, t, r, n, .PrevStart, .Plain).from()
             let cut = Range.new(from, r.cursor(s, t))
             if cut.to() == r.to() && s.len(t) != r.to() { (cut.from(), std.num.max(s.prev_grapheme(t, r.to()), cut.from())) } else { (cut.from(), cut.to()) }
         }
-        .DeleteWordForward => e.delete_in_insert(true) { s, t, r => (r.cursor(s, t), word_move(s, t, r, n, .NextEnd, false).to()) }
+        .DeleteWordForward => e.delete_in_insert(true) { s, t, r => (r.cursor(s, t), word_move(s, t, r, n, .NextEnd, .Plain).to()) }
         .KillStart => e.delete_in_insert(false) { s, t, r => kill_start(s, t, r) }
         .KillEnd => e.delete_in_insert(true) { s, t, r =>
             let line = r.cursor_line(s, t)
@@ -712,6 +731,9 @@ pub fn Editor.go_to(mut e: Editor, line: u64, byte: u64) {
 }
 
 /// Goes to a line, or the last one that isn't just the end of the file.
+/// Goes to a line that was typed, counting from 1.
+priv fn Editor.go_to_line(mut e: Editor, number: u64) { let _ = e.save_jump(); e.goto_line(number - 1, e.mode == .Select) }
+
 priv fn Editor.goto_line(mut e: Editor, line: u64, extend: bool) {
     let last = e.store.lines(e.root) - 1
     if last > 0 && e.store.line_start(e.root, last) == e.len() { last -= 1 }
@@ -719,11 +741,11 @@ priv fn Editor.goto_line(mut e: Editor, line: u64, extend: bool) {
     e.each { s, t, r => r.put_cursor(s, t, at, extend) }
 }
 
-priv fn Editor.word(mut e: Editor, target: Target, long: bool) {
+priv fn Editor.word(mut e: Editor, target: Target, words: Words) {
     let n = e.n()
     if e.mode == .Select {
-        e.each { s, t, r => r.put_cursor(s, t, word_move(s, t, r, n, target, long).cursor(s, t), true) }
-    } else { e.each { s, t, r => word_move(s, t, r, n, target, long) } }
+        e.each { s, t, r => r.put_cursor(s, t, word_move(s, t, r, n, target, words).cursor(s, t), true) }
+    } else { e.each { s, t, r => word_move(s, t, r, n, target, words) } }
 }
 
 priv fn Editor.find(mut e: Editor, c: u32, back: bool, till: bool, n: u64) {
@@ -863,6 +885,29 @@ priv fn Editor.yank(mut e: Editor) {
     let values: Vec<Vec<u8>> = []
     for r in e.selection.ranges { values.push(e.store.slice(e.root, r.from(), r.to())) }
     e.keep(e.register.clone(), move values)
+}
+
+/// Which clipboard a register is, for saying what was yanked.
+priv fn to_clipboard(register: str) -> str { if register == "+" { " to the clipboard" } else if register == "*" { " to the primary clipboard" } else { "" } }
+
+priv fn Editor.yank_main(mut e: Editor, register: str) {
+    let r = e.selection.main()
+    e.keep(register, [e.store.slice(e.root, r.from(), r.to())])
+    e.say("yanked the main selection${to_clipboard(register)}")
+    e.exit_select()
+}
+
+/// Yanks all selections as one text. Helix leaves out what goes between them after ones that are empty.
+priv fn Editor.yank_joined(mut e: Editor, between: str, register: str) {
+    let all: Vec<u8> = []
+    let n = e.selection.ranges.len()
+    for i in 0..n {
+        if i > 0 { all.append_copy(std.bytes.of_str(between)) }
+        all.append_copy(e.store.slice(e.root, e.selection.ranges[i].from(), e.selection.ranges[i].to()))
+    }
+    e.keep(register, [move all])
+    e.say("joined and yanked $n selection${if n == 1 { "" } else { "s" }}${to_clipboard(register)}")
+    e.exit_select()
 }
 
 /// What's in each register, for when one is chosen.
@@ -1410,7 +1455,7 @@ priv fn Editor.prompt_key(mut e: Editor, k: Key) {
     let .Some(line) = std.mem.replace(mut e.prompt, .None) else { return }
     match k.name {
         "esc" | "C-c" => { e.go_back(); e.stop_asking(); e.steps = [] }
-        "ret" => if e.asking == .Command { e.command(line) }
+        "ret" => if e.asking == .Command { e.register = e.asked_register.clone(); e.command(line); e.register = "\"" }
             else if e.asking == .Rename { if line.trim() != "" { e.requests.push(.Rename { to: line.trim().clone() }) } }
             else if e.asking is .Shell { how } { if line.trim() != "" { e.requests.push(.RunShell { how, line: line.clone() }) } }
             else if line == "" && is_clipboard(e.asked_register) { e.requests.push(.Paste { register: e.asked_register.clone(), cmd: .AnswerAgain, count: 0 }) }
@@ -1486,6 +1531,23 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "append-output" => e.requests.push(.RunShell { how: .Append, line: move arg })
         "sh-stop" => e.requests.push(.StopShell)
         "theme" => e.pick_theme(arg)
+        "wbc" | "write-buffer-close" => { e.requests.push(.Save { path: move path, force: false }); e.requests.push(.Close { what: .This, force: false }) }
+        "wbc!" | "write-buffer-close!" => { e.requests.push(.Save { path: move path, force: true }); e.requests.push(.Close { what: .This, force: false }) }
+        "goto" | "g" => { let number = std.num.parse_u64(arg) ?? 0; if number > 0 { e.go_to_line(number) } else { e.complain("go to which line?") } }
+        "read" | "r" => if arg == "" { e.complain("read what?") } else { e.requests.push(.ReadIn { path: move arg }) }
+        "line-ending" => e.change_line_ends(arg)
+        "indent-style" => e.change_indent(arg)
+        "yank-join" => { let register = e.register.clone(); e.yank_joined(if arg == "" { e.eol() } else { arg.clone() }, register) }
+        "clipboard-yank" => e.yank_main("+")
+        "clipboard-yank-join" => e.yank_joined(if arg == "" { e.eol() } else { arg.clone() }, "+")
+        "clipboard-paste-after" => e.run(.ClipboardPasteAfter)
+        "clipboard-paste-before" => e.run(.ClipboardPasteBefore)
+        "clipboard-paste-replace" => e.run(.ClipboardReplace)
+        "primary-clipboard-yank" => e.yank_main("*")
+        "primary-clipboard-yank-join" => e.yank_joined(if arg == "" { e.eol() } else { arg.clone() }, "*")
+        "primary-clipboard-paste-after" => e.run(.PrimaryPasteAfter)
+        "primary-clipboard-paste-before" => e.run(.PrimaryPasteBefore)
+        "primary-clipboard-paste-replace" => e.run(.PrimaryReplace)
         "lang" | "set-language" => e.pick_language(arg)
         "config-open" => e.requests.push(.OpenSettings)
         "extension-build" => e.requests.push(.BuildExtension)
@@ -1494,7 +1556,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
         "recover!" => e.requests.push(.Recover { discard: true })
         _ => {
             let number = std.num.parse_u64(name) ?? 0
-            if number > 0 { let _ = e.save_jump(); e.goto_line(number - 1, false) } else { e.requests.push(.Plugin { name: move name, arg: move arg, count: e.n(), register: e.register.clone() }) }
+            if number > 0 { e.go_to_line(number) } else { e.requests.push(.Plugin { name: move name, arg: move arg, count: e.n(), register: e.register.clone() }) }
         }
     }
 }

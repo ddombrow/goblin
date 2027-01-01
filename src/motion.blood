@@ -2,6 +2,8 @@
 namespace goblin
 
 @derive(Copy, Eq) pub enum Target { NextStart, NextEnd, PrevStart, PrevEnd }
+/// What counts as a word. `Sub` is a part of one, as in `sub_word` and `subWord`.
+@derive(Copy, Eq) pub enum Words { Plain, Long, Sub }
 @derive(Copy, Eq) priv enum Kind { Space, Eol, Word, Punctuation, Unknown }
 
 pub fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
@@ -17,24 +19,33 @@ priv fn kind(c: u32) -> Kind {
 
 pub fn is_word(c: u32) -> bool { c == '_' || std.text.is_alphanumeric(std.text.Char(c)) }
 
-priv fn is_boundary(a: u32, b: u32, long: bool) -> bool {
+priv fn is_boundary(a: u32, b: u32, words: Words, back: bool) -> bool {
     let x = kind(a)
     let y = kind(b)
-    if long && ((x == .Word && y == .Punctuation) || (x == .Punctuation && y == .Word)) { return false }
+    if words == .Long && ((x == .Word && y == .Punctuation) || (x == .Punctuation && y == .Word)) { return false }
+    if words == .Sub && x == .Word && y == .Word {
+        if (a == '_') != (b == '_') { return true }
+        // Between the `o` and the `B` of `fooBar`, whichever way we go.
+        let (first, second) = if back { (std.text.Char(b), std.text.Char(a)) } else { (std.text.Char(a), std.text.Char(b)) }
+        return std.text.upper_char(first) != first && std.text.lower_char(second) != second
+    }
     x != y
 }
 
-priv fn reached(t: Target, long: bool, prev: u32, next: u32) -> bool {
-    if !is_boundary(prev, next, long) { return false }
+priv fn reached(t: Target, words: Words, prev: u32, next: u32) -> bool {
+    let back = t == .PrevStart || t == .PrevEnd
+    if !is_boundary(prev, next, words, back) { return false }
     match t {
-        .NextStart | .PrevEnd => next == '\n' || !is_space(next)
-        .NextEnd | .PrevStart => !is_space(prev) || next == '\n'
+        .NextStart | .PrevEnd => next == '\n' || !is_between(next, words)
+        .NextEnd | .PrevStart => !is_between(prev, words) || next == '\n'
     }
 }
 
+priv fn is_between(c: u32, words: Words) -> bool { is_space(c) || (words == .Sub && c == '_') }
+
 priv fn look(s: Store, root: u32, at: u64, back: bool) -> Option<Char> { if back { s.char_before(root, at) } else { s.char_at(root, at) } }
 
-priv fn to_target(s: Store, root: u32, r: Range, t: Target, long: bool, back: bool) -> Range {
+priv fn to_target(s: Store, root: u32, r: Range, t: Target, words: Words, back: bool) -> Range {
     let anchor = r.anchor
     let head = r.head
     let prev = look(s, root, head, !back)
@@ -46,7 +57,7 @@ priv fn to_target(s: Store, root: u32, r: Range, t: Target, long: bool, back: bo
     if prev is .Some(p) { if p.code == '\n' { anchor = head } }
     let start = head
     while look(s, root, head, back) is .Some(c) {
-        let hit = match prev { .None => true, .Some(p) => reached(t, long, p.code, c.code) }
+        let hit = match prev { .None => true, .Some(p) => reached(t, words, p.code, c.code) }
         if hit { if head == start { anchor = head } else { break } }
         prev = .Some(c)
         head = if back { head - c.len } else { head + c.len }
@@ -54,7 +65,7 @@ priv fn to_target(s: Store, root: u32, r: Range, t: Target, long: bool, back: bo
     Range.new(anchor, head)
 }
 
-pub fn word_move(s: Store, root: u32, r: Range, count: u64, t: Target, long: bool) -> Range {
+pub fn word_move(s: Store, root: u32, r: Range, count: u64, t: Target, words: Words) -> Range {
     let back = t == .PrevStart || t == .PrevEnd
     if (back && r.head == 0) || (!back && r.head == s.len(root)) { return r }
     let out = if back {
@@ -62,7 +73,7 @@ pub fn word_move(s: Store, root: u32, r: Range, count: u64, t: Target, long: boo
     } else if r.anchor < r.head { Range.new(s.prev_grapheme(root, r.head), r.head) }
         else { Range.new(r.head, s.next_grapheme(root, r.head)) }
     for _ in 0..count {
-        let next = to_target(s, root, out, t, long, back)
+        let next = to_target(s, root, out, t, words, back)
         if next == out { break }
         out = next
     }

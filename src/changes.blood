@@ -17,6 +17,8 @@ pub struct Changes {
     took: u64 = 0
     /// What was asked for: the file, and the state of its repository then.
     asked: str = ""
+    /// What the repository has checked out, if that's a branch.
+    pub branch: str = ""
 }
 
 /// Larger files have no marks.
@@ -289,6 +291,13 @@ fn state_of(path: str) -> (str, str) needs { std.sys.Fs } {
     ("", "")
 }
 
+/// The branch that `state_of` has found.
+priv fn branch_in(state: str) -> str {
+    let at = state.find("ref: refs/heads/") ?? return ""
+    let rest = state[at + 16..state.len()]
+    rest[0..rest.find(" ") ?? rest.len()].clone()
+}
+
 priv fn text_in(path: str) -> str needs { std.sys.Fs } { lossy(std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return "" }).trim().clone() }
 
 @derive(Copy, Eq)
@@ -332,6 +341,7 @@ pub fn Git.step(mut g: Git, mut e: Editor, mut files: Files) -> u64 needs { std.
     let key = "$path $state"
     if e.changes.asked == key { return 0 }
     e.changes.asked = key.clone()
+    e.changes.branch = branch_in(state)
     if state == "" { e.set_base(.None); return 0 }
     let cmd = std.sys.command("git")
     // The file as it's kept, without any program the repository may want to have run over it.

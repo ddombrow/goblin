@@ -19,6 +19,8 @@ pub struct Theme {
     pub selected: terminal.Color
     /// Columns that are marked.
     pub ruler: terminal.Color
+    /// Behind the line you're on, if that's asked for.
+    pub line: terminal.Color
     /// A cursor besides the main one, which the terminal draws.
     pub cursor: terminal.Style
     pub bar: terminal.Style
@@ -34,7 +36,7 @@ pub struct Theme {
 }
 
 /// Mint, lichen and amber on a green that's nearly black. All text has a contrast of 4.5 or more, except comments that
-/// are selected, which are drawn as plain text.
+/// are selected, which are drawn as plain text, or in the line you're on if that stands out, where it's 4.1.
 pub fn forest() -> Theme {
     let back = terminal.hex_color(0x0F1613)
     let bar = terminal.hex_color(0x1B2822)
@@ -53,6 +55,7 @@ pub fn forest() -> Theme {
         special: terminal.hex_color(0xE88B8B)
         selected: terminal.hex_color(0x1F4134)
         ruler: bar
+        line: terminal.hex_color(0x17221D)
         cursor: terminal.style_fg_bg(back, mint)
         bar: terminal.style_fg_bg(terminal.hex_color(0xB4C4B9), bar)
         error: terminal.style_full(terminal.hex_color(0xF0927F), bar, terminal.ATTR_BOLD)
@@ -80,6 +83,7 @@ pub fn sixteen() -> Theme {
         special: terminal.ansi(1)
         selected: terminal.ansi(8)
         ruler: terminal.ansi(0)
+        line: terminal.ansi(0)
         cursor: bar
         bar
         error: terminal.style_full(terminal.ansi(1), .Default, terminal.attr_with(terminal.ATTR_REVERSE, terminal.ATTR_BOLD))

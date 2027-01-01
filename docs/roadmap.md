@@ -29,7 +29,7 @@ is what the plugin API lacks, not how to add it to the core.
 Agreed on 2027-01-01: first parity with Helix in what's used every day, in this order, and then look again at where to go.
 
 - [x] **Indentation:** a new line goes in after a bracket, `:` in Python and the like, and comes back out
-- [ ] **Small things:**
+- [x] **Small things:**
       - [x] Automatic pairs, by language
       - [x] `gf`, which opens the file whose name the cursor is on
       - [x] What can follow a key such as `space` or `g`, shown while it's waited for
@@ -41,6 +41,19 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
 - [x] **Shell commands:** `|` `!` `$` and `:sh`, for what you type yourself. Plugins that ask for a program are in step 4
 - [x] **Snippets** in completion
 - [x] **Shell, HTML and CSS** syntax
+
+Looked at again on 2027-01-01, against Helix's own commands and settings. Next were:
+
+- [x] **File explorer:** `space e` and `space .`
+- [x] **Settings:** `cursorline`, `bufferline`, `search`, `statusline`, `auto-save`, `whitespace`, `indent-guides`
+- [x] **Commands:** parts of words, `:wbc`, `:goto`, `:read`, `:line-ending`, `:indent-style`, joined yanks, the primary clipboard
+
+What's left of what Helix has, not in an agreed order yet:
+
+- [ ] The mouse
+- [ ] Soft wrap, and splits. Both change how the screen is drawn, so they're planned together
+- [ ] From language servers: inlay hints, and highlighting the other uses of a name
+- [ ] More languages: SCSS, Java, C++, Lua, Ruby
 
 The steps below are how goblin got here, with what's left of each.
 

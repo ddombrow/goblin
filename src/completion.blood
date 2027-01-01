@@ -398,7 +398,7 @@ priv fn Editor.change_elsewhere(mut e: Editor, more: Vec<Change>) {
 pub fn Editor.completion_is_below(e: Editor, rows: u64) -> Option<bool> {
     let .Some(c) = e.completing.list else { return .None }
     if c.found.len() == 0 { return .None }
-    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let line = e.main_row()
     let below = rows - 1 - std.num.min(line + 1, rows - 1)
     .Some(std.num.min(c.found.len(), MOST_SHOWN) + 2 <= below || below >= line)
 }
@@ -408,7 +408,7 @@ pub fn draw_completion(mut g: terminal.Grid, e: Editor, theme: Theme) {
     let .Some(c) = e.completing.list else { return }
     let (cols, rows) = (g.cols, g.rows)
     if cols < 20 || rows < 6 || c.found.len() == 0 { return }
-    let line = e.main_line() - std.num.min(e.top, e.main_line())
+    let line = e.main_row()
     let start = std.num.min(c.question.start, e.store.len(e.root))
     let shown_col = column_of(e.store, e.root, start, e.tab)
     let col = e.gutter() + shown_col - std.num.min(e.left, shown_col)

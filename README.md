@@ -57,6 +57,13 @@ folder or replaces what's there. A language server isn't asked to change what re
 again and `:reload-all` all that are open, which `u` takes back. `:earlier` and `:later` go through everything the text
 ever was, by so many changes or by time, as in `:earlier 10m` or `:later 1h 30m`.
 
+`:wbc` saves the file and closes it. `:read FILE` puts a file's text in at the cursor, `:line-ending crlf` changes what all lines end
+with, as one change, and `:indent-style 2` or `:indent-style t` what a level of indent is from there on.
+
+As in Helix there are commands without a key of their own, which you can give one in the settings: moving by the parts of
+`subWord` and `sub_word` (`move_next_sub_word_start` and the like), and yanking all selections as one text (`yank_joined`, or
+`:yank-join ,` for what goes between them).
+
 `|` runs a shell command for each selection and puts what it says in its place, such as `|sort` or `|jq .`. `!` puts what a command
 says before each selection and `Alt-!` after it, `$` keeps the selections for which a command succeeds, and `Alt-|` only gives
 them to it. If it fails for one of them nothing changes, and you see why. While it runs, other keys wait and `Ctrl-c` stops it.
@@ -82,6 +89,10 @@ Type some letters of the name, go up and down with the arrows or `Ctrl-p` and `C
 `Alt-Enter` opens it and keeps the list, and `Ctrl-t` hides what's shown beside it. `^src`, `.md$`, `'word` and `!test` ask
 for the start, the end, those letters in a row, and what's not to be in the name. `space b` lists the open files, `+`
 being the ones with unsaved changes, and `space '` brings back the last list.
+
+`space e` lists what's in the project's folder itself, and `space .` what's in the folder of the file you're in. Folders come first,
+and `Enter` goes into one, or up with `../`, which brings you to the one you came from. Folders with only another folder in them
+are passed at once. Hidden and ignored files are there too, and archives, which Helix leaves out.
 
 `space /` searches the text of all files in the folder that goblin runs in, as you type. It takes a pattern, as `/`
 does, and lists each line that has it, also where that isn't saved yet. `Enter` goes to the line and `n` to the next
@@ -163,7 +174,8 @@ passes on what they say to each other. The server itself isn't confined, and may
 
 `Space y` copies to the system clipboard and `Space p` pastes from it (`Space Y`, `Space P` and `Space R` as in Helix). It
 is also the register `+`, so `"+d` cuts. What does the work is `pbcopy`, `wl-copy`, `xclip`, `xsel` or `tmux`, whichever
-is there. Without any, as over SSH, goblin asks the terminal to copy, which many can do; what other programs have copied
+is there. The text last selected with the mouse on Linux is the register `*`, with commands such as `paste_primary_clipboard_after`
+and `:primary-clipboard-yank`. Without any, as over SSH, goblin asks the terminal to copy, which many can do; what other programs have copied
 can then only be pasted with the terminal's own key.
 Inside rex it does both, as the screen may be on another machine.
 
@@ -304,6 +316,26 @@ trim-final-newlines = false                         # and empty lines at the end
 editor-config = true                                # do as a project's `.editorconfig` says
 shell = ["sh", "-c"]                                # what runs the commands for `|` and the like
 auto-format = false                                 # format files when they're saved, if the language server can
+cursorline = false                                  # have the line you're on stand out
+bufferline = "never"                                # list the open files at the top: "always", or "multiple" if there are several
+search = { smart-case = true, wrap-around = true }  # case only counts if there's a capital, and go on at the other end
+auto-save = { focus-lost = false, after-delay = { enable = false, timeout = 3000 } }   # when you leave the window, or after so many ms
+
+[whitespace]
+render = "none"                                     # or "all", or only some, as in { tab = "all", newline = "all" }
+characters = { space = "·", nbsp = "⍽", nnbsp = "␣", tab = "→", tabpad = " ", newline = "⏎" }
+
+[indent-guides]
+render = false                                      # lines that show how far text goes in
+character = "│"
+skip-levels = 0                                     # leave out the first ones
+
+[statusline]
+left = ["mode", "file-name", "file-modification-indicator", "open-files"]
+center = []
+right = ["selections", "position"]
+separator = "│"
+mode = { normal = "NOR", insert = "INS", select = "SEL" }
 
 [keys.normal]
 C-s = ":w"                                          # what you'd type after `:`, plugins' commands too
@@ -329,6 +361,13 @@ comment-tokens = ["#", "#:"]                        # the first is what `Ctrl-c`
 [language.python.keys.normal]                       # only in Python
 "=" = ":trim"
 ```
+
+Besides those above, `statusline` can have `file-base-name`, `file-type`, `file-line-ending`, `file-indent-style`, `file-encoding`,
+`total-line-numbers`, `diagnostics`, `primary-selection-length`, `position-percentage`, `version-control`, `register`, `separator`
+and `spacer`. The keys you've typed and a macro being recorded are always shown.
+
+`auto-save` saves all files that have changed and a name, without formatting them. It doesn't replace one that
+something else has changed, and says so. After a delay it only saves once you've stopped typing and left insert mode.
 
 In a list, a command that needs something typed, such as `find_next_char` or `search`, gets it before the next one runs.
 Esc drops the rest.

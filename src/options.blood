@@ -2,7 +2,7 @@
 namespace goblin
 
 /// The settings with one value, for these commands. Those for keys and languages are too much for a line.
-const OPTIONS: [str; 21] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable", "lsp.snippets", "line-number", "scrolloff", "rulers", "insert-final-newline", "trim-trailing-whitespace", "trim-final-newlines", "editor-config", "shell"]
+const OPTIONS: [str; 35] = ["theme", "continue-comments", "auto-completion", "path-completion", "word-completion.enable", "word-completion.trigger-length", "auto-signature-help", "display-signature-help-docs", "auto-format", "auto-pairs", "auto-info", "lsp.enable", "lsp.snippets", "line-number", "scrolloff", "rulers", "insert-final-newline", "trim-trailing-whitespace", "trim-final-newlines", "editor-config", "shell", "cursorline", "bufferline", "search.smart-case", "search.wrap-around", "auto-save.focus-lost", "auto-save.after-delay.enable", "auto-save.after-delay.timeout", "whitespace.render", "indent-guides.render", "indent-guides.character", "indent-guides.skip-levels", "statusline.left", "statusline.center", "statusline.right"]
 
 /// What a setting is now, as it's written in the file.
 fn Editor.option(e: Editor, name: str) -> Option<str> {
@@ -29,7 +29,7 @@ fn Editor.option(e: Editor, name: str) -> Option<str> {
         "lsp" | "lsp.enable" => "${s.has_servers}"
         "lsp.snippets" => "${s.snippets}"
         "auto-pairs" => if s.auto_pairs is .Some(.These { all }) { if all.len() == 0 { "false" } else { shown_twins(all) } } else { "true" }
-        _ => return .None
+        _ => return s.looks.option(name)
     })
 }
 
@@ -92,6 +92,8 @@ pub fn Editor.toggle_option(mut e: Editor, name: str) {
     match e.option(name) {
         .Some("true") => e.set_option("$name false")
         .Some("false") => e.set_option("$name true")
+        .Some("none") if name == "whitespace.render" => e.set_option("$name all")
+        .Some(_) if name == "whitespace.render" => e.set_option("$name none")
         .Some(_) => e.complain("$name isn't something that's on or off")
         .None => e.complain(no_option(name))
     }

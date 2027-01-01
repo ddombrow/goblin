@@ -1,0 +1,52 @@
+/// Going through folders, which are in memory.
+namespace goblin
+
+priv fn in_folders() -> Session needs { std.sys.Fs } fails { std.sys.IoError } {
+    for x in ["/p/src/sub", "/p/only/one/way", "/p/none", "/p/.git"] { std.sys.Fs.make_dir_all(x)? }
+    for x in ["/p/z.c", "/p/b.md", "/p/.env", "/p/src/a.c", "/p/src/sub/x", "/p/only/one/way/end"] { std.sys.Fs.write(x, std.bytes.of_str("$x\n"))? }
+    let (e, d) = open_file("/p/src/a.c")?
+    let s = Session { e: move e, d: move d }
+    s.e.file = s.files.add_front()
+    s
+}
+
+/// The list with a `>` where it's at, or the name of the file if there's none.
+priv fn Session.shown_list(s: Session) -> str {
+    let .Some(p) = s.e.picker else { return shown_name(s.e) }
+    let out = ""
+    for i in 0..p.count() { out.push("${if i > 0 { " " } else { "" }}${if i == p.at { ">" } else { "" }}${p.names[p.nth(i)]}") }
+    out
+}
+
+test "going through folders" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = in_folders()?
+        let _ = s.keys("<space>.")
+        assert s.shown_list() == ">../ sub/ a.c"
+        // Up, where it's at the one we came from. Hidden files are there, and folders with only one in them are passed.
+        let _ = s.keys("<ret>")
+        assert s.shown_list() == "../ .git/ none/ only/one/way/ >src/ .env b.md z.c"
+        let _ = s.keys("way<ret>")
+        assert s.shown_list() == ">../ end"
+        let _ = s.keys("<down><ret>")
+        assert s.shown_list() == "/p/only/one/way/end" && s.e.of == 2
+        // The last list again.
+        let _ = s.keys("<space>'")
+        assert s.shown_list() == "../ >end"
+        // Up to the top, which has nothing above it.
+        let _ = s.keys("<home><ret><home><ret><home><ret><home><ret>")
+        assert s.shown_list() == ">p/"
+        let _ = s.keys("<esc>")
+        assert s.shown_list() == "/p/only/one/way/end"
+    }
+}
+
+test "a folder that isn't there, and a file without a name" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = in_folders()?
+        let _ = s.keys(":o /gone/x<ret><space>.")
+        assert s.e.picker is .None && s.e.is_error && s.e.status.starts_with("couldn't look in /gone: ")
+        let _ = s.keys(":new<ret><space>.")
+        assert s.e.picker is .Some(_)
+    }
+}

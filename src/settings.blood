@@ -63,6 +63,8 @@ pub struct Settings {
     pub editor_config: bool = true
     /// What runs a command, which comes after these.
     pub shell: Vec<str> = ["sh", "-c"]
+    /// What goblin looks like, and more.
+    pub looks: Looks = Looks {}
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -125,7 +127,7 @@ fn read_more(mut s: Settings, text: str) {
                 "language" => if x.value is .Table { entries } {
                     for l in entries { s.languages.push(read_language(l.key, l.value, mut s.problems)) }
                 } else { s.problems.push("language: it has to be a table, such as [language.python]") }
-                _ => s.problems.push("there's no setting '${x.key}'")
+                _ => if !s.looks.read(x.key, x.value, mut s.problems) { s.problems.push("there's no setting '${x.key}'") }
             }
         }
     }
@@ -365,7 +367,7 @@ pub fn Editor.fit_language(mut e: Editor) {
     // Helix also has new lines end so in a text that has other ends, which leaves it with both.
     if own.crlf is .Some(is) && e.store.lines(e.root) < 2 { e.crlf = is }
     e.tab = own.tab ?? known.tab
-    e.indent = own.indent ?? detect_indent(e.store.slice(e.root, 0, std.num.min(e.store.len(e.root), 200000))) ?? known.indent
+    e.indent = e.chosen_indent.clone() ?? own.indent ?? detect_indent(e.store.slice(e.root, 0, std.num.min(e.store.len(e.root), 200000))) ?? known.indent
 }
 
 /// What comments look like in the open file.

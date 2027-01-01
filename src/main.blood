@@ -129,6 +129,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     let ahead: Vec<Input> = []
     let building: Option<Build> = .None
     let shells = Shells {}
+    let saving = Saving {}
     let preview = Preview { grammar: Grammar { dir: grammar.dir.clone() } }
     while open {
         let is_looking = files.go_on_picking(mut e)
@@ -147,8 +148,10 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let git_look = git.step(mut e, mut files)
         let list_look = git.list_on(mut e, 0)
         let compare_at = e.compare()
+        let save_at = saving.step(mut e, mut d, mut files)
         grammar.load(mut e)
-        e.fit(screen.grid.rows)
+        e.above = files.rows_above(e, screen.grid.rows)
+        e.fit(screen.grid.rows - e.above)
         e.fit_columns(screen.grid.cols)
         let tones: Vec<Tone> = []
         // The first time the plugin host still has to start, so you see the text before that.
@@ -163,6 +166,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         }
         let theme = theme_for(e.theme, screen.caps.color)
         draw(mut screen.grid, e, tones, theme)
+        files.draw_names(mut screen.grid, e, theme)
         draw_labels(mut screen.grid, e, theme)
         draw_popup(mut screen.grid, mut e, theme)
         draw_help(mut screen.grid, e, theme)
@@ -182,7 +186,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
-        for look in [live.next_look(e), git_look, list_look, compare_at, shells.next_look()] { if look != 0 && (due == 0 || due > look) { due = look } }
+        for look in [live.next_look(e), git_look, list_look, compare_at, save_at, shells.next_look()] { if look != 0 && (due == 0 || due > look) { due = look } }
         let got = host.read(due, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
@@ -193,6 +197,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
                 .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE && key_of(code, mods) is .Some(k) { ahead.push(.Key { key: move k }) }
                 .Paste { span } => ahead.push(.Paste { text: lossy(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]) })
                 .Resize { cols, rows, .. } => screen.fit(std.num.min(cols, 65535).to_u16(), std.num.min(rows, 65535).to_u16())
+                .Focus { gained } => if !gained && e.settings.looks.saves_on_leaving { files.save_changed(mut e, mut d) }
                 _ => {}
             }
         }
@@ -285,6 +290,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             }
             .SaveAll { force } => if !files.save_all(mut e, mut d, force) { return true }
             .Quit { force } => return !force && !files.may_quit(mut e, mut d)
+            .ReadIn { path } => e.read_in(path)
             .OpenBlank => files.open_blank(mut e, mut d)
             .Show { which, count } => files.go(mut e, mut d, which, count)
             .Jump { file } => files.jump(mut e, mut d, file)

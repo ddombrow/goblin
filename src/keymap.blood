@@ -11,9 +11,9 @@ pub struct Key { pub name: str, pub text: str }
 pub enum Cmd {
     Nothing, Prefix,
     Left, Right, Up, Down, LineStart, LineEnd, LineEndNewline, FirstNonblank, Column,
-    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, GoFile, PickFile, PickFileHere, PickFileBeside, PickChanged, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, SignatureHelp, NextProblem, PrevProblem, FirstProblem, FinalProblem,
+    FileStart, GotoLine, LastLine, LastChange, WindowTop, WindowMiddle, WindowBottom, SaveJump, JumpBack, JumpForward, NextFile, PrevFile, LastFile, LastModifiedFile, GoFile, PickFile, PickFileHere, PickFileBeside, Explore, ExploreHere, ExploreBeside, PickChanged, PickOpen, PickText, PickCommand, PickAgain, Definition, Declaration, TypeDefinition, Implementation, References, Hover, Complete, SignatureHelp, NextProblem, PrevProblem, FirstProblem, FinalProblem,
     GoWord, SelectUses, PickJump, Shell, ShellPipe, ShellPipeTo, ShellInsert, ShellAppend, ShellKeep, NextChange, PrevChange, FirstChange, FinalChange, NextParagraph, PrevParagraph,
-    WordNext, WordEnd, WordPrev, LongNext, LongEnd, LongPrev,
+    WordNext, WordEnd, WordPrev, WordPrevEnd, LongNext, LongEnd, LongPrev, LongPrevEnd, SubNext, SubEnd, SubPrev, SubPrevEnd,
     Find, FindBack, Till, TillBack, RepeatFind,
     Replace, ReplaceYanked, SwitchCase, Lower, Upper,
     SelectMode, NormalMode, Insert, InsertLineStart, Append, InsertLineEnd, OpenBelow, OpenAbove,
@@ -24,6 +24,7 @@ pub enum Cmd {
     Undo, Redo, Earlier, Later, Yank, PasteAfter, PasteBefore, Register, NewlineBelow, NewlineAbove,
     PageUp, PageDown, HalfUp, HalfDown, ViewCenter, ViewMiddle, ViewTop, ViewBottom, ScrollUp, ScrollDown, StickyView, CommandLine,
     ToggleComments, Increment, Decrement, ClipboardYank, ClipboardYankMain, ClipboardPasteAfter, ClipboardPasteBefore, ClipboardReplace,
+    YankJoined, ClipboardYankJoined, PrimaryYank, PrimaryYankMain, PrimaryYankJoined, PrimaryPasteAfter, PrimaryPasteBefore, PrimaryReplace,
     /// Enter on an empty search, once its register is known.
     AnswerAgain,
     Search, SearchBack, SearchNext, SearchPrev, SearchSelection, SearchSelectionWords, SelectMatches, SplitMatches, KeepMatches, RemoveMatches,
@@ -209,6 +210,8 @@ priv fn prefix_key(prefix: str, key: str) -> Cmd {
         "space" => match key {
             "f" => .PickFile
             "F" => .PickFileHere
+            "e" => .Explore
+            "." => .ExploreBeside
             "b" => .PickOpen
             "j" => .PickJump
             "h" => .SelectUses

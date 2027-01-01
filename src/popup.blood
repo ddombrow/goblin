@@ -96,7 +96,7 @@ pub fn draw_popup(mut g: terminal.Grid, mut e: Editor, theme: Theme) {
     let (cols, rows) = (g.cols, g.rows)
     if cols < 12 || rows < 6 { say_instead(mut g, mut e, p.text, theme); return }
     let lines = wrapped(p.text, std.num.min(cols, MOST_COLS) - 4)
-    let line = e.main_line() - e.top
+    let line = e.main_row()
     let col = std.num.min(std.num.min(e.gutter(), cols - 1) + e.main_column() - e.left, cols - 1)
     let below = rows - 1 - std.num.min(line + 1, rows - 1)
     let wanted = std.num.min(lines.len() + 2, MOST_ROWS)

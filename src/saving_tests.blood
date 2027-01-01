@@ -1,0 +1,52 @@
+/// Files that are saved by themselves, in memory.
+namespace goblin
+
+priv fn saved_by(text: str) -> Session needs { std.sys.Fs } fails { std.sys.IoError } {
+    for x in ["a", "b"] { std.sys.Fs.write("/$x", std.bytes.of_str("$x\n"))? }
+    let (e, d) = open_file("/a")?
+    let s = Session { e: move e, d: move d }
+    s.e.file = s.files.add_front()
+    s.e.use_settings(read_settings(text))
+    s
+}
+
+test "saving after a while without changes" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = saved_by("auto-save.after-delay = { enable = true, timeout = 100 }")?
+        let saving = Saving {}
+        assert saving.step(mut s.e, mut s.d, mut s.files) == 0
+        let _ = s.keys("ix")
+        // Not while typing.
+        assert saving.step(mut s.e, mut s.d, mut s.files) == 0
+        let _ = s.keys("<esc>")
+        let at = saving.step(mut s.e, mut s.d, mut s.files)
+        assert at > std.perf.now_ns() && std.sys.Fs.read_text("/a")? == "a\n"
+        while std.perf.now_ns() < at {}
+        s.e.say("something")
+        assert saving.step(mut s.e, mut s.d, mut s.files) == 0
+        assert std.sys.Fs.read_text("/a")? == "xa\n" && !s.e.is_modified() && s.e.status == "something"
+        assert saving.step(mut s.e, mut s.d, mut s.files) == 0
+        // Another file is no change, but saved with the one that is.
+        let _ = s.keys(":o /b<ret>")
+        assert saving.step(mut s.e, mut s.d, mut s.files) == 0
+        // Without the setting nothing is.
+        s.e.use_settings(read_settings(""))
+        let _ = s.keys("iy<esc>")
+        assert saving.step(mut s.e, mut s.d, mut s.files) == 0
+    }
+}
+
+test "what's saved by itself" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let s = saved_by("")?
+        let _ = s.keys("ix<esc>:o /b<ret>iy<esc>:new<ret>iz<esc>")
+        // One without a name stays as it is, without a word.
+        s.files.save_changed(mut s.e, mut s.d)
+        assert std.sys.Fs.read_text("/a")? == "xa\n" && std.sys.Fs.read_text("/b")? == "yb\n" && s.e.is_modified() && !s.e.is_error
+        // One that something else has changed isn't replaced, and that's said.
+        let _ = s.keys("gpiw<esc>")
+        std.sys.Fs.write("/b", std.bytes.of_str("not ours\n"))?
+        s.files.save_changed(mut s.e, mut s.d)
+        assert std.sys.Fs.read_text("/b")? == "not ours\n" && s.e.is_error && s.e.status.contains("changed on disk") && s.e.is_modified()
+    }
+}
