@@ -1,0 +1,283 @@
+namespace goblin
+
+priv fn hunks(was: str, now: str) -> str {
+    let out = ""
+    for h in hunks_between(std.bytes.of_str(was), std.bytes.of_str(now)) { out.push("${h.was_from}-${h.was_to}:${h.from}-${h.to} ") }
+    out.trim_end()
+}
+
+/// The text `was` with what the hunks say comes instead, which has to be `now`.
+priv fn patched(was: str, now: str) -> str {
+    let (a, b) = (std.bytes.of_str(was), std.bytes.of_str(now))
+    let (p, q) = (starts_of(a), starts_of(b))
+    let (out, at): (Vec<u8>, u64) = ([], 0)
+    for h in hunks_between(a, b) { out.push_bytes(a[p[at]..p[h.was_from]]); out.push_bytes(b[q[h.from]..q[h.to]]); at = h.was_to }
+    out.push_bytes(a[p[at]..a.len()])
+    lossy(out)
+}
+
+test "what has changed between two texts" {
+    assert hunks("a\nb\n", "a\nb\n") == "" && hunks("", "") == ""
+    assert hunks("a\nb\n", "a\nx\nb\n") == "1-1:1-2" && hunks("a\nb\nc\n", "a\nc\n") == "1-2:1-1" && hunks("a\nb\nc\n", "a\nx\nc\n") == "1-2:1-2"
+    // At the ends, and of nothing or to nothing.
+    assert hunks("b\n", "x\nb\n") == "0-0:0-1" && hunks("a\n", "a\nx\n") == "1-1:1-2" && hunks("a\nx\n", "a\n") == "1-2:1-1"
+    assert hunks("", "a\n") == "0-0:0-1" && hunks("a\n", "") == "0-1:0-0"
+    // The line end at the end of the file counts.
+    assert hunks("a\nb", "a\nb\n") == "1-2:1-2" && hunks("a", "ab") == "0-1:0-1"
+    // Several, and the last place where it could be.
+    assert hunks("a\nb\nc\nd\ne\n", "a\nX\nc\ne\nf\n") == "1-2:1-2 3-4:3-3 5-5:4-5"
+    assert hunks("a\nx\nb\n", "a\nx\nx\nb\n") == "2-2:2-3" && hunks("a\n}\n\nb\n}\n\n", "a\n}\n\nc\n}\n\nb\n}\n\n") == "3-3:3-6"
+    assert hunks("x\nx\nx\n", "x\n") == "1-3:1-1"
+}
+
+test "changes make one text of the other" {
+    let words: Vec<str> = ["a\n", "b\n", "}\n", "\n", "aa\n", "b"]
+    let seed = 7u64
+    for _ in 0..400u64 {
+        let (was, now) = ("", "")
+        for k in 0..14u64 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let w = words[seed / 65536 % words.len()].clone()
+            let how = seed / 1024 % 5
+            if how != 0 { was.push(w) }
+            if how != 1 { now.push(if how == 2 { words[k % words.len()].clone() } else { w.clone() }) }
+        }
+        assert patched(was, now) == now
+    }
+}
+
+priv fn since(was: str, now: str) -> Editor {
+    let e = Editor.new(std.bytes.of_str(now))
+    e.set_base(.Some(std.bytes.of_str(was)))
+    let _ = e.compare()
+    e
+}
+
+priv fn Editor.here(e: Editor) -> (u64, u64) { let r = e.selection.main(); (r.anchor, r.head) }
+
+test "going to changes, and putting them back" {
+    // Line 1 is another, 3 is new, and one was taken out before the last.
+    let e = since("a\nb\nc\nd\ne\nf\n", "a\nX\nc\nnew\nd\nf\n")
+    e.keys("]g")
+    assert e.here() == (2, 4)
+    e.keys("]g")
+    assert e.here() == (6, 10)
+    e.keys("]g")
+    assert e.here() == (12, 13)
+    e.keys("]g")
+    assert e.here() == (12, 13) && e.status == "no more changes"
+    e.keys("[g")
+    assert e.here() == (10, 6)
+    e.keys("[G")
+    assert e.here() == (2, 4)
+    e.keys("]G")
+    assert e.here() == (12, 13)
+    e.keys("gg2]g")
+    assert e.here() == (6, 10)
+    e.keys("ggv]g")
+    assert e.here() == (0, 4) && e.mode == .Select
+    e.keys("<esc>")
+    // Only those in the selection, as one step.
+    e.keys("gg:reset-diff-change<ret>")
+    assert e.is_error
+    e.keys("jx:reset-diff-change<ret>")
+    assert lossy(e.text()) == "a\nb\nc\nnew\nd\nf\n" && e.status == "put back 1 change"
+    e.keys("%:diffg<ret>")
+    assert lossy(e.text()) == "a\nb\nc\nd\ne\nf\n"
+    e.keys("]g")
+    assert e.status == "no changes"
+    e.keys("u")
+    assert lossy(e.text()) == "a\nb\nc\nnew\nd\nf\n"
+    // What's gone from the end.
+    let e = since("a\nb\nc\n", "a\n")
+    e.keys(":diffg<ret>")
+    assert lossy(e.text()) == "a\nb\nc\n"
+    let e = since("a\n", "")
+    e.keys("]G:diffg<ret>")
+    assert lossy(e.text()) == "a\n"
+    let e = Editor.new(std.bytes.of_str("a\n"))
+    e.keys("]g")
+    assert e.status.contains("isn't in the last commit")
+    // Other line ends are no change.
+    let e = since("a\nb\n", "a\r\nb\r\n")
+    assert e.changes.hunks.len() == 0
+}
+
+test "marks beside the text" {
+    let e = since("a\nb\nc\nd\ne\nf\n", "a\nX\nc\nnew\nd\n")
+    let g = terminal.new_grid(30, 12)
+    e.fit(12)
+    e.fit_columns(30)
+    draw(mut g, e, [], sixteen())
+    assert row_of(g, 0) == "   1 a" && row_of(g, 1) == "   2▍X" && row_of(g, 2) == "   3 c" && row_of(g, 3) == "   4▍new" && row_of(g, 4) == "   5▁d"
+    assert style_at(g, 4, 1).fg == terminal.ansi(3) && style_at(g, 4, 3).fg == terminal.ansi(2) && style_at(g, 4, 4).fg == terminal.ansi(1)
+    // They follow the text.
+    e.keys("ggd")
+    let _ = e.compare()
+    let g = terminal.new_grid(30, 12)
+    draw(mut g, e, [], sixteen())
+    assert row_of(g, 0).contains("▍")
+    let e = since("gone\na\n", "a\n")
+    draw(mut g, e, [], sixteen())
+    assert row_of(g, 0) == "   1▔a"
+}
+
+priv fn git_says(dir: str, args: Vec<str>) needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "user.name=x", "-c", "user.email=x@localhost", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    let _ = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } => return, std.sys.Nonzero { .. } => return }
+}
+
+/// Goes on until git has answered.
+priv fn Git.finish(mut g: Git, mut e: Editor, mut files: Files) needs { std.sys.Fs, std.sys.Process } {
+    g.looked_at = 0
+    let until = std.perf.now_ns() + 10000000000
+    while g.step(mut e, mut files) != 0 && std.perf.now_ns() < until {}
+    let _ = e.compare()
+}
+
+test "what git says a file was" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let dir = "${std.sys.Fs.resolve(".")?}/extensions/build/changes-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$dir/in one")?
+        let path = "$dir/in one/-a b.txt"
+        std.sys.Fs.write(path, std.bytes.of_str("a\nb\n"))?
+        let (e, d) = open_file(path)?
+        let files = Files {}
+        e.file = files.add_front()
+        let g = Git { env: git_env() }
+        // This is in goblin's own repository, where it isn't known.
+        g.finish(mut e, mut files)
+        let unknown = e.changes.base is .None
+        git_says(dir, ["init", "-q"])
+        git_says(dir, ["add", "."])
+        git_says(dir, ["commit", "-q", "-m", "x"])
+        g.finish(mut e, mut files)
+        let is_same = e.changes.base is .Some(_) && e.changes.hunks.len() == 0
+        e.keys("x")
+        e.keys("d")
+        let _ = e.compare()
+        let changed = e.changes.hunks.len()
+        // After a commit it's compared with that.
+        let _ = std.sys.Fs.write(path, std.bytes.of_str("b\n")) catch { std.sys.IoError { .. } => {} }
+        git_says(dir, ["commit", "-q", "-a", "-m", "y"])
+        g.finish(mut e, mut files)
+        let after = e.changes.hunks.len()
+        // A worktree keeps its state elsewhere.
+        git_says(dir, ["worktree", "add", "-q", "other", "HEAD~1"])
+        let (o, od) = open_file("$dir/other/in one/-a b.txt") catch { std.sys.IoError { .. } => (Editor.new([]), Disk {}) }
+        o.file = files.add_front()
+        g.finish(mut o, mut files)
+        let there = o.changes.base == .Some(std.bytes.of_str("a\nb\n"))
+        g.stop()
+        std.sys.Fs.remove_tree(dir)?
+        assert unknown && is_same && changed == 1 && after == 0 && there
+    }
+}
+
+test "a great many changes" {
+    let (was, now) = ("", "")
+    // Every third line of 9000 is another, and there are some that are all over the place.
+    for i in 0..9000u64 { was.push("line $i\n}\n"); now.push(if i % 3 == 0 { "other $i\n}\n" } else { "line $i\n}\n" }) }
+    let found = hunks_between(std.bytes.of_str(was), std.bytes.of_str(now))
+    assert found.len() == 3000 && found[1] == Hunk { from: 6, to: 7, was_from: 6, was_to: 7 } && patched(was, now) == now
+    // Nothing in common, and in another order.
+    let (a, b, c) = ("", "", "")
+    for i in 0..2000u64 { a.push("a$i\n"); b.push("b$i\n"); c.push("a${1999 - i}\n") }
+    assert hunks_between(std.bytes.of_str(a), std.bytes.of_str(b)).len() == 1 && patched(a, c) == c
+}
+
+test "changes are never looked for in an older comparison" {
+    let e = since("a\nb\nc\nd\n", "a\nb\nc\nX\n")
+    // As if that had been slow, when it's put off while something is typed.
+    e.changes.took = 1000000000
+    e.keys("ggO")
+    e.keys("new<esc>")
+    assert e.compare() != 0
+    e.changes.took = 1000000000
+    e.keys("ge:diffg<ret>")
+    assert lossy(e.text()) == "new\na\nb\nc\nd\n"
+    e.changes.took = 1000000000
+    e.keys("]g")
+    assert e.status == "no more changes"
+}
+
+test "what's gone is put back from beside it, also without a line end at the end" {
+    let e = since("a\nb\nc", "a\nc")
+    e.keys("gg:diffg<ret>")
+    assert e.is_error && lossy(e.text()) == "a\nc"
+    e.keys("j:diffg<ret>")
+    assert lossy(e.text()) == "a\nb\nc"
+    // Under the last line it's that line's.
+    let e = since("a\nb\nc\n", "a\nb\n")
+    e.keys("gg:diffg<ret>")
+    assert e.is_error
+    e.keys("j:diffg<ret>")
+    assert lossy(e.text()) == "a\nb\nc\n"
+}
+
+/// Asks at once, without waiting for the answer.
+priv fn Git.start(mut g: Git, mut e: Editor, mut files: Files) needs { std.sys.Fs, std.sys.Process } { g.looked_at = 0; let _ = g.step(mut e, mut files) }
+
+priv fn base_of(e: Editor) -> str { if e.changes.base is .Some(b) { lossy(b) } else { "none" } }
+
+test "git, and files with another name or in folders that aren't there" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let dir = "${std.sys.Fs.resolve(".")?}/extensions/build/changes-names-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$dir/gone")?
+        std.sys.Fs.write("$dir/a.txt", std.bytes.of_str("a\n"))?
+        std.sys.Fs.write("$dir/b.txt", std.bytes.of_str("b\n"))?
+        std.sys.Fs.write("$dir/gone/c.txt", std.bytes.of_str("c\n"))?
+        git_says(dir, ["init", "-q"])
+        // Without a log of where HEAD was, a commit is only seen in the branch.
+        git_says(dir, ["config", "core.logAllRefUpdates", "false"])
+        git_says(dir, ["add", "."])
+        git_says(dir, ["commit", "-q", "-m", "x"])
+        std.sys.Fs.remove_tree("$dir/gone")?
+        let (e, d) = open_file("$dir/a.txt")?
+        let (n, nd) = open_file("$dir/new/n.txt")?
+        let (c, cd) = open_file("$dir/gone/c.txt")?
+        let files = Files {}
+        e.file = files.add_front()
+        n.file = files.add_front()
+        c.file = files.add_front()
+        let g = Git { env: git_env() }
+        let said: Vec<str> = []
+        g.finish(mut n, mut files)
+        said.push(base_of(n))
+        // That doesn't mean there's no git. What was there with its folder is still known.
+        g.finish(mut c, mut files)
+        said.push(base_of(c))
+        g.finish(mut e, mut files)
+        said.push(base_of(e))
+        // Under another name it's another file, at once, and also if the answer for the old one is still to come.
+        let _ = save_file(mut e, mut d, "$dir/b.txt", true)
+        said.push(base_of(e))
+        let _ = save_file(mut e, mut d, "$dir/a.txt", true)
+        g.start(mut e, mut files)
+        let _ = save_file(mut e, mut d, "$dir/new.txt", true)
+        let until = std.perf.now_ns() + 10000000000
+        while g.step(mut e, mut files) != 0 && std.perf.now_ns() < until {}
+        said.push(base_of(e))
+        // A commit.
+        git_says(dir, ["add", "new.txt"])
+        git_says(dir, ["commit", "-q", "-m", "y"])
+        g.finish(mut e, mut files)
+        said.push(base_of(e))
+        // And one from a worktree, where the branch is kept with the others.
+        git_says(dir, ["worktree", "add", "-q", "-b", "side", "other"])
+        let (o, od) = open_file("$dir/other/b.txt") catch { std.sys.IoError { .. } => (Editor.new([]), Disk {}) }
+        o.file = files.add_front()
+        g.finish(mut o, mut files)
+        said.push(base_of(o))
+        let _ = std.sys.Fs.write("$dir/other/b.txt", std.bytes.of_str("bb\n")) catch { std.sys.IoError { .. } => {} }
+        git_says("$dir/other", ["commit", "-q", "-a", "-m", "z"])
+        g.finish(mut o, mut files)
+        said.push(base_of(o))
+        g.stop()
+        std.sys.Fs.remove_tree(dir)?
+        assert said == ["none", "c\n", "a\n", "none", "none", "a\n", "b\n", "bb\n"]
+    }
+}

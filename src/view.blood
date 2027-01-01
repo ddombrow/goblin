@@ -56,6 +56,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
     let (seen_from, _) = e.visible()
     let lines = e.store.lines(e.root)
     let len = e.store.len(e.root)
+    let last_line = e.store.line_of(e.root, if len > 0 { len - 1 } else { 0 })
     for row in 0..e.height {
         let line = e.top + row
         if line >= lines || (line + 1 == lines && lines > 1 && e.store.line_start(e.root, line) == len && line != main_line) {
@@ -67,6 +68,7 @@ pub fn draw_text(mut g: terminal.Grid, e: Editor, tones: Vec<Tone>, theme: Theme
         let start = e.store.line_start(e.root, line)
         let end = e.store.line_end(e.root, line)
         for p in e.problems { if p.from > end { break }; if p.from >= start { terminal.put_str_clipped(mut g, x0, y0 + row, gutter, "●", if p.is_error { theme.error } else { theme.hush() }); if p.is_error { break } } }
+        if gutter > 1 && e.mark_of(line, last_line) is .Some((mark, hunk)) { terminal.put_str_clipped(mut g, x0 + gutter - 1, y0 + row, 1, mark, terminal.style_fg_bg(theme.of_hunk(hunk), theme.text.bg)) }
         let text = e.store.slice(e.root, start, end)
         let col = 0u64
         let i = 0u64

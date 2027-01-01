@@ -68,7 +68,7 @@ priv fn numbered(b: [u8], starts: Vec<u64>, mut known: Map<str, u64>) -> Vec<u64
 }
 
 /// The lines of `a` and `b` that go together, in order, by the shortest way from one to the other (Myers). `None` if that's long.
-priv fn in_step(a: Vec<u64>, b: Vec<u64>) -> Option<Vec<(u64, u64)>> {
+fn in_step(a: Vec<u64>, b: Vec<u64>) -> Option<Vec<(u64, u64)>> {
     let (n, m) = (a.len().to_i64(), b.len().to_i64())
     let most = std.num.min(a.len() + b.len(), MOST_DIFFERENT).to_i64()
     // How far into `a` each diagonal got, `mid` being the one both start on, and the same before each round.

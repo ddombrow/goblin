@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 208] = [
+pub const NAMED: [Named; 212] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -79,6 +79,10 @@ pub const NAMED: [Named; 208] = [
     Named { name: "code_action", cmd: .Actions, extend: .None, doc: "List what can be done about this code (language server)" },
     Named { name: "rename_symbol", cmd: .Rename, extend: .None, doc: "Rename this wherever it's used (language server)" },
     Named { name: "format_selections", cmd: .Format, extend: .None, doc: "Format the selection (language server)" },
+    Named { name: "goto_next_change", cmd: .NextChange, extend: .None, doc: "Go to the next change since the last commit" },
+    Named { name: "goto_prev_change", cmd: .PrevChange, extend: .None, doc: "Go to the previous change since the last commit" },
+    Named { name: "goto_first_change", cmd: .FirstChange, extend: .None, doc: "Go to the first change since the last commit" },
+    Named { name: "goto_last_change", cmd: .FinalChange, extend: .None, doc: "Go to the last change since the last commit" },
     Named { name: "signature_help", cmd: .SignatureHelp, extend: .None, doc: "Show what the function takes that's being called (language server)" },
     Named { name: "completion", cmd: .Complete, extend: .None, doc: "Complete the word being typed (language server)" },
     Named { name: "goto_next_diag", cmd: .NextProblem, extend: .None, doc: "Go to the next problem (language server)" },
@@ -220,7 +224,7 @@ pub const NAMED: [Named; 208] = [
 ]
 
 /// What `Editor.command` knows.
-pub const TYPED: [Typed; 29] = [
+pub const TYPED: [Typed; 30] = [
     Typed { names: "write w", needs: false, doc: "Save the file, under another name if one follows" },
     Typed { names: "write! w!", needs: false, doc: "Save the file, even if it has changed on disk" },
     Typed { names: "write-quit wq x", needs: false, doc: "Save the file and quit" },
@@ -243,6 +247,7 @@ pub const TYPED: [Typed; 29] = [
     Typed { names: "buffer-close-all bcloseall bca", needs: false, doc: "Close all files" },
     Typed { names: "buffer-close-all! bcloseall! bca!", needs: false, doc: "Close all files, and lose what isn't saved" },
     Typed { names: "format fmt", needs: false, doc: "Format the file (language server)" },
+    Typed { names: "reset-diff-change diffget diffg", needs: false, doc: "Put the changes that are selected back to what was last committed" },
     Typed { names: "theme", needs: true, doc: "Change the theme" },
     Typed { names: "set-language lang", needs: true, doc: "Change the language of the file" },
     Typed { names: "config-open", needs: false, doc: "Open the settings" },

@@ -21,6 +21,10 @@ pub struct Theme {
     pub cursor: terminal.Style
     pub bar: terminal.Style
     pub error: terminal.Style
+    /// Beside lines that are new, others than before, or gone.
+    pub added: terminal.Color
+    pub changed: terminal.Color
+    pub removed: terminal.Color
     /// The name of the mode.
     pub normal: terminal.Style
     pub insert: terminal.Style
@@ -49,6 +53,9 @@ pub fn forest() -> Theme {
         cursor: terminal.style_fg_bg(back, mint)
         bar: terminal.style_fg_bg(terminal.hex_color(0xB4C4B9), bar)
         error: terminal.style_full(terminal.hex_color(0xF0927F), bar, terminal.ATTR_BOLD)
+        added: mint
+        changed: amber
+        removed: terminal.hex_color(0xF0927F)
         normal: terminal.style_full(back, mint, terminal.ATTR_BOLD)
         insert: terminal.style_full(back, amber, terminal.ATTR_BOLD)
         select: terminal.style_full(back, mist, terminal.ATTR_BOLD)
@@ -72,6 +79,9 @@ pub fn sixteen() -> Theme {
         cursor: bar
         bar
         error: terminal.style_full(terminal.ansi(1), .Default, terminal.attr_with(terminal.ATTR_REVERSE, terminal.ATTR_BOLD))
+        added: terminal.ansi(2)
+        changed: terminal.ansi(3)
+        removed: terminal.ansi(1)
         normal: bar
         insert: bar
         select: bar
