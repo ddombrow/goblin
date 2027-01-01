@@ -28,10 +28,19 @@ Lock {
     LockedDep {
       name: "goblish"
       url: "https://github.com/ddombrow/goblish.git"
-      version: "0.6.0"
-      ref: "refs/tags/v0.6.0"
-      commit: "e56e6e742c8bbf7abfce26eb2ee71d45e8643cd1"
-      hash: "blake3:b415b7ee3c60df17597109366f3a89b9aa65fa2cf372868cbadd8e259c6cffe0"
+      version: "0.7.0"
+      ref: "refs/tags/v0.7.0"
+      commit: "aba53e977ea3eec56296e665cf943dee067ca5ad"
+      hash: "blake3:653f50d96f9740e6437127331bea6ec532ab78d17f4607762e525b19f3a07f62"
+      path: "lang"
+    }
+    LockedDep {
+      name: "pinfeather"
+      url: "https://github.com/ddombrow/pinfeather.git"
+      version: "0.1.0"
+      ref: "refs/heads/roc-0.1.0"
+      commit: "5194757936ffe41d29e8a4e16cb16c42121c7a0c"
+      hash: "blake3:a6a5f88273e39ed34277f944709845737887ae74e1119aa87a1f3cba3c0e1e05"
       path: "lang"
     }
     LockedDep {

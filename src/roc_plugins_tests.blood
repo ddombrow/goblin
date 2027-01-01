@@ -1,0 +1,118 @@
+/// Plugins in Roc, used from the editor. What they share with the others is in `contract_tests.blood`.
+namespace goblin
+
+priv const APP: str = "app [commands] { pf: platform \"platform/main.roc\" }\n\nimport pf.Editor\n"
+priv const LIST: str = "\ncommands : List(Editor.Command)\ncommands = [{ name: \"hi\", doc: \"\", gets: Selections, run: run }]\n\nrun : Editor.Context -> List(Editor.Action)\n"
+
+/// A plugin whose command `hi` does this.
+priv fn hi(run: str) -> str { "$APP${LIST}run = $run\n" }
+
+/// Runs a command, and gives what's at the bottom of the screen after it.
+priv fn said_after(mut t: Try, keys: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    t.keys(keys)
+    t.wait()
+    t.e.status.clone()
+}
+
+test "a plugin in Roc, its mistakes, and what it imports" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("roc-try", "ab\n", [("hi.roc", hi("|c| [Insert(c.arg.concat(\"!\"))]"))])?
+        let _ = said_after(mut t, ":hi x<ret>")
+        let first = t.text()
+        // What's wrong with it is said with its place, and so is what goes wrong while it runs.
+        let said: Vec<str> = []
+        for source in [hi("|c| [Insert(c.nothing)]"), hi("|_| {\n\tcrash \"oh no\"\n}"), "x = 1\n", "$APP\ncommands = [\n"] {
+            t.write("hi.roc", source)
+            said.push(said_after(mut t, ":hi<ret>"))
+        }
+        t.write("hi.roc", "${APP}import Words\n${LIST}run = |_| [Status(Words.one)]\n")
+        let missing = said_after(mut t, ":hi<ret>")
+        t.write("Words.roc", "Words := [].{\n\tone : Str\n\tone = \"one\"\n}\n")
+        let is_there = said_after(mut t, ":hi<ret>")
+        t.write("Words.roc", "Words := [].{\n\tone : Str\n\tone = \"another\"\n}\n")
+        let changed = said_after(mut t, ":hi<ret>")
+        // A file that's only there to be imported is no mistake.
+        let problems: Vec<str> = []
+        for p in t.all.loaded { if p.problem != "" { problems.push("${p.path}: ${p.problem}") } }
+        t.end()
+        assert first.contains("x!")
+        assert said[0].contains("hi.roc: line 9, column ") && said[1] == "hi failed: oh no, in line 10"
+        assert said[2].contains("this is no plugin: it has to start with `app") && said[3].contains("hi.roc: line ")
+        assert missing.contains("there's no module `Words`") && is_there == "one" && changed == "another"
+        assert std.text.join(problems, "; ") == ""
+    }
+}
+
+test "plugins in two languages side by side, and one that can't be started" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let ho = "let plugin = [Command { name = \"ho\", doc = \"\", gets = Lines, run = fun c -> [Status \"ho\"] }]\n"
+        let t = Try.new("roc-two", "a\n", [("a.goblish", ho), ("b.roc", hi("|_| [Status(\"hi\")]")), ("a.roc", hi("|_| [Status(\"hidden\")]"))])?
+        let said: Vec<str> = [said_after(mut t, ":ho<ret>"), said_after(mut t, ":hi<ret>")]
+        // Without what those in Goblish need, those in Roc go on, and the other way round.
+        for language in ["roc", "goblish"] {
+            t.all.api = "extensions/build/test-only-$language"
+            sh("mkdir -p ${t.all.api}/$language && cp runtime/$language/*.$language ${t.all.api}/$language/")
+            stop_hosting(std.mem.replace(mut t.all.hosted, .None))
+            t.all.loaded = []
+            for keys in [":ho<ret>", ":hi<ret>"] { said.push(said_after(mut t, keys)) }
+        }
+        t.end()
+        assert said[0] == "ho" && said[1] == "hi"
+        assert said[2].contains("couldn't start the plugin host: extensions/build/test-only-roc/goblish") && said[3] == "hi"
+        assert said[4] == "ho" && said[5].contains("couldn't start the plugin host: extensions/build/test-only-goblish/roc")
+    }
+}
+
+test "a file in Roc is a plugin where plugins are, and else an extension's source" {
+    assert is_for_extensions("/a/goblin/extensions") && is_for_extensions("/a/extensions/build") && !is_for_extensions("/a/plugins") && !is_for_extensions("/a/build")
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = "extensions/build/test-where"
+        for at in ["plugins", "extensions", "elsewhere"] {
+            std.sys.Fs.make_dir_all("$dir/$at")?
+            std.sys.Fs.write("$dir/$at/one.roc", std.bytes.of_str(hi("|_| []")))?
+        }
+        let all = Plugins { dirs: ["$dir/plugins", "$dir/extensions"], helper: built_goblin(), api: "runtime" }
+        all.refresh()
+        let there: Vec<str> = []
+        for p in all.loaded { there.push(p.path.clone()) }
+        let builds: Vec<str> = []
+        for at in ["plugins", "extensions", "elsewhere"] {
+            let e = Editor.new([])
+            e.path = "$dir/$at/one.roc"
+            e.build_extension(mut all)
+            builds.push(if std.mem.replace(mut all.to_build, .None) is .Some(_) { "builds" } else { e.status.clone() })
+        }
+        all.stop()
+        assert there == ["$dir/plugins/one.roc"]
+        assert builds == ["there's nothing to build: this is a plugin, so save it and use its commands", "builds", "builds"]
+    }
+}
+
+test "a plugin or a language that ends the host costs the others nothing" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let ho = "let plugin = [Command { name = \"ho\", doc = \"\", gets = Lines, run = fun c -> [Status \"ho\"] }]\n"
+        let bad = "# KILLS THE HOST\n${hi("|_| []").replace("hi", "bad")}"
+        let helper = std.sys.Fs.resolve("extensions/tests/fragile_host.py")?
+        let t = Try.new("roc-fragile", "a\n", [("a.goblish", ho), ("b.roc", bad.clone()), ("c.roc", hi("|_| [Status(\"hi\")]")), ("d.roc", bad)])?
+        t.all.helper = move helper
+        let said: Vec<str> = []
+        // The first is given to a host that b ends, and the third to one that d does.
+        for keys in [":ho<ret>", ":hi<ret>", ":ho<ret>"] { said.push(said_after(mut t, keys)) }
+        let wrong = 0u64
+        for p in t.all.loaded { if p.problem == "the plugin host stopped" { wrong += 1 } }
+        // Now all of Roc does it, as soon as it's started. Asking again doesn't try it again.
+        let api = "extensions/build/test-fragile"
+        sh("mkdir -p $api/roc $api/goblish && cp runtime/goblish/*.goblish $api/goblish/ && cp runtime/roc/*.roc $api/roc/")
+        std.sys.Fs.write("$api/roc/main.roc", std.bytes.of_str("# KILLS THE HOST\n")) catch { std.sys.IoError { .. } => {} }
+        t.all.api = api
+        stop_hosting(std.mem.replace(mut t.all.hosted, .None))
+        t.all.loaded = []
+        for keys in [":ho<ret>", ":ho<ret>", ":hi<ret>"] { said.push(said_after(mut t, keys)) }
+        let first = if t.all.hosted is .Some(s) { s.child.pid() } else { 0 }
+        said.push(said_after(mut t, ":ho<ret>"))
+        let again = if t.all.hosted is .Some(s) { s.child.pid() } else { 1 }
+        t.end()
+        assert std.text.join(said, ", ") == "ho, hi, ho, ho, ho, no such command: hi (extensions/build/roc-fragile/d.roc: couldn't start the plugin host: the plugin host stopped), ho"
+        assert wrong == 2 && first == again
+    }
+}

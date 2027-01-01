@@ -1,0 +1,48 @@
+// The same plugin as `probe.roc`, `probe-syntax.roc` and `extensions/blood/probe`, for `src/contract_tests.blood`: it uses all that
+// goblin and plugins can say to each other.
+
+let back_or_not (s: Selection) = if s.back then "back" else ""
+
+// All it's told, in one line.
+let told (c: Context) =
+    let selections = c.selections |> List.map (fun s -> $"{s.from}-{s.to}{back_or_not s}") |> Str.join ","
+    let texts = c.texts |> List.map (fun t -> $"{t.from}:{t.line}:{t.text}") |> Str.join ","
+    Str.join ";" [c.arg, c.path, $"{c.count}", c.register, c.eol, $"{c.tab}", c.indent, Str.join "," c.comment.line, c.comment.open, c.comment.close, selections, texts]
+
+let tell (c: Context) = [Status (told c)]
+
+let all (c: Context) = [
+    Change [{ from = 0, to = 1, text = "é" }, { from = 2, to = 2, text = "" }],
+    Replace ["a", "", "b\n"],
+    Insert "i",
+    Select [{ from = 1, to = 2, back = true }, { from = 3, to = 4, back = false }],
+    Status "s"
+]
+
+let crash (c: Context) = failwith "on purpose"
+
+let forever (c: Context) =
+    while true do ()
+    []
+
+// A letter of each kind has the colour of that kind.
+let tone byte = match byte with
+    | '#' -> Comment | 'k' -> Keyword | 's' -> Text | 'c' -> Constant | 'f' -> Function | 't' -> Type | 'a' -> Attribute | '!' -> Special
+    | _ -> Plain
+
+let highlight line = Str.bytes line |> Bytes.to_list |> List.map (fun byte -> { len = 1, tone = tone byte })
+
+// One of each kind, and how long the text is.
+let parts text =
+    let things = [AFunction, AType, AnArgument, AComment, ATest, AnEntry]
+    List.concat [[Named, Mark, Quoted, Code], List.map (fun t -> All t) things, List.map (fun t -> Inside t) things]
+    |> List.mapi (fun i is -> { from = i, to = Str.len text, is = is })
+
+let plugin = [
+    Command { name = "tell", doc = "Says what it's told", gets = Selections, run = tell },
+    Command { name = "all", doc = "One of each action", gets = Lines, run = all },
+    Command { name = "nothing", doc = "", gets = Everything, run = fun c -> [] },
+    Command { name = "crash", doc = "", gets = Lines, run = crash },
+    Command { name = "forever", doc = "", gets = Lines, run = forever },
+    Language { extensions = ["probe", "prb"], highlight = highlight, parts = Some parts }
+]

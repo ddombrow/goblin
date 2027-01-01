@@ -18,12 +18,22 @@ pub struct Build { child: std.sys.IoChild, job: Job, made: str, said: str, to: s
 pub struct Finding { pub is_error: bool, pub what: str, pub file: str = "", pub line: u64 = 0, pub column: u64 = 0 }
 
 /// Has the extension in the open file built, by the next `go_on_building`.
-pub fn Editor.build_extension(mut e: Editor, mut all: Plugins) {
+pub fn Editor.build_extension(mut e: Editor, mut all: Plugins) needs { std.sys.Fs } {
     let file = file_name(e.path)
-    if file.ends_with(".goblish") { e.complain("there's nothing to build: save it in ${all.dirs[0]} and use its commands"); return }
+    // In Roc it can be either, and that goes by where it is.
+    let language = plugin_language(file)
+    if language != "" && all.has_plugin_at(e.path) { e.complain("there's nothing to build: this is a plugin, so save it and use its commands"); return }
+    if language != "" && language != "roc" { e.complain("there's nothing to build: save it in ${all.dirs[0]} and use its commands"); return }
     if !file.ends_with(".roc") || file == ".roc" { e.complain("this isn't an extension's source, which is a .roc file"); return }
     if e.is_modified() { e.complain("unsaved changes; save them first"); return }
     all.to_build = .Some(Job { name: file[0..file.len() - 4].clone(), source: source_of(e.path) })
+}
+
+/// Whether the file is in one of the folders for plugins.
+priv fn Plugins.has_plugin_at(all: Plugins, path: str) -> bool needs { std.sys.Fs } {
+    let own = std.sys.Fs.resolve(if path.contains("/") { path[0..std.num.max(path.rfind("/") ?? 0, 1)].clone() } else { "." }) catch { std.sys.IoError { .. } => return false }
+    for dir in all.dirs { if !is_for_extensions(dir) && (std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => "" }) == own { return true } }
+    false
 }
 
 /// So that nothing is taken for an option.

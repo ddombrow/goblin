@@ -1,0 +1,71 @@
+/// The languages that plugins can be in. This is all the plugin host (`src/sidecar.blood`) knows of each: a file of its own, such as
+/// `goblish_runtime.blood`, does what's below. Everything goes in and out as strings, with the same lists that extensions
+/// take and give, so that nothing but that file depends on the language. A test (`runtimes_tests.blood`) checks that.
+///
+/// For another language, add its name to `PLUGIN_LANGUAGES`, a case to `Runtime`, `Script` and each `match`, and what its plugins can
+/// use in `runtime/NAME`.
+namespace goblin
+
+/// By name, which is also how their files end, and the folder in `runtime` with what plugins can use. Where a folder has two
+/// plugins that only differ in this, the one whose language is first here is used.
+pub const PLUGIN_LANGUAGES: [str; 2] = ["goblish", "roc"]
+
+/// A language that's ready for plugins, and a plugin that's ready to run. Neither changes.
+pub enum Runtime { Goblish(GoblishRuntime), Roc(RocRuntime) }
+pub enum Script { Goblish(GoblishScript), Roc(RocScript) }
+
+/// The files are those in `runtime/NAME`, by name without the ending.
+pub fn start_runtime(language: str, files: Vec<(str, str)>) -> Runtime fails { PluginFault } {
+    match language {
+        "goblish" => .Goblish(start_goblish(files)?)
+        "roc" => .Roc(start_roc(files)?)
+        _ => fail PluginFault { why: "there are no plugins in `$language`" }
+    }
+}
+
+/// What `source` imports besides what's in `runtime/NAME`: what the language calls it, and the file it's in, which is next to
+/// this one.
+pub fn Runtime.imports(r: Runtime, source: str) -> Vec<(str, str)> { match r { .Goblish(g) => g.imports(source), .Roc(g) => g.imports(source) } }
+
+/// Makes a plugin. `files` are those it imports, by what the language calls them. Also gives what it offers. Without a script that's
+/// `none` and why: all that's wrong is that it's no plugin, as it may be there to be imported.
+pub fn Runtime.load(r: Runtime, source: str, files: Vec<(str, str)>) -> (Option<Script>, Vec<str>) fails { PluginFault } {
+    match r {
+        .Goblish(g) => {
+            let (script, offers) = g.load(source, files)?
+            (if move script is .Some(s) { .Some(.Goblish(move s)) } else { .None }, move offers)
+        }
+        .Roc(g) => {
+            let (script, offers) = g.load(source, files)?
+            (if move script is .Some(s) { .Some(.Roc(move s)) } else { .None }, move offers)
+        }
+    }
+}
+
+/// Runs a command, `told` as `Editor.input_for` says it. Gives what to do. This and the next two have to give up by themselves on
+/// a script that never ends or takes all the memory, sooner than goblin gives up on the host.
+pub fn Script.run(s: Script, told: [str]) -> Vec<str> fails { PluginFault } { match s { .Goblish(g) => g.run(told)?, .Roc(g) => g.run(told)? } }
+
+/// A letter for each byte of each line, for files with that ending.
+pub fn Script.colours(s: Script, ending: str, lines: [str]) -> Vec<str> fails { PluginFault } {
+    match s { .Goblish(g) => g.colours(ending, lines)?, .Roc(g) => g.colours(ending, lines)? }
+}
+
+/// What the text consists of, as `decode_part` reads it.
+pub fn Script.parts(s: Script, ending: str, text: str) -> Vec<str> fails { PluginFault } {
+    match s { .Goblish(g) => g.parts(ending, text)?, .Roc(g) => g.parts(ending, text)? }
+}
+
+/// The language of a file by its ending, or nothing if plugins can't be in it. One that's only an ending is a hidden file.
+pub fn plugin_language(file: str) -> str {
+    for l in PLUGIN_LANGUAGES { if file.ends_with(".$l") && file_name(file) != ".$l" { return l.clone() } }
+    ""
+}
+
+/// Whether the folder `dir` of those goblin looks in is only for extensions. What's in it that could be a plugin isn't one: a `.roc`
+/// file there is an extension's source.
+pub fn is_for_extensions(dir: str) -> bool {
+    let end = dir.len()
+    while end > 0 && dir.byte(end - 1) == '/' { end -= 1 }
+    "/${dir[0..end]}".ends_with("/extensions") || "/${dir[0..end]}".ends_with("/extensions/build")
+}

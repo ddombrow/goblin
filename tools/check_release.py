@@ -78,6 +78,10 @@ def main():
         os.makedirs(os.path.join(home, ".config/goblin/plugins"))
         with open(os.path.join(home, ".config/goblin/plugins/hello.goblish"), "w") as f:
             f.write('let plugin = [Command { name = "hello", doc = "", gets = Selections, run = fun _ -> [Insert "hello "] }]\n')
+        # And so does one in Roc.
+        with open(os.path.join(home, ".config/goblin/plugins/bye.roc"), "w") as f:
+            f.write('app [commands] { pf: platform "platform/main.roc" }\n\nimport pf.Editor\n\ncommands : List(Editor.Command)\n'
+                    'commands = [{ name: "bye", doc: "", gets: Selections, run: |_| [Insert("bye ")] }]\n')
         server = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "extensions/blood/lsp/fake_server.py")
         with open(os.path.join(home, ".config/goblin/config.toml"), "w") as f:
             f.write(f'[language.go]\nserver = ["python3", "{server}"]\n')
@@ -86,6 +90,7 @@ def main():
             ("a plugin", "a.txt", "a 1\n", [b"%", b":shout\r"], "A 1\n"),
             ("another", "b.txt", "7\n", [b"\x01"], "8\n"),
             ("a plugin in Goblish", "h.txt", "you\n", [b":hello\r"], "hello you\n"),
+            ("a plugin in Roc", "r.txt", "you\n", [b":bye\r"], "bye you\n"),
             ("a grammar", "c.c", "int f(void) { return a + b; }\n", [b"fa", b";", b"\x1bo", b"d"], "int f(void) { return ; }\n"),
             ("a plugin's syntax", "d.roc", "x = [1, 2]\n", [b"f1", b";", b"mdm"], "x = 1, 2\n"),
             ("a language server", "f.go", "one\nfunc one\n", [b"gd", b"d"], "one\nfunc ne\n"),

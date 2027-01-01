@@ -1,6 +1,6 @@
 /// Plugins, and extensions, which are the same in Roc: small programs that turn a command and some text into a list of things
 /// to do. Each command starts one afresh, so one that crashes or hangs costs nothing but its
-/// own answer, and a rebuilt one is used straight away. `extensions/host` is their side of this. Plugins in Goblish
+/// own answer, and a rebuilt one is used straight away. `extensions/host` is their side of this. Plugins that are text files
 /// are found here too, but `src/hosted.blood` runs them. Where the two do the same, both are called plugins in the code.
 namespace goblin
 
@@ -38,8 +38,9 @@ pub struct Plugin {
     pub trees: Vec<str> = []
     /// Why it couldn't be used, if it couldn't.
     pub problem: str = ""
-    /// Whether it's in Goblish. Then the plugin host says what its commands are, before the first command after a change.
-    pub is_goblish: bool = false
+    /// Which of the `PLUGIN_LANGUAGES` it's in, or nothing for an extension. If it's in one, the plugin host says what its commands are,
+    /// before the first command after a change.
+    pub language: str = ""
     /// The files it imports, and how old they were if they're there. A change in one is a change in the plugin.
     uses: Vec<(str, Option<i64>)> = []
     /// What's wrong with it if nothing imports it: that it has no `plugin`.
@@ -61,14 +62,14 @@ pub struct Plugins {
     pub loaded: Vec<Plugin> = []
     /// One to build.
     pub to_build: Option<Job> = .None
-    /// Where what plugins in Goblish can use is: `runtime/goblish`.
+    /// Where what plugins can use is, in a folder for each language: `runtime`.
     pub api: str = ""
-    /// The file that `goblish.api` was last looked after for, and how often that had been saved.
+    /// The file that what a language's own tools need was last looked after for, and how often that had been saved.
     outlined: Option<(u64, str, u64)> = .None
     /// What runs those. `Plugins.stop` ends it.
     pub hosted: Option<Sidecar> = .None
-    /// Whether that couldn't be started the last time.
-    is_hostless: bool = false
+    /// The languages that couldn't be started in it the last time.
+    unstarted: Vec<str> = []
     /// A command to run, once the host has all of the plugins, and one that's running in it.
     to_run: Option<Run> = .None
     running: Option<Running> = .None
@@ -176,7 +177,7 @@ pub fn pack(list: Vec<str>) -> Vec<u8> {
 }
 
 /// Takes the next named thing off a list of them, each a name, how many values it has, and those.
-pub fn next_of(list: Vec<str>, mut at: u64) -> (str, Vec<str>) fails { PluginFault } {
+pub fn next_of(list: [str], mut at: u64) -> (str, Vec<str>) fails { PluginFault } {
     if at + 1 >= list.len() { fail PluginFault { why: "it returned a broken list" } }
     let name = list[at].clone()
     let n = std.num.parse_u64(list[at + 1]) ?? std.u64.MAX
@@ -254,29 +255,32 @@ fn age_of(path: str) -> Option<i64> needs { std.sys.Fs } { try { .Some(std.sys.F
 pub fn Plugins.refresh(mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
     let found: Vec<Plugin> = []
     let seen: Vec<str> = []
+    let endings: Vec<str> = []
+    for l in PLUGIN_LANGUAGES { endings.push(".$l") }
+    endings.push(".extension")
     for dir in all.dirs {
-        // The name without its ending, and whether it's in Roc.
-        let names: Vec<(str, bool)> = []
+        // The name without its ending, and the place of that in `endings`.
+        let names: Vec<(str, u64)> = []
         try {
             for f in std.sys.Fs.list(dir)? {
-                for (ending, in_roc) in [(".goblish", false), (".extension", true)] {
-                    if f.name.ends_with(ending) && f.name != ending { names.push((f.name[0..f.name.len() - ending.len()].clone(), in_roc)) }
+                for i in (if is_for_extensions(dir) { PLUGIN_LANGUAGES.len() } else { 0 })..endings.len() {
+                    if f.name.ends_with(endings[i]) && f.name != endings[i] { names.push((f.name[0..f.name.len() - endings[i].len()].clone(), i)) }
                 }
             }
         } catch { std.sys.IoError { .. } => {} }
-        // Where two have the same command, it's the first by folder and then by name. One in Goblish comes before the same in
-        // Roc, and takes its place.
+        // Where two have the same command, it's the first by folder and then by name. A plugin comes before the
+        // extension with its name, and takes its place.
         names.sort()
-        for (stem, in_roc) in names {
+        for (stem, ending) in names {
             if seen.contains(stem) { continue }
-            let path = "$dir/$stem${if in_roc { ".extension" } else { ".goblish" }}"
+            let path = "$dir/$stem${endings[ending]}"
             // One that can't be read, such as a dead link, doesn't stop the others.
             let modified = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.modified.ns } catch { std.sys.IoError { .. } => continue }
             seen.push(stem.clone())
             let known: Option<Plugin> = .None
             for p in all.loaded { if p.path == path && p.modified == modified { known = .Some(p.clone()) } }
             if known is .Some(p) && p.uses.any({ x => age_of(x.0) != x.1 }) { known = .None; all.forget(path) }
-            found.push(known ?? if !in_roc { Plugin { path: path.clone(), modified, commands: [], is_goblish: true } } else { inspect(all.helper, path, modified) })
+            found.push(known ?? if ending < PLUGIN_LANGUAGES.len() { Plugin { path: path.clone(), modified, commands: [], language: PLUGIN_LANGUAGES[ending].clone() } } else { inspect(all.helper, path, modified) })
         }
     }
     all.loaded = move found
@@ -373,11 +377,11 @@ pub fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: st
     .Some(move input)
 }
 
-/// Runs a plugin command on the editor. What it does is one undo step. If there are plugins in Goblish, that's left to the next
+/// Runs a plugin command on the editor. What it does is one undo step. If there are plugins for the host, that's left to the next
 /// `go_on_hosting`.
 pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
-    for p in all.loaded { if p.is_goblish { all.to_run = .Some(Run { name: name.clone(), arg: arg.clone(), count, register: register.clone() }); return } }
+    for p in all.loaded { if p.language != "" { all.to_run = .Some(Run { name: name.clone(), arg: arg.clone(), count, register: register.clone() }); return } }
     if e.input_of(all, name, arg, count, register) is .Some(told) { e.run_program_plugin(all, name, told) }
 }
 
@@ -443,7 +447,7 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
         if all.tones_of == wanted { return all.tones.clone() }
         let lines: Vec<str> = []
         // They come with the next text or the next key.
-        if all.loaded[i].is_goblish && all.is_waiting() { return [] }
+        if all.loaded[i].language != "" && all.is_waiting() { return [] }
         for l in text.split("\n") { lines.push("$l") }
         let out: Vec<Tone> = []
         try {

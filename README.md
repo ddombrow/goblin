@@ -1,7 +1,8 @@
 # goblin
 
 A modal terminal editor with [Helix](https://helix-editor.com)'s keys, written in
-[Blood](https://github.com/anomalyco/blood), with plugins in [Roc](https://roc-lang.org).
+[Blood](https://github.com/anomalyco/blood), with plugins in [Goblish](https://github.com/ddombrow/goblish) and
+[Roc](https://roc-lang.org).
 
 ![goblin with a Roc file open and a few lines selected](docs/screenshot.svg)
 
@@ -22,7 +23,7 @@ tools/get-blood.sh      # downloads the Blood compiler into .tools (140 MB), onc
 ```
 
 `./build.sh test` also runs all the tests, and `./build.sh install` links goblin into `~/.local/bin`.
-Roc is only for plugins of your own in it: without it you get all of goblin.
+Roc is only for extensions of your own in it: without it you get all of goblin, and can write plugins.
 
 If you don't know Helix: `i` to type, `Esc` to stop, `x` to select a line, `d` to delete, `u` to undo, `:w` to save
 and `:q` to quit.
@@ -182,9 +183,9 @@ Inside rex it does both, as the screen may be on another machine.
 
 ## Plugins
 
-A **plugin** is a text file in Goblish: save it as `NAME.goblish` in `~/.config/goblin/plugins`, and its commands are there.
-An **extension** can do the same, but is written in Roc and compiled. That takes longer to make, and pays off where
-there's much to work out: saying what a file of 400 KB consists of takes 0.04 seconds instead of 0.4.
+A **plugin** is a text file in Goblish or Roc: save it as `NAME.goblish` or `NAME.roc` in `~/.config/goblin/plugins`, and its
+commands are there. An **extension** can do the same, but is a program, written in Roc or Blood and compiled. That takes longer
+to make, and pays off where there's much to work out: saying what a file of 400 KB consists of takes 0.04 seconds instead of 0.4.
 
 These come with goblin:
 
@@ -209,7 +210,7 @@ let plugin = [Command { name = "shout", doc = "Put the selections in capitals", 
 What a command is told and can ask for is in `runtime/goblish/editor.goblish`, and `plugins/tidy.goblish` has more examples.
 To see what's wrong while you write one, and what can come next, have `goblish` on your `PATH`: goblin uses it as a
 [language server](#language-servers). It knows goblin's own modules from `goblish.api`, which goblin writes next to your
-plugin when you open or save it. `goblish check` uses that file too. `goblish lsp` takes Goblish 0.6.0.
+plugin when you open or save it. `goblish check` uses that file too. `goblish lsp` takes Goblish 0.7.0.
 
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.
@@ -218,15 +219,39 @@ A plugin can have several files: `import MyWords` at the top is for `my_words.go
 `MyWords.twice` is what that calls `twice`. Two plugins can import the same one. A file that's only there for others
 needs no `plugin` of its own.
 
-These plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
+### Plugins, in Roc
+
+The same in Roc, which needs nothing installed either, as [Pinfeather](https://github.com/ddombrow/pinfeather) in goblin runs it:
+
+```roc
+app [commands] { pf: platform "platform/main.roc" }
+
+import pf.Editor
+
+commands : List(Editor.Command)
+commands = [{ name: "shout", doc: "Put the selections in capitals", gets: Selections, run: shout }]
+
+shout : Editor.Context -> List(Editor.Action)
+shout = |c| [Replace(c.texts.map(|t| t.text.with_ascii_uppercased()))]
+```
+
+`runtime/roc/Editor.roc` has what a command is told and can ask for, and the files in `extensions` work as plugins too. goblin
+has the platform itself, so the one in the first line doesn't have to be there. If you have Roc, a link to
+`runtime/roc` named `platform` beside your plugin lets `roc check`, `roc test` and your editor find it. `import Words` is for
+`Words.roc` next to it. Pinfeather has most of Roc 0.1.0, and says so if you use something it lacks. Loading one takes some
+milliseconds more than in Goblish, and running it about as long.
+
+### How plugins run
+
+Plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
 something needs a plugin: just after the text is on screen in a file goblin has no grammar for, else with the first command.
 It's confined as below, and on Linux can't even start itself again. If it crashes, or a command takes over five seconds,
 you lose that one answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its
 answer is dropped.
 
-### Extensions, in Roc
+### Extensions
 
-An extension is a Roc app with a list of `commands`:
+An extension in Roc is an app with a list of `commands`, just as a plugin in Roc is:
 
 ```roc
 commands = [{ name: "shout", doc: "Put the selections in capitals", gets: Selections, run: shout }]
@@ -247,10 +272,11 @@ extensions/build.sh comment.roc                                                #
 roc build extensions/comment.roc --output=extensions/build/comment.extension   # does the same, without checking the platform
 ```
 
-Or open its source in goblin and type `:extension-build`. If Roc finds something wrong, the cursor goes there. Otherwise
-goblin builds the extension while you go on typing, which takes a few seconds, and says when it's done. It goes to
-`~/.config/goblin/extensions`, or for goblin's own to `extensions/build`. This also works for one of yours that uses a
-platform from a release, and needs no more than Roc. One that goblin couldn't use never replaces one that works.
+Or open its source in goblin and type `:extension-build`, anywhere but in a folder for plugins, where it is one already.
+If Roc finds something wrong, the cursor goes there. Otherwise goblin builds the extension while you go on typing, which
+takes a few seconds, and says when it's done. It goes to `~/.config/goblin/extensions`, or for goblin's own to
+`extensions/build`. This also works for one of yours that uses a platform from a release, and needs no more than Roc.
+One that goblin couldn't use never replaces one that works.
 
 The next command uses the new version. On Linux an extension has all it needs in it, so it runs on any distribution. For
 this `./build.sh` fetches and builds [musl](https://musl.libc.org) the first time, into `.tools`. goblin starts the
@@ -258,7 +284,8 @@ program afresh for each command. One that crashes, takes over two seconds or (on
 and the text is left alone.
 
 `extensions` has goblin's own plugins in Roc as well, as examples. goblin uses those in Goblish instead, unless you put one
-of these in your folder.
+of these in your folder. For one in Blood, `extensions/blood/probe` is the smallest example, and `extensions/blood/lsp` a large one
+that keeps running.
 
 ### Both
 
@@ -266,8 +293,9 @@ Here extensions count as plugins. If two have the same command, yours gets it, e
 says so when you use it.
 
 goblin looks in `~/.config/goblin/plugins` and `~/.config/goblin/extensions`, and then in `plugins` and
-`extensions/build` beside the program for those that came with it. One of yours with the same name replaces goblin's,
-and `NAME.goblish` goes before `NAME.extension` in the same place. If `$GOBLIN_PLUGINS` is set, it's only the ones in
+`extensions/build` beside the program for those that came with it. Plugins are only looked for in `plugins`, as a `.roc` file
+anywhere else is the source of an extension. One of yours with the same name replaces goblin's, and in the same place
+`NAME.goblish` goes before `NAME.roc`, and that before `NAME.extension`. If `$GOBLIN_PLUGINS` is set, it's only the ones in
 there.
 
 **A plugin can only read what goblin sends it and answer.** goblin confines each one before it starts, so it doesn't matter
@@ -430,7 +458,8 @@ repository leaves out the generated parser, so this needs `tree-sitter` 0.25.3, 
 ## Tests
 
 `./build.sh test` runs them all, as GitHub does for pull requests and `main`, on Linux and macOS;
-`./blood test` runs the editor's.
+`./blood test` runs the editor's. `src/contract_tests.blood` has one set of cases for plugins and extensions in every language,
+with a small one in each: `extensions/tests/probe.goblish` and the like.
 `src/helix_tests.blood` is made by `tools/helix_tests.py` from Helix's source; cases for missing
 features are marked `@skip`.
 
@@ -449,4 +478,5 @@ it runs on any distribution, which makes it a little slower than one you build y
 [MPL-2.0](LICENSE), as much of the editing code, its tests and most of the highlight queries are ported or taken from
 [Helix](https://github.com/helix-editor/helix). `vendor/tree_sitter`, the grammar tables and Blood's highlight query are
 MIT, with their licences beside them. So is [Goblish](https://github.com/ddombrow/goblish), which `package.blood` pins; its
-licence is in `vendor/goblish`.
+licence is in `vendor/goblish`. [Pinfeather](https://github.com/ddombrow/pinfeather) is under the UPL, as Roc is, whose library
+it has parts of: both licences are in `vendor/pinfeather`.

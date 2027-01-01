@@ -1,1 +1,1 @@
-Workspace { members: [".", "vendor/tree_sitter", "extensions/host", "extensions/blood/api", "extensions/blood/lsp"], toolchain: "0.0.30" }
+Workspace { members: [".", "vendor/tree_sitter", "extensions/host", "extensions/blood/api", "extensions/blood/lsp", "extensions/blood/probe"], toolchain: "0.0.30" }

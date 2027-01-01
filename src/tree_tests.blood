@@ -13,7 +13,7 @@ priv fn selected_in(name: str, text: str, keys: str) -> str needs { std.sys.Fs, 
 
 priv fn type_keys(mut e: Editor, keys: str) needs { std.sys.Fs, std.sys.Process } {
     let d = Disk {}
-    let plugins = Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime/goblish" }
+    let plugins = Plugins { dirs: ["plugins"], helper: built_goblin(), api: "runtime" }
     let clipboard = Clipboard {}
     let files = Files {}
     let grammar = Grammar { dir: "runtime/grammars" }

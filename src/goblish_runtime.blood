@@ -1,0 +1,167 @@
+/// Plugins in Goblish, in the plugin host: its side of `src/runtimes.blood`. What crosses over is lists of strings, and here is
+/// where those become the types that scripts see (`runtime/goblish`), and back. Only this file and `goblish_outline.blood`
+/// know the `goblish` package.
+namespace goblin
+
+/// What's in `runtime/goblish`: the modules, each after those it uses, and the driver, which has no name.
+priv const GOBLISH_MODULES: [(str, str); 4] = [("Syntax", "syntax"), ("Editor", "editor"), ("Comments", "comments"), ("", "driver")]
+/// What one command may do and hold. Steps should run out before goblin's own limit on the time does, as that costs the host.
+priv const RUN_LIMITS: goblish.Limits = goblish.Limits { max_steps: 200000000, max_bytes: 268435456 }
+/// The same for colours, which goblin waits for less long.
+priv const TONES_LIMITS: goblish.Limits = goblish.Limits { max_steps: 50000000 }
+/// What a part can be, in the order of `number` in `runtime/goblish/driver.goblish`.
+priv const PART_NAMES: [str; 16] = ["named", "mark", "text", "code", "+f", "+t", "+a", "+c", "+T", "+e", "-f", "-t", "-a", "-c", "-T", "-e"]
+
+pub struct GoblishRuntime { host: goblish.Host }
+pub struct GoblishScript { program: goblish.Program }
+
+/// What can be imported and the driver, from the files in `runtime/goblish`.
+pub fn goblish_host(files: Vec<(str, str)>) -> goblish.Host fails { PluginFault } {
+    let parts: Vec<(str, str)> = []
+    for (name, file) in GOBLISH_MODULES {
+        let source: Option<str> = .None
+        for f in files { if f.0 == file { source = .Some(f.1.clone()) } }
+        parts.push((name.clone(), source ?? fail PluginFault { why: "$file.goblish isn't there" }))
+    }
+    host_with(parts)?
+}
+
+/// A host with these modules, by name, and the driver, which has none.
+priv fn host_with(parts: Vec<(str, str)>) -> goblish.Host fails { PluginFault } {
+    let host = goblish.Host.new()
+    for (name, source) in parts {
+        if name == "" { host.expect("plugin", "List<Offer>") catch { d => fail PluginFault { why: d.message.clone() } } }
+        let wrong = if name == "" { host.driver(source) } else { host.module(name, source) }
+        if wrong.len() > 0 { fail PluginFault { why: "$name line ${wrong[0].span.line}: ${wrong[0].message}" } }
+    }
+    host
+}
+
+pub fn start_goblish(files: Vec<(str, str)>) -> GoblishRuntime fails { PluginFault } { GoblishRuntime { host: goblish_host(files)? } }
+
+pub fn GoblishRuntime.imports(r: GoblishRuntime, source: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    // Most import nothing.
+    if !source.contains("import") { return out }
+    for name in goblish.imports(source) { if !r.host.has_module(name) { out.push((name.clone(), goblish.file_of(name))) } }
+    out
+}
+
+pub fn GoblishRuntime.load(r: GoblishRuntime, source: str, files: Vec<(str, str)>) -> (Option<GoblishScript>, Vec<str>) fails { PluginFault } {
+    let program = match compile_files(r.host, files, source) {
+        .Ok(p) => p.clone()
+        .Err(wrong) => {
+            let what = wrong[0].what
+            let why = "${if wrong[0].file == "" { "" } else { "${goblish.file_of(wrong[0].file)}, " }}line ${what.span.line}, column ${what.span.col}: ${what.message}"
+            // Goblish's own words for it. There's no other way to tell, and a test would notice if they change.
+            if wrong[0].file == "" && what.message.starts_with("this has to define `plugin`") { return (.None, ["none", why]) }
+            fail PluginFault { why }
+        }
+    }
+    let script = GoblishScript { program: move program }
+    let offers = texts_of(script.call("info", [], goblish.Limits {})?)
+    (.Some(move script), move offers)
+}
+
+pub fn GoblishScript.run(s: GoblishScript, told: [str]) -> Vec<str> fails { PluginFault } {
+    let (command, context) = told_to(told)?
+    actions_out(s.call("run", [.Str(command), move context], RUN_LIMITS)?)
+}
+
+pub fn GoblishScript.colours(s: GoblishScript, ending: str, lines: [str]) -> Vec<str> fails { PluginFault } {
+    let all: Vec<goblish.Value> = []
+    for l in lines { all.push(.Str(l.clone())) }
+    texts_of(s.call("colours", [.Str(ending.clone()), .List(move all)], TONES_LIMITS)?)
+}
+
+pub fn GoblishScript.parts(s: GoblishScript, ending: str, text: str) -> Vec<str> fails { PluginFault } {
+    let out: Vec<str> = []
+    if s.call("parts", [.Str(ending.clone()), .Str(text.clone())], RUN_LIMITS)? is .List(list) {
+        for i in 0..list.len() / 3 { out.push("${PART_NAMES[(list[i * 3].int() ?? 0).to_u64()]} ${list[i * 3 + 1].int() ?? 0} ${list[i * 3 + 2].int() ?? 0}") }
+    }
+    out
+}
+
+priv fn texts_of(v: goblish.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List(list) { for x in list { out.push(x.text() ?? "") } }
+    out
+}
+
+/// The same as `compile_all`, which copies all of the host, and most plugins don't need that.
+priv fn compile_files(host: goblish.Host, files: Vec<(str, str)>, source: str) -> Result<goblish.Program, Vec<goblish.Problem>> {
+    if source.contains("import") { return host.compile_all(files.view_of(), source) }
+    match host.compile(source) {
+        .Ok(p) => .Ok(p.clone())
+        .Err(wrong) => { let out: Vec<goblish.Problem> = []; for what in wrong { out.push(goblish.Problem { file: "", what: what.clone() }) }; .Err(move out) }
+    }
+}
+
+/// What went wrong while a plugin ran, and where.
+priv fn fault_text(e: goblish.RunError) -> str {
+    let .Some(s) = e.span else { return e.fault.message.clone() }
+    "${e.fault.message}, in line ${s.line}${if e.file == "" { "" } else { " of ${goblish.file_of(e.file)}" }}"
+}
+
+priv fn GoblishScript.call(s: GoblishScript, name: str, args: [goblish.Value], limits: goblish.Limits) -> goblish.Value fails { PluginFault } {
+    // goblin adds no functions of its own, so a script can only compute.
+    provide { goblish.Natives.None } { s.program.call(name, args, limits) catch { e => fail PluginFault { why: fault_text(e) } } }
+}
+
+priv fn number_of(text: str) -> goblish.Value { .Int(std.num.parse_i64(text) ?? 0) }
+
+/// The command and its `Context`, from what `Editor.input_for` says.
+priv fn told_to(told: [str]) -> (str, goblish.Value) fails { PluginFault } {
+    let command = ""
+    let fields: Vec<(str, goblish.Value)> = []
+    let at = 0u64
+    while at < told.len() {
+        let (what, v) = next_of(told, mut at)?
+        let one = if v.len() > 0 { v[0].clone() } else { "" }
+        match what {
+            "command" => command = one
+            "count" | "tab" => fields.push((what.clone(), number_of(one)))
+            "comment" => {
+                let marks: Vec<goblish.Value> = []
+                for i in 2..v.len() { marks.push(.Str(v[i].clone())) }
+                fields.push(("comment", .Record([("line", .List(move marks)), ("open", .Str(one)), ("close", .Str(if v.len() > 1 { v[1].clone() } else { "" }))])))
+            }
+            "selections" | "texts" => {
+                let list: Vec<goblish.Value> = []
+                for i in 0..v.len() / 3 {
+                    let (a, b, c) = (number_of(v[i * 3]), number_of(v[i * 3 + 1]), v[i * 3 + 2].clone())
+                    list.push(.Record(if what == "texts" { [("from", move a), ("line", move b), ("text", .Str(c))] } else { [("from", move a), ("to", move b), ("back", .Bool(c == "back"))] }))
+                }
+                fields.push((what.clone(), .List(move list)))
+            }
+            "arg" | "path" | "register" | "eol" | "indent" => fields.push((what.clone(), .Str(one)))
+            // Not in `Context` yet. Other languages and extensions pass over it too.
+            _ => {}
+        }
+    }
+    (move command, .Record(move fields))
+}
+
+/// The actions, as extensions answer them.
+priv fn actions_out(done: goblish.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .List(list) = done else { return out }
+    for one in list {
+        let .Case { name, held } = one else { continue }
+        if held.len() == 0 { continue }
+        out.push(name.lower())
+        match held[0] {
+            .Str(text) => { out.push("1"); out.push(text.clone()) }
+            .List(items) => {
+                out.push(if name == "Replace" { "${items.len()}" } else { "${items.len() * 3}" })
+                for x in items {
+                    if x is .Str(text) { out.push(text.clone()); continue }
+                    for f in ["from", "to"] { out.push(if x.field(f) is .Some(v) { "${v.int() ?? 0}" } else { "" }) }
+                    out.push(if x.field("text") is .Some(v) { v.text() ?? "" } else if x.field("back") is .Some(v) && (v.bool() ?? false) { "back" } else { "" })
+                }
+            }
+            _ => out.push("0")
+        }
+    }
+    out
+}

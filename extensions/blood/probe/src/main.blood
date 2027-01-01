@@ -1,0 +1,59 @@
+/// The same plugin as `extensions/tests/probe.goblish`, which says what it's for.
+namespace probe
+
+fn told(c: goblin_api.Context) -> Vec<goblin_api.Action> {
+    let selections: Vec<str> = []
+    for s in c.selections { selections.push("${s.from}-${s.to}${if s.back { "back" } else { "" }}") }
+    let texts: Vec<str> = []
+    for t in c.texts { texts.push("${t.from}:${t.line}:${t.text}") }
+    let parts: Vec<str> = [c.arg.clone(), c.path.clone(), "${c.count}", c.register.clone(), c.eol.clone(), "${c.tab}", c.indent.clone(), std.text.join(c.comment.line, ","), c.comment.open.clone(), c.comment.close.clone(), std.text.join(selections, ","), std.text.join(texts, ",")]
+    [.Status { text: std.text.join(parts, ";") }]
+}
+
+fn all(_c: goblin_api.Context) -> Vec<goblin_api.Action> {
+    [
+        .Change { edits: [goblin_api.Edit { from: 0, to: 1, text: "é" }, goblin_api.Edit { from: 2, to: 2, text: "" }] }
+        .Replace { texts: ["a", "", "b\n"] }
+        .Insert { text: "i" }
+        .Select { list: [goblin_api.Selection { from: 1, to: 2, back: true }, goblin_api.Selection { from: 3, to: 4 }] }
+        .Status { text: "s" }
+    ]
+}
+
+fn nothing(_c: goblin_api.Context) -> Vec<goblin_api.Action> { [] }
+fn crash(c: goblin_api.Context) -> Vec<goblin_api.Action> { let none: Vec<u64> = []; [.Status { text: "${none[c.texts.len() + 1]}" }] }
+fn forever(c: goblin_api.Context) -> Vec<goblin_api.Action> {
+    let n = c.count
+    while n < n + 1 || n == 0 { n = n ^ 1 }
+    []
+}
+
+fn highlight(line: str) -> Vec<goblin_api.Span> {
+    let out: Vec<goblin_api.Span> = []
+    for i in 0..line.len() {
+        out.push(goblin_api.Span { len: 1, tone: match line.byte(i) { '#' => .Comment, 'k' => .Keyword, 's' => .Text, 'c' => .Constant, 'f' => .Function, 't' => .Type, 'a' => .Attribute, '!' => .Special, _ => .Plain } })
+    }
+    out
+}
+
+fn parts(text: str) -> Vec<goblin_api.Part> {
+    let all: Vec<goblin_api.Is> = [.Named, .Mark, .Quoted, .Code]
+    let things: [goblin_api.Thing; 6] = [.Function, .Type, .Argument, .Comment, .Test, .Entry]
+    for thing in things { all.push(.All { thing }) }
+    for thing in things { all.push(.Inside { thing }) }
+    let out: Vec<goblin_api.Part> = []
+    for i in 0..all.len() { out.push(goblin_api.Part { from: i, to: text.len(), is: all[i] }) }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv } {
+        goblin_api.serve([
+            goblin_api.Command { name: "tell", doc: "Says what it's told", gets: .Selections, run: told }
+            goblin_api.Command { name: "all", doc: "One of each action", gets: .Lines, run: all }
+            goblin_api.Command { name: "nothing", doc: "", gets: .Everything, run: nothing }
+            goblin_api.Command { name: "crash", doc: "", gets: .Lines, run: crash }
+            goblin_api.Command { name: "forever", doc: "", gets: .Lines, run: forever }
+        ], .Some(goblin_api.Language { extensions: ["probe", "prb"], highlight, parts: .Some(parts) }))
+    }
+}

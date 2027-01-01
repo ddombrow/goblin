@@ -1,0 +1,140 @@
+/// What crosses over between goblin and plugins, the same for every language and for both paths. To add a language, write
+/// `extensions/tests/probe` in it and put that in `PROBES`. One that isn't built is left out.
+namespace goblin
+
+/// A plugin, run by the host or as a program: what it's called here, and its file. The Roc extension is two, as commands and syntax
+/// have a platform each there.
+priv const PROBES: [(str, str, str); 4] = [
+    ("Goblish plugin", "extensions/tests/probe.goblish", "extensions/tests/probe.goblish"),
+    ("Roc plugin", "extensions/tests/probe.roc", "extensions/tests/probe-syntax.roc"),
+    ("Roc extension", "extensions/build/tests/probe.extension", "extensions/build/tests/probe-syntax.extension"),
+    ("Blood extension", "extensions/build/tests/blood-probe.extension", "extensions/build/tests/blood-probe.extension"),
+]
+/// The same commands in two languages, and the files without their endings. The one in Roc is tried as a plugin and as an extension.
+priv const IN_TWO: [str; 4] = ["comment", "increment", "reflow", "tidy"]
+
+/// Asks for one thing, and gives the answer with a `|` after each string, or `!` if it failed. For commands, `what` is empty.
+priv fn said_by(file: str, what: str, rest: Vec<str>, timeout_ns: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let out = ""
+    let answer: Vec<str> = []
+    if plugin_language(file) == "" {
+        let input: Vec<str> = if what == "run" { [] } else { [what.clone()] }
+        // An ending is only for the host.
+        for i in (if what == "run" || what == "" { 0u64 } else { 1 })..rest.len() { input.push(rest[i].clone()) }
+        answer = try { unpack(ask_plugin(built_goblin(), file, if what == "" { "commands" } else { "run" }, pack(input), timeout_ns)?)? } catch { PluginFault { .. } => return "!" }
+        if what == "" { let _ = answer.remove(0) ?? "" }
+    } else {
+        let language = plugin_language(file)
+        let s = start_sidecar(built_goblin()) catch { std.sys.IoError { .. } => return "no host" }
+        let fault = ""
+        try {
+            let start: Vec<str> = ["start", language.clone()]
+            for (name, source) in read_modules("runtime", language)? { start.push(name.clone()); start.push(source.clone()) }
+            let _ = s.ask(start, PLUGIN_TIMEOUT_NS)?
+            let source = lossy(std.sys.Fs.read(file)?)
+            answer = s.ask(["load", file.clone(), source], PLUGIN_TIMEOUT_NS) catch { HostFault { why, .. } => { fault = "it wasn't loaded: $why"; [] } }
+            if what != "" && fault == "" {
+                let input: Vec<str> = [what.clone(), file.clone()]
+                for x in rest { input.push(x.clone()) }
+                // It gives up by itself, and is still there after that.
+                answer = s.ask(input, 5000000000)?
+            }
+        } catch {
+            HostFault { why, is_over } => fault = if is_over { "the host is gone: $why" } else { "!" }
+            PluginFault { why } => fault = why.clone()
+            std.sys.IoError { kind, .. } => fault = why(kind)
+        }
+        s.stop()
+        if fault != "" { return fault }
+    }
+    for x in answer { out.push("$x|") }
+    out
+}
+
+/// What `Editor.input_for` says, with something in all of it.
+priv fn telling(command: str) -> Vec<str> {
+    [
+        "command", "1", command.clone(), "arg", "1", "an arg", "path", "1", "a/é.c", "count", "1", "3", "register", "1", "x", "eol", "1", "\r\n", "tab", "1", "8", "indent", "1", "\t",
+        "comment", "4", "/*", "*/", "//", "///", "selections", "6", "1", "2", "", "5", "9", "back", "texts", "6", "0", "0", "one", "7", "2", "zwei ü",
+        // From a later goblin.
+        "news", "2", "a", "b",
+    ]
+}
+
+test "every language on both paths says the same" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let cases: Vec<(str, Vec<str>, str)> = [
+            ("run", telling("tell"), "status|1|an arg;a/é.c;3;x;\r\n;8;\t;//,///;/*;*/;1-2,5-9back;0:0:one,7:2:zwei ü|"),
+            ("run", ["command", "1", "tell", "arg", "1", "", "path", "1", "", "count", "1", "1", "register", "1", "\"", "eol", "1", "\n", "tab", "1", "4", "indent", "1", "", "comment", "2", "", "", "selections", "0", "texts", "0"], "status|1|;;1;\";\n;4;;;;;;|"),
+            ("run", telling("all"), "change|6|0|1|é|2|2||replace|3|a||b\n|insert|1|i|select|6|1|2|back|3|4||status|1|s|"),
+            ("run", telling("nothing"), ""),
+            ("run", telling("crash"), "!"),
+            ("run", telling("forever"), "!"),
+        ]
+        let syntax: Vec<(str, Vec<str>, str)> = [
+            ("colours", ["probe", ".#ksc", "", "fta!x"], ".#ksc||fta!.|"),
+            ("colours", ["prb"], ""),
+            ("parts", ["prb", "aé"], "named 0 3|mark 1 3|text 2 3|code 3 3|+f 4 3|+t 5 3|+a 6 3|+c 7 3|+T 8 3|+e 9 3|-f 10 3|-t 11 3|-a 12 3|-c 13 3|-T 14 3|-e 15 3|"),
+        ]
+        let wanted_offers = "tell Selections Says what it's told;all Lines One of each action;nothing Everything ;crash Lines ;forever Lines ; probe,prb probe,prb"
+        for (name, file, for_syntax) in PROBES {
+            if !std.sys.Fs.exists(file)? || !std.sys.Fs.exists(for_syntax)? { continue }
+            let offers = said_by(file, "", [], PLUGIN_TIMEOUT_NS)
+            if file != for_syntax { offers = "$offers${said_by(for_syntax, "", [], PLUGIN_TIMEOUT_NS)}" }
+            let list: Vec<str> = []
+            for x in offers.split("|") { list.push("$x") }
+            let _ = list.pop() ?? ""
+            let (syntaxes, trees): (Vec<str>, Vec<str>) = ([], [])
+            let commands = ""
+            for c in decode_offers(list, 0, mut syntaxes, mut trees) catch { PluginFault { .. } => [] } { commands = "$commands${c.name} ${"${c.gets}".replace("Gets.", "")} ${c.doc};" }
+            assert "$name $commands ${std.text.join(syntaxes, ",")} ${std.text.join(trees, ",")}" == "$name $wanted_offers"
+            for (what, rest, wanted) in cases {
+                let got = said_by(file, what, rest, if rest[2] == "forever" { 300000000 } else { PLUGIN_TIMEOUT_NS })
+                assert "$name ${rest[2]} $got" == "$name ${rest[2]} $wanted"
+            }
+            for (what, rest, wanted) in syntax { assert "$name $what ${said_by(for_syntax, what, rest, PLUGIN_TIMEOUT_NS)}" == "$name $what $wanted" }
+        }
+    }
+}
+
+/// What a command of a plugin in `file` is told about a text with these keys pressed in it, and what it answers.
+priv fn done_by(file: str, path: str, text: str, keys: str, command: str, arg: str, count: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let e = Editor.new(std.bytes.of_str(text))
+    e.path = path.clone()
+    e.keys(keys)
+    // From what it says about itself, which text it gets.
+    let offers = said_by(file, "", [], PLUGIN_TIMEOUT_NS)
+    let whole: Vec<(u64, u64)> = [(0, text.len())]
+    let spans = if offers.contains("|$command|selections|") { e.selected_spans() } else if offers.contains("|$command|lines|") { e.touched_spans() } else { whole }
+    said_by(file, "run", e.input_for(command, arg, count, "\"", spans) ?? ["no input"], PLUGIN_TIMEOUT_NS)
+}
+
+test "goblin's own plugins do the same in each language" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let cases: Vec<(str, str, str, str, str, str, u64)> = [
+            ("comment", "a.c", "  a\n\n    b\n", "%", "comment", "", 1),
+            ("comment", "a.c", "  // a\n  //b\n", "%", "comment", "", 1),
+            ("comment", "a.css", "a {}\n/* b */\n", "%", "comment", "", 1),
+            ("comment", "a.txt", "é\n", "", "comment", "", 1),
+            ("increment", "a.c", "x = 41;\n", "", "increment", "", 2),
+            ("increment", "a.c", "0xff 007 -1\n", "%s\\S+<ret>", "increment", "-5", 1),
+            ("increment", "a.md", "2024-02-28\n", "", "increment", "2", 1),
+            ("reflow", "a.c", "// one two three four five\n// six\n", "%", "reflow", "12", 1),
+            ("reflow", "a.md", "- ein Wort über zwei\n\nnoch eins\n", "%", "reflow", "10", 1),
+            ("tidy", "a.txt", "b\na\nab\n", "%", "sort", "", 1),
+            ("tidy", "a.txt", "b\r\na\r\n", "%", "sort", "", 1),
+            ("tidy", "a.txt", "aé b\n", "%s\\w+<ret>", "shout", "", 1),
+            ("tidy", "a.txt", "a b\n", "%s\\w+<ret>", "surround", "<<", 1),
+            ("tidy", "a.txt", "a \nb\t \n\n", "", "trim", "", 1),
+            ("tidy", "a.txt", "a\n", "", "trim", "", 1),
+        ]
+        for name in IN_TWO { assert cases.any({ c => c.0 == name }) }
+        for (name, path, text, keys, command, arg, count) in cases {
+            let first = done_by("plugins/$name.goblish", path, text, keys, command, arg, count)
+            assert "$name $text: $first" != "$name $text: !" && !first.contains("no input") && !first.contains("the host")
+            for other in ["extensions/$name.roc", "extensions/build/$name.extension"] {
+                if std.sys.Fs.exists(other)? { assert "$other $command $text: ${done_by(other, path, text, keys, command, arg, count)}" == "$other $command $text: $first" }
+            }
+        }
+    }
+}

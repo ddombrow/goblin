@@ -39,7 +39,7 @@ test "the tests that come with Goblish's grammar" {
                 i += 2
             }
         }
-        assert n == 22
+        assert n == 24
     }
 }
 
@@ -74,14 +74,14 @@ test "what plugins can use is written down" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         // If this fails, the one at the top has to be made again. goblin writes it next to a copy of a plugin, if
         // $$GOBLIN_PLUGINS is the folder that's in.
-        let wanted = outline_from("runtime/goblish")?
+        let wanted = outline_from("runtime")?
         assert read_outline(".") == wanted && wanted.contains("expect plugin : List<Offer>") && wanted.contains("module Editor")
 
         let dir = "extensions/build/goblish-outline"
         sh("rm -rf '$dir'")
         std.sys.Fs.make_dir_all("$dir/own")?
         std.sys.Fs.make_dir_all("$dir/other")?
-        let all = Plugins { dirs: ["$dir/own", "$dir/other"], helper: built_goblin(), api: "runtime/goblish" }
+        let all = Plugins { dirs: ["$dir/own", "$dir/other"], helper: built_goblin(), api: "runtime" }
         let e = Editor.new([])
         // Not for another language, nor in another folder.
         for path in ["$dir/own/a.txt", "$dir/other/a.goblish", "$dir/none/a.goblish", "a.goblish"] { e.path = path.clone(); all.keep_outline(e) }
