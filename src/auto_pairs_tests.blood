@@ -1,0 +1,127 @@
+namespace goblin
+
+/// `text` in a file called `name` after `keys`, with the cursor at the last `|`, and where that is then, also as a `|`.
+priv fn paired_in(name: str, settings: str, text: str, keys: str) -> str {
+    let at = text.rfind("|") ?? 0
+    let e = Editor.new(std.bytes.of_str("${text[0..at]}${text[at + 1..text.len()]}"))
+    e.path = name.clone()
+    e.use_settings(read_settings(settings))
+    e.select([Range.point(at)], 0)
+    e.keys(keys)
+    let now = e.selection.main().cursor(e.store, e.root)
+    "${e.store.string(e.root, 0, now)}|${e.store.string(e.root, now, e.store.len(e.root))}"
+}
+
+test "pairs by language" {
+    assert paired_in("a.c", "", "|", "i'") == "'|'" && paired_in("a.rs", "", "|", "i'") == "'|" && paired_in("a.goblish", "", "|", "i'(") == "'(|)"
+    assert paired_in("a.html", "", "|", "i<lt>") == "<|>" && paired_in("a.tsx", "", "|", "i<lt>") == "<|" && paired_in("a.md", "", "|", "i«") == "«|»"
+    // Not an apostrophe, and the third quote isn't met by a fourth.
+    assert paired_in("a.md", "", "|", "iit's") == "it's|" && paired_in("a.py", "", "|", "i\"\"\"a") == "\"\"\"a|"
+}
+
+test "pairs in the settings" {
+    assert paired_in("a.c", "auto-pairs = false", "|", "i(") == "(|" && paired_in("a.rs", "auto-pairs = false", "(|)", "i<backspace>") == "|)"
+    assert paired_in("a.c", "auto-pairs = { \"(\" = \")\", \"„\" = \"“\" }", "|", "i(„[") == "(„[|“)"
+    let only = "[language.c]\nauto-pairs = false\n[language.rust]\nauto-pairs = { \"|\" = \"|\" }\n"
+    assert paired_in("a.c", only, "|", "i(") == "(|" && paired_in("a.go", only, "|", "i(") == "(|)" && paired_in("a.rs", only, "|", "i(") == "(|"
+    // Typed over, and taken back, also if they're several bytes.
+    assert paired_in("a.md", "", "|", "i«a»b") == "«a»b|" && paired_in("a.md", "", "é|ü", "i «<backspace>") == "é |ü"
+    for bad in ["1", "{ \"(\" = \"))\" }", "{ \"ab\" = \"c\" }", "{ \"(\" = 1 }", "{ \"ab\" = \"\" }"] {
+        assert read_settings("auto-pairs = $bad").problems.len() == 1 && read_settings("[language.c]\nauto-pairs = $bad").problems.len() == 1
+    }
+}
+
+test "pairs typed again, and undone" {
+    assert paired_in("a.c", "", "|\nx", "if(a<esc>j.") == "f(a)\nf(a|)x" || paired_in("a.c", "", "|\n\n", "if(a<esc>j.") == "f(a)\nf(a|)\n"
+    assert paired_in("a.c", "", "|", "i(a<esc>u") == "|" && paired_in("a.c", "", "|", "i()<esc>") == "()|"
+    // A macro types the same.
+    assert paired_in("a.c", "", "|\n\n", "Qi(a<esc>Qjq").starts_with("(a)\n(a")
+    // Not in a prompt.
+    assert paired_in("a.c", "", "a(b|", "gh/\\(<ret>") == "a|(b"
+}
+
+test "Enter between a pair that was just typed" {
+    assert paired_in("a.rs", "", "|", "ifn f() {<ret>if x {<ret>y(1") == "fn f() {\n    if x {\n        y(1|)\n    }\n}"
+    // It's typed over where it is, and a line of its own that's empty again goes back.
+    assert paired_in("a.rs", "", "f {\n    a\n    |}", "i}") == "f {\n    a\n}|"
+    assert paired_in("a.py", "", "|", "ix = [<ret>1,") == "x = [\n    1,|\n]"
+}
+
+/// Where the cursors are after `keys`, pressed with one at each of `places`, and the text.
+priv fn cursors_after(text: str, places: Vec<u64>, keys: str) -> str {
+    let e = Editor.new(std.bytes.of_str(text))
+    let all: Vec<Range> = []
+    for p in places { all.push(Range.point(p)) }
+    e.select(all, 0)
+    e.mode = .Insert
+    e.keys(keys)
+    let out = lossy(e.text())
+    for r in e.selection.ranges { out.push(" ${r.from()}-${r.to()}") }
+    out
+}
+
+test "pairs at several cursors next to each other" {
+    // What's after each is only known once all of it is done: the text may end there, or go on with something wider.
+    assert cursors_after("()()", [1, 3], "<backspace>") == " 0-0" && cursors_after("()()é", [1, 3], "<backspace>") == "é 0-2"
+    assert cursors_after("()é", [1, 2], ")") == "())é 2-3 3-5" && cursors_after("()", [1, 2], ")") == "()) 2-3 3-3"
+    assert cursors_after("()()", [1, 3], "<backspace>x") == "x 1-1" && cursors_after("()()é", [1, 3], "ü") == "(ü)(ü)é 3-4 7-8"
+    // With something selected after the cursor.
+    let e = Editor.new(std.bytes.of_str("(a)()é"))
+    e.select([Range.new(4, 1), Range.point(4)], 0)
+    e.mode = .Insert
+    e.keys("<backspace>")
+    for r in e.selection.ranges { assert r.to() <= e.store.len(e.root) }
+}
+
+test "blanks taken back between brackets" {
+    assert paired_in("a.c", "", "{ | }", "i<backspace>") == "{|}"
+    // Enter made both of these lines, and Backspace takes both, but not when it's only a space at the end of one.
+    assert paired_in("a.c", "", "{\n|\n}", "i<backspace>") == "{|}" && paired_in("a.c", "", "{\r\n|\r\n}", "i<backspace>") == "{|}"
+    assert paired_in("a.c", "", "{ |\n}", "i<backspace>") == "{|\n}"
+}
+
+test "which settings for pairs count" {
+    let some = "auto-pairs = { \"(\" = \")\" }\n"
+    assert paired_in("a.rs", some, "|", "i[(") == "[(|)" && paired_in("a.html", some, "|", "i<lt>") == "<|"
+    // A language's own come first, also to have them on where they're off.
+    let off = "auto-pairs = false\n[language.python]\nauto-pairs = true\n[language.c]\nauto-pairs = { \"[\" = \"]\" }\n"
+    assert paired_in("a.py", off, "|", "i(") == "(|)" && paired_in("a.c", off, "|", "i([") == "([|]" && paired_in("a.go", off, "|", "i(") == "(|"
+    assert paired_in("a.rs", "$some[language.rust]\nauto-pairs = true\n", "|", "i[") == "[|]"
+}
+
+test "quotes after a backslash" {
+    assert paired_in("a.c", "", "\"a \\|\"", "i\"") == "\"a \\\"|\"" && paired_in("a.c", "", "\"a \\| b\"", "i\"") == "\"a \\\"| b\""
+    assert paired_in("a.c", "", "\"a \\\\|\"", "i\"") == "\"a \\\\\"|"
+}
+
+test "cursors stay between characters whatever is typed" {
+    let parts = ["(", ")", "\"", " ", "\n", "é", "a", "{", "}", "\r\n", "\\"]
+    let keys = ["(", ")", "\"", "<space>", "<backspace>", "é", "}", "<ret>", "<backspace>"]
+    let seed = 7u64
+    for _ in 0..1500 {
+        let text = ""
+        let places: Vec<u64> = [0]
+        for _ in 0..8 { seed = (seed * 1103515245 + 12345) % 2147483648; text.push(parts[seed / 65536 % parts.len()]); places.push(text.len()) }
+        let e = Editor.new(std.bytes.of_str(text))
+        e.path = "a.c"
+        let ranges: Vec<Range> = []
+        let i = 0u64
+        while i + 2 < places.len() {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let how = seed / 65536 % 4
+            if how == 0 { ranges.push(Range.new(places[i], places[i + 2])) } else if how == 1 { ranges.push(Range.new(places[i + 2], places[i])) } else { ranges.push(Range.point(places[i])) }
+            i += if how < 2 { 2 } else { 1 }
+        }
+        e.select(ranges, 0)
+        e.mode = .Insert
+        let typed = ""
+        for _ in 0..4 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let k = keys[seed / 65536 % keys.len()]
+            typed.push(k)
+            e.keys(k)
+            let now = e.text()
+            for r in e.selection.ranges { for at in [r.from(), r.to()] { if at > now.len() || (at < now.len() && now[at] & 0xC0 == 0x80) { assert "$text with $typed" == "" } } }
+        }
+    }
+}

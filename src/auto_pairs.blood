@@ -1,0 +1,155 @@
+/// Brackets and quotes that come in twos while you type, after `auto_pairs.rs` in Helix: an opening one brings its closing one,
+/// which is typed over, and both go if you take the first back at once.
+namespace goblin
+
+/// An opening character and the one that closes it, which may be the same.
+@derive(Copy, Eq, Show)
+pub struct Twin { pub open: u32, pub close: u32 }
+
+/// From Helix: languages, and the characters for them, two by two. Ours are Goblish, which is like OCaml, and Emacs Lisp.
+/// JSX and TSX don't have `<`, as in Helix.
+priv const TWINS: [str; 5] = [
+    "rust : ()[]{}\"\"``",
+    "ocaml goblish scheme common-lisp emacs-lisp : ()[]{}\"\"",
+    "html xml : ()[]{}\"\"''<>",
+    "nim : ()[]{}\"\"''",
+    "markdown : ()[]{}\"\"''``‘’«»“”",
+]
+priv const TWINS_ELSE: str = "()[]{}\"\"''``"
+
+/// None if it isn't an even number of characters.
+pub fn twins_in(text: str) -> Option<Vec<Twin>> {
+    let all: Vec<u32> = []
+    for c in text.chars() { let code: u32 = c; all.push(code) }
+    if all.len() % 2 != 0 { return .None }
+    let out: Vec<Twin> = []
+    for i in 0..all.len() / 2 { out.push(Twin { open: all[i * 2], close: all[i * 2 + 1] }) }
+    .Some(out)
+}
+
+priv fn twins_of(language: str) -> Option<Vec<Twin>> {
+    for row in TWINS {
+        let (is_it, last) = (false, "")
+        for w in row.split(" ") { if w == language { is_it = true }; last = "$w" }
+        if is_it { return twins_in(last) }
+    }
+    .None
+}
+
+/// What the settings say: those that are usual for the language, or just these, which may be none.
+@derive(Eq, Show)
+pub enum Pairing { Usual, These { all: Vec<Twin> } }
+
+/// Those for the open file. What the settings say about its language comes first, and then what they say about all. In Helix
+/// turning them off for all can't be undone for one, and naming some for all does nothing where a language has its own.
+fn Editor.twins(e: Editor) -> Vec<Twin> {
+    let language = e.language()
+    let said = e.settings.auto_pairs.clone()
+    for l in e.settings.languages { if l.name == language && l.auto_pairs is .Some(x) { said = .Some(x.clone()) } }
+    if said is .Some(.These { all }) { return all.clone() }
+    twins_of(language) ?? (twins_in(TWINS_ELSE) ?? [])
+}
+
+priv fn twin_with(all: Vec<Twin>, c: u32) -> Option<Twin> { for t in all { if t.open == c || t.close == c { return .Some(t) } }; .None }
+
+priv fn Editor.code_at(e: Editor, at: u64) -> Option<u32> { if e.store.char_at(e.root, at) is .Some(c) { .Some(c.code) } else { .None } }
+priv fn Editor.code_before(e: Editor, at: u64) -> Option<u32> { if at == 0 { .None } else { e.code_at(e.store.prev_grapheme(e.root, at)) } }
+priv fn is_in_word(c: Option<u32>) -> bool { if c is .Some(x) { std.text.is_alphanumeric(std.text.Char(x)) } else { false } }
+
+/// Whether a range is no more than a cursor.
+fn Editor.is_cursor(e: Editor, r: Range) -> bool { r.to() == e.store.next_grapheme(e.root, r.from()) }
+
+/// What typing `c` does at one cursor: what to put there, or nothing to go over what's there, and how far the cursor then is
+/// from where it was. `None` if it's just a letter.
+priv fn Editor.twin_typed(e: Editor, r: Range, c: u32, all: Vec<Twin>) -> Option<(str, u64)> {
+    let at = r.cursor(e.store, e.root)
+    let (next, before) = (e.code_at(at), e.code_before(at))
+    let twin: Twin = if c == ' ' {
+        // Between two of them it's a space for each.
+        let .Some(around) = twin_with(all, next ?? 0) else { return .None }
+        if before != .Some(around.open) || next != .Some(around.close) { return .None }
+        Twin { open: c, close: c }
+    } else { twin_with(all, c) ?? return .None }
+    // In Helix a quote after a backslash is like any other.
+    if c != ' ' && twin.open == twin.close && e.is_escaped(at) { return .None }
+    // It may be there already.
+    if c == twin.close && next == .Some(c) { return .Some(("", e.store.next_grapheme(e.root, at) - at)) }
+    if c != twin.open || is_in_word(next) { return .None }
+    if twin.open == twin.close {
+        // A quote after a letter is mostly an apostrophe.
+        if is_in_word(before) { return .None }
+        // The third of three starts a longer string. Helix adds a fourth.
+        if c != ' ' && before == .Some(c) && e.code_before(e.store.prev_grapheme(e.root, at)) == .Some(c) { return .None }
+    }
+    let text = ""
+    text.push_char(std.text.Char(twin.open))
+    let over = text.len()
+    text.push_char(std.text.Char(twin.close))
+    .Some((text, over))
+}
+
+/// Whether there's a backslash before `at` that isn't itself after one.
+priv fn Editor.is_escaped(e: Editor, at: u64) -> bool {
+    let n = 0u64
+    while n < at && e.store.byte(e.root, at - n - 1) == '\\' { n += 1 }
+    n % 2 == 1
+}
+
+/// Types `text`, which is from one key, at every cursor.
+pub fn Editor.type_text(mut e: Editor, text: str) {
+    let code = if std.text.next_grapheme(text, 0) == text.len() { first_code(text) } else { 0 }
+    let all = e.twins()
+    if code == 0 || (code != ' ' && twin_with(all, code) is .None) { e.insert_text(text); return }
+    let edits: Vec<Edit> = []
+    let cursors: Vec<Option<u64>> = []
+    let (shift, any) = (0u64, false)
+    for r in e.selection.ranges {
+        let at = r.cursor(e.store, e.root)
+        if e.twin_typed(r, code, all) is .Some((put, over)) {
+            any = true
+            cursors.push(.Some(at + shift + over))
+            shift += put.len()
+            if put != "" { edits.push(Edit { from: at, to: at, text: std.bytes.of_str(put) }) }
+        } else {
+            cursors.push(.None)
+            shift += text.len()
+            edits.push(Edit { from: at, to: at, text: std.bytes.of_str(text) })
+        }
+    }
+    if !any { e.insert_text(text); return }
+    e.auto_indent = false
+    e.apply_with(edits, cursors)
+}
+
+priv fn first_code(text: str) -> u32 { for c in text.chars() { let code: u32 = c; return code }; 0 }
+
+/// Makes `edits`. The cursors go to where they're given, or else along with the text, and what's selected stays selected.
+fn Editor.apply_with(mut e: Editor, edits: Vec<Edit>, cursors: Vec<Option<u64>>) {
+    let was = e.selection.clone()
+    let moved = shifts(edits)
+    let out: Vec<Range> = []
+    for r in was.ranges { out.push(r.map(e.store, e.root, edits, moved)) }
+    // How wide the character under a cursor is, is only known once all of it is done.
+    let single: Vec<bool> = []
+    for r in was.ranges { single.push(r.is_empty() || e.is_cursor(r)) }
+    if edits.len() > 0 { e.apply(edits, .None) }
+    for i in 0..out.len() {
+        let .Some(at) = cursors[i] else { continue }
+        let end = e.store.next_grapheme(e.root, at)
+        out[i] = if single[i] { Range.new(at, end).facing(was.ranges[i]) } else if was.ranges[i].is_backward() { Range.new(out[i].anchor, at) } else { Range.new(out[i].anchor, end) }
+    }
+    e.select(out, was.primary)
+}
+
+/// What Backspace takes if the cursor is right between two that belong together, maybe with a blank on each side, or if that's
+/// an empty line between them.
+pub fn Editor.twin_deleted(e: Editor, r: Range, all: Vec<Twin>) -> Option<(u64, u64)> {
+    let at = r.cursor(e.store, e.root)
+    let .Some(next) = e.code_at(at) else { return .None }
+    let .Some(before) = e.code_before(at) else { return .None }
+    let (from, to) = (e.store.prev_grapheme(e.root, at), e.store.next_grapheme(e.root, at))
+    // Helix also takes a space and the end of its line.
+    let (left, right) = if is_space(before) && before == next { (e.code_before(from), e.code_at(to)) } else { (Option<u32>.Some(before), Option<u32>.Some(next)) }
+    let .Some(twin) = twin_with(all, left ?? 0) else { return .None }
+    if left != .Some(twin.open) || right != .Some(twin.close) { .None } else { .Some((from, to)) }
+}

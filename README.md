@@ -37,6 +37,11 @@ A new line goes in by a level after an open bracket, and after what else starts 
 its block starts. goblin goes by the lines above for this, where Helix goes by the syntax tree, so it also works in languages
 without colours, and it never lines anything up with a bracket.
 
+An opening bracket or quote brings its closing one. Typing that goes over it, a space between two brackets becomes two, and
+Backspace right after the first takes both. Which ones there are depends on the language, as in Helix: Rust has no `'`, and HTML has
+`<`. Unlike in Helix, the third quote of a `"""` doesn't bring a fourth, one after a backslash stays by itself, and
+a language's `auto-pairs` in the settings also counts where they're off for the others.
+
 Commands: `:w [FILE]`, `:q`, `:wq`, `:o FILE`, `:LINE`, `:theme`, `:recover`, and any plugin's. `!` forces.
 
 `:o` keeps the other files open, and `goblin A B` opens several. `gn` and `gp` go to the next and the one before, `ga` to
@@ -246,6 +251,7 @@ is wrong, goblin says what and uses the rest. goblin never reads settings from a
 
 ```toml
 theme = "forest"
+auto-pairs = true                                   # typing `(` brings its `)`; or only { "(" = ")" }
 continue-comments = true                            # Enter, `o` and `O` in a comment start another
 auto-completion = true                              # offer completions while you type
 path-completion = true                              # names of files among them
@@ -271,6 +277,7 @@ indent = 4                                          # or "tab"
 tab-width = 8
 auto-format = true                                  # only here
 files = ["SConstruct"]                              # besides those goblin knows
+auto-pairs = false                                  # only here
 comment-tokens = ["#", "#:"]                        # the first is what `Ctrl-c` puts in
 
 [language.python.keys.normal]                       # only in Python

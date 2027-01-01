@@ -67,6 +67,39 @@ def lit(s):
     q = "".join({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r", "$": "$$"}.get(c, c if " " <= c < "\x7f" else "\\u{%x}" % ord(c)) for c in s)
     return '"' + q + '"'
 
+# The tests for automatic pairs go over these, and put the two characters into texts with `format!`.
+PAIRS = {"DEFAULT_PAIRS": "() {} [] '' \"\" ``", "differing_pairs()": "() {} []", "matching_pairs()": "'' \"\" ``"}
+
+def argument(src, i, pair):
+    """The text that the argument at `i` makes for a pair, and where it ends. None if it's something else."""
+    m = re.compile(r'\s*&?(format!\(\s*)?(indoc!\s*\{\s*)?"((?:[^"\\]|\\.)*)"\s*(\})?', re.S).match(src, i)
+    if not m: return None, i
+    text, i = m.group(3), m.end()
+    if m.group(2): text = re.sub(r"^\\\n", "\n", text); text = dedent(text)
+    text = unescape(text)
+    if not m.group(1): return text, i
+    end = src.index(")", i)
+    known = {"LINE_END": "\n", "pair.0": pair[0], "pair.1": pair[1]}
+    given, named = [], {}
+    for a in src[i:end].replace("\n", " ").split(","):
+        a = a.strip()
+        if a: named.update({a.split(" = ")[0]: known[a.split(" = ")[1]]}) if " = " in a else given.append(known[a])
+    return text.format(*given, **named), end + 1
+
+def paired(src):
+    """The line, the pair and the case, for each in a loop over pairs."""
+    for loop in re.finditer(r"\n    for pair in ([A-Z_a-z]+(?:\(\))?) \{\n(.*?)\n    \}\n", src, re.S):
+        for m in re.finditer(r"\btest\(\(", loop.group(2)):
+            at = loop.start(2) + m.end()
+            for pair in PAIRS[loop.group(1)].split():
+                i, out = at, []
+                while len(out) < 3:
+                    text, i = argument(src, i, pair)
+                    if text is None: break
+                    out.append(text); i += re.compile(r"[\s,]*").match(src, i).end() - i
+                if len(out) == 3: yield src.count("\n", 0, at) + 1, pair, out
+                else: print(f"can't read the case at auto_pairs.rs:{src.count(chr(10), 0, at) + 1}", file=sys.stderr)
+
 print("// Generated from Helix's tests by tools/helix_tests.py. Licensed under the MPL-2.0, like them.\nnamespace goblin\n")
 for f in FILES:
     src = open(os.path.join(base, f)).read()
@@ -75,3 +108,6 @@ for f in FILES:
         why = SKIP_AT.get(name) or next((w for pat, w in SKIP if re.search(pat, keys)), None)
         if why: print(f"@skip({lit(why)})")
         print(f'test "helix {name} {lit(keys)[1:-1]}" {{ helix_case({lit(a)}, {lit(keys)}, {lit(b)}) }}')
+f = "auto_pairs.rs"
+for line, pair, (a, keys, b) in paired(open(os.path.join(base, f)).read()):
+    print(f'test "helix {f}:{line} {lit(pair)[1:-1]} {lit(keys)[1:-1]}" {{ helix_case({lit(a)}, {lit(keys)}, {lit(b)}) }}')

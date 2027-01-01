@@ -5,7 +5,8 @@ priv fn typed_in(name: str, text: str, keys: str) -> str {
     let at = text.rfind("|") ?? 0
     let e = Editor.new(std.bytes.of_str("${text[0..at]}${text[at + 1..text.len()]}"))
     e.path = name.clone()
-    e.fit_language()
+    // So that what's typed is all there is.
+    e.use_settings(read_settings("auto-pairs = false"))
     e.select([Range.point(at)], 0)
     e.keys(keys)
     lossy(e.text())
@@ -130,4 +131,16 @@ test "indentation after raw strings in Rust" {
     assert next_in("a.rs", "f(r#\"a \"b\" (\"#, {") == "    " && next_in("a.rs", "f(br##\"a \"# (\"##);") == "" && next_in("a.rs", "let a = r#\"{\"#;") == ""
     // One that goes on over more lines, a name that ends with an `r`, and a name that's only written like that.
     assert next_in("a.rs", "let a = r#\"one \" {") == "" && next_in("a.rs", "for\"{\" (") == "    " && next_in("a.rs", "r#type(") == "    "
+}
+
+test "what's selected when Enter splits brackets" {
+    let cases: Vec<(str, u64, u64, str)> = [("{} ab", 4, 1, "{\n\t\n} ab 7-3"), ("{} ab", 0, 2, "{\n\t\n} ab 0-4"), ("{}\r\n", 1, 2, "{\r\n\t\r\n}\r\n 4-6"), ("{}\r\n", 2, 1, "{\r\n\t\r\n}\r\n 6-4")]
+    for (text, from, to, after) in cases {
+        let e = Editor.new(std.bytes.of_str(text))
+        e.indent = "\t"
+        e.select([Range.new(from, to)], 0)
+        e.mode = .Insert
+        e.keys("<ret>")
+        assert "${lossy(e.text())} ${e.selection.main().anchor}-${e.selection.main().head}" == after
+    }
 }

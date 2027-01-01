@@ -132,7 +132,7 @@ test "completing paths" {
         let is_off = e.completing.wanted is .None
         std.sys.Fs.remove_tree(dir)?
         assert seen == ["one-two.txt one.txt Other sub é.md", "one-two.txt one.txt Other", "one-two.txt", "one-two.txt", ".hidden", "a b deep", "deep", "", "no", "true", "", ""]
-        assert texts == ["./one-two.txt", "./one-two.txt", "./one-two.txt", "./one-two.txt", "./.hidden", "./sub/a b", "(sub/deep"]
+        assert texts == ["./one-two.txt", "./one-two.txt", "./one-two.txt", "./one-two.txt", "./.hidden", "./sub/a b", "(sub/deep)"]
         assert is_soon && many == "./sub ./sub x/su\n" && here == "sub" && home == "sub" && is_off
     }
 }
