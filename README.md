@@ -209,7 +209,7 @@ let plugin = [Command { name = "shout", doc = "Put the selections in capitals", 
 What a command is told and can ask for is in `runtime/goblish/editor.goblish`, and `plugins/tidy.goblish` has more examples.
 To see what's wrong while you write one, and what can come next, have `goblish` on your `PATH`: goblin uses it as a
 [language server](#language-servers). It knows goblin's own modules from `goblish.api`, which goblin writes next to your
-plugin when you open or save it. `goblish check` uses that file too. `goblish lsp` takes Goblish 0.6.0.
+plugin when you open or save it. `goblish check` uses that file too. `goblish lsp` takes Goblish 0.7.0.
 
 goblin reads the file again when it has changed. If something in it is wrong, its commands are gone, and using one says what
 and in which line.

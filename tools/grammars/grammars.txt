@@ -13,7 +13,7 @@ toml             https://github.com/tree-sitter-grammars/tree-sitter-toml      6
 yaml             https://github.com/ikatyang/tree-sitter-yaml                  0e36bed171768908f331ff7dff9d956bae016efb
 markdown         https://github.com/tree-sitter-grammars/tree-sitter-markdown  f969cd3ae3f9fbd4e43205431d0ae286014c05b5  tree-sitter-markdown
 markdown_inline  https://github.com/tree-sitter-grammars/tree-sitter-markdown  f969cd3ae3f9fbd4e43205431d0ae286014c05b5  tree-sitter-markdown-inline
-goblish          https://github.com/ddombrow/goblish                         e56e6e742c8bbf7abfce26eb2ee71d45e8643cd1  editors/tree-sitter-goblish
+goblish          https://github.com/ddombrow/goblish                         aba53e977ea3eec56296e665cf943dee067ca5ad  editors/tree-sitter-goblish
 bash             https://github.com/tree-sitter/tree-sitter-bash               a06c2e4415e9bc0346c6b86d401879ffb44058f7
 html             https://github.com/tree-sitter/tree-sitter-html               73a3947324f6efddf9e17c0ea58d454843590cc0
 css              https://github.com/tree-sitter/tree-sitter-css                dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f

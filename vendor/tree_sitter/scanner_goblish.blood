@@ -270,6 +270,20 @@ priv fn gb_scan_text(mut lex: ExtLexer, src: [u8], kind: u16) -> bool {
     is_some
 }
 
+@inline
+priv fn gb_is_closing(token: u16) -> bool { token == GB_PAREN_R || token == GB_SQUARE_R || token == GB_BRACE_R }
+
+/// Whether this closes the bracket that was opened last. A `}` can also be the end of a hole.
+priv fn gb_closes_last(state: Vec<u8>, token: u16) -> bool {
+    let i = gb_count(state)
+    while i > 0 {
+        i -= 1
+        if gb_kind(state, i) == GB_A_FREE { return token != GB_SQUARE_R }
+        if gb_kind(state, i) >= GB_AN_ITEM { return token != GB_PAREN_R }
+    }
+    false
+}
+
 /// What's still missing when a definition is over.
 priv fn gb_fill_in(mut state: Vec<u8>, mut lex: ExtLexer, valid: u64) -> bool {
     if gb_has(valid, GB_ARMS) {
@@ -379,12 +393,19 @@ priv fn goblish_scan(mut state: Vec<u8>, lang: Language, ext_lex_state: u16, mut
         lex.result_symbol = GB_ARMS_IF_BAR
         return gb_push(mut state, GB_SOME_ARMS, -1)
     }
+    // Editors close a bracket as soon as it's opened, so what's missing can also be in front of one.
+    // That only goes for what it closes: anywhere else it's a mistake, and filling in for that might never end.
+    if gb_is_closing(token) && gb_closes_last(state, token) && gb_has(valid, GB_CUT_OFF) && !gb_has(valid, token) {
+        if gb_end_last(mut state, mut lex, valid) { return true }
+        lex.result_symbol = GB_CUT_OFF
+        return true
+    }
     if gb_has(valid, GB_OPEN) && is_first {
         if !(col > edge || (gb_is_in_inline_item(state) && col > 0 && !goes_on)) { return false }
         lex.result_symbol = GB_OPEN
         return gb_push(mut state, GB_A_BLOCK, col)
     }
-    if gb_has(valid, GB_ITEM) && token != GB_COMMA && token != GB_SQUARE_R && token != GB_BRACE_R {
+    if gb_has(valid, GB_ITEM) && token != GB_COMMA && !gb_is_closing(token) {
         if gb_has(valid, GB_FREE) {
             // `{ r with x = 1 }` has something free first, and `{ x = 1 }` doesn't.
             let is_field = word.1 > word.0 && gb_skip_to(mut lex, src) == '='

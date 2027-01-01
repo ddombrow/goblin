@@ -39,7 +39,7 @@ test "the tests that come with Goblish's grammar" {
                 i += 2
             }
         }
-        assert n == 22
+        assert n == 24
     }
 }
 
