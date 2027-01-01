@@ -30,7 +30,7 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
 
 - [x] **Indentation:** a new line goes in after a bracket, `:` in Python and the like, and comes back out
 - [ ] **Small things:**
-      - [ ] Automatic pairs, which Helix has on and goblin lacks, by language
+      - [x] Automatic pairs, by language
       - [ ] `gf`, which opens the file whose name the cursor is on
       - [ ] What can follow a key such as `space` or `g`, shown while it's waited for
       - [ ] The usual language server for each language, without naming it in the settings

@@ -20,7 +20,7 @@ pub enum Bound { Menu, Steps { steps: Vec<Step> } }
 pub struct Keys { priv bound: Map<str, Bound> = Map.new<str, Bound>() }
 
 /// What the settings say about a language.
-pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub auto_format: Option<bool> = .None, pub keys: Keys = Keys {} }
+pub struct Customised { pub name: str, files: Vec<str> = [], indent: str = "", tab: u64 = 0, marks: Marks = Marks {}, pub server: Option<Vec<str>> = .None, pub auto_format: Option<bool> = .None, pub auto_pairs: Option<Pairing> = .None, pub keys: Keys = Keys {} }
 
 pub struct Settings {
     /// Where they were read from.
@@ -41,6 +41,8 @@ pub struct Settings {
     pub display_signature_help_docs: bool = true
     /// Whether files are formatted when they're saved, unless it says otherwise for their language.
     pub auto_format: bool = false
+    /// Brackets and quotes that are typed in twos.
+    pub auto_pairs: Option<Pairing> = .None
     /// What was wrong. The rest is still used.
     pub problems: Vec<str> = []
 }
@@ -71,6 +73,7 @@ pub fn read_settings(text: str) -> Settings {
                 "auto-signature-help" => if x.value is .Bool { v } { s.auto_signature_help = v } else { s.problems.push("auto-signature-help: it has to be true or false") }
                 "display-signature-help-docs" => if x.value is .Bool { v } { s.display_signature_help_docs = v } else { s.problems.push("display-signature-help-docs: it has to be true or false") }
                 "auto-format" => if x.value is .Bool { v } { s.auto_format = v } else { s.problems.push("auto-format: it has to be true or false") }
+                "auto-pairs" => s.auto_pairs = read_twins("auto-pairs", x.value, mut s.problems)
                 "keys" => read_keys("keys", x.value, mut s.keys, mut s.problems)
                 "language" => if x.value is .Table { entries } {
                     for l in entries { s.languages.push(read_language(l.key, l.value, mut s.problems)) }
@@ -110,6 +113,7 @@ priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> C
                 if good && (command.len() == 0 || command[0] != "") { out.server = .Some(move command) } else { problems.push("$place.server: it has to be a language server and its arguments, such as [\"gopls\"]") }
             }
             "auto-format" => if x.value is .Bool { v } { out.auto_format = .Some(v) } else { problems.push("$place.auto-format: it has to be true or false") }
+            "auto-pairs" => out.auto_pairs = read_twins("$place.auto-pairs", x.value, mut problems)
             // Helix has both names.
             "comment-token" | "comment-tokens" => {
                 out.marks.line = []
@@ -138,6 +142,23 @@ priv fn read_language(name: str, value: toml.Value, mut problems: Vec<str>) -> C
         }
     }
     out
+}
+
+priv fn read_twins(place: str, value: toml.Value, mut problems: Vec<str>) -> Option<Pairing> {
+    let out: Vec<Twin> = []
+    match value {
+        .Bool { v } => return .Some(if v { .Usual } else { .These { all: [] } })
+        .Table { entries } => {
+            let good = true
+            for x in entries {
+                if x.value is .Str { v } && twins_in("${x.key}$v") is .Some(one) && one.len() == 1 && x.key != "" && v != "" { out.push(one[0]) } else { good = false }
+            }
+            if good { return .Some(.These { all: move out }) }
+        }
+        _ => {}
+    }
+    problems.push("$place: it has to be true, false, or a table of single characters, such as { \"(\" = \")\" }")
+    .None
 }
 
 /// A blank one would make everything a comment.

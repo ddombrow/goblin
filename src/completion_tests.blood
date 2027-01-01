@@ -75,7 +75,7 @@ test "taking an entry" {
     e.offered(["print", "Println"])
     // Letters typed since it was asked don't stay.
     e.keys("in<C-n><ret>(")
-    assert lossy(e.text()) == "x print(\n" && e.listed() == ""
+    assert lossy(e.text()) == "x print()\n" && e.listed() == ""
     e.keys("1)<esc>")
     assert lossy(e.text()) == "x print(1)\n"
     // One step to undo, and what was typed before is another.
@@ -103,11 +103,11 @@ test "an entry with . and in a macro" {
     e.offered(["print", "Println"])
     e.keys("in<tab>(<esc>")
     e.keys("Q")
-    assert lossy(e.text()) == "a print(\nb\n"
+    assert lossy(e.text()) == "a print()\nb\n"
     e.keys("j.")
-    assert lossy(e.text()) == "a print(\nb print(\n"
+    assert lossy(e.text()) == "a print()\nb print()\n"
     e.keys("uq")
-    assert lossy(e.text()) == "a print(\nb print(\n"
+    assert lossy(e.text()) == "a print()\nb print()\n"
 }
 
 test "an entry at several cursors" {

@@ -65,7 +65,7 @@ test "several ways to call something" {
     e.keys("<A-n>")
     assert e.help() == "three"
     e.keys("<A-n><A-p>")
-    assert e.help() == "three" && lossy(e.text()) == "(\n"
+    assert e.help() == "three" && lossy(e.text()) == "()\n"
     // What was chosen stays, unless the server thinks it's another or there are fewer.
     e.keys("a")
     assert e.answer_help(2, 1, ["one", "two", "three"]) && e.help() == "three"

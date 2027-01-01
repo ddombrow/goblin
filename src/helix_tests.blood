@@ -199,3 +199,315 @@ test "helix commands/insert.rs:515 :lang go<ret>o" { helix_case("package main\n\
 test "helix commands/insert.rs:540 :lang rust<ret>O" { helix_case("// a commen#[t|]#", ":lang rust<ret>O", "// #[\n|]#\n// a comment\n") }
 test "helix commands/insert.rs:563 :lang rust<ret>O" { helix_case("fn main() { }\n// yeetus deletus#[\n|]#\n", ":lang rust<ret>O", "fn main() { }\n// #[\n|]#\n// yeetus deletus\n") }
 test "helix commands/insert.rs:601 :lang rust<ret>o<esc>" { helix_case("if true #[|{]#\n}\n", ":lang rust<ret>o<esc>", "if true {\n#[\n|]#}\n") }
+test "helix auto_pairs.rs:18 () i(" { helix_case("#[\n|]#", "i(", "(#[|)]#") }
+test "helix auto_pairs.rs:18 {} i{" { helix_case("#[\n|]#", "i{", "{#[|}]#") }
+test "helix auto_pairs.rs:18 [] i[" { helix_case("#[\n|]#", "i[", "[#[|]]#") }
+test "helix auto_pairs.rs:18 '' i'" { helix_case("#[\n|]#", "i'", "'#[|']#") }
+test "helix auto_pairs.rs:18 \"\" i\"" { helix_case("#[\n|]#", "i\"", "\"#[|\"]#") }
+test "helix auto_pairs.rs:18 `` i`" { helix_case("#[\n|]#", "i`", "`#[|`]#") }
+test "helix auto_pairs.rs:32 () i " { helix_case("(#[|)]#", "i ", "( #[| ]#)") }
+test "helix auto_pairs.rs:32 {} i " { helix_case("{#[|}]#", "i ", "{ #[| ]#}") }
+test "helix auto_pairs.rs:32 [] i " { helix_case("[#[|]]#", "i ", "[ #[| ]#]") }
+test "helix auto_pairs.rs:32 '' i " { helix_case("'#[|']#", "i ", "' #[| ]#'") }
+test "helix auto_pairs.rs:32 \"\" i " { helix_case("\"#[|\"]#", "i ", "\" #[| ]#\"") }
+test "helix auto_pairs.rs:32 `` i " { helix_case("`#[|`]#", "i ", "` #[| ]#`") }
+test "helix auto_pairs.rs:46 () i " { helix_case("(#[|)]#\n(#(|()#))\n((#(|)))#\nfoo#(|\n)#\n", "i ", "( #[| ]#)\n( #(|()#))\n(( #(| )))#\nfoo #(|\n)#\n") }
+test "helix auto_pairs.rs:46 {} i " { helix_case("{#[|}]#\n{#(|{)#}}\n{{#(|}})#\nfoo#(|\n)#\n", "i ", "{ #[| ]#}\n{ #(|{)#}}\n{{ #(| }})#\nfoo #(|\n)#\n") }
+test "helix auto_pairs.rs:46 [] i " { helix_case("[#[|]]#\n[#(|[)#]]\n[[#(|]])#\nfoo#(|\n)#\n", "i ", "[ #[| ]#]\n[ #(|[)#]]\n[[ #(| ]])#\nfoo #(|\n)#\n") }
+test "helix auto_pairs.rs:78 () a " { helix_case("#[|(]#)\n#(|()#())\n#(|(()#))\n#(|foo)#\n", "a ", "#[(  |]#)\n#(( (|)#))\n#(((  |)#))\n#(foo \n|)#\n") }
+test "helix auto_pairs.rs:78 {} a " { helix_case("#[|{]#}\n#(|{)#{}}\n#(|{{)#}}\n#(|foo)#\n", "a ", "#[{  |]#}\n#({ {|)#}}\n#({{  |)#}}\n#(foo \n|)#\n") }
+test "helix auto_pairs.rs:78 [] a " { helix_case("#[|[]#]\n#(|[)#[]]\n#(|[[)#]]\n#(|foo)#\n", "a ", "#[[  |]#]\n#([ [|)#]]\n#([[  |)#]]\n#(foo \n|)#\n") }
+test "helix auto_pairs.rs:112 () i " { helix_case("( #[|)]#", "i ", "(  #[|)]#") }
+test "helix auto_pairs.rs:112 {} i " { helix_case("{ #[|}]#", "i ", "{  #[|}]#") }
+test "helix auto_pairs.rs:112 [] i " { helix_case("[ #[|]]#", "i ", "[  #[|]]#") }
+test "helix auto_pairs.rs:112 '' i " { helix_case("' #[|']#", "i ", "'  #[|']#") }
+test "helix auto_pairs.rs:112 \"\" i " { helix_case("\" #[|\"]#", "i ", "\"  #[|\"]#") }
+test "helix auto_pairs.rs:112 `` i " { helix_case("` #[|`]#", "i ", "`  #[|`]#") }
+test "helix auto_pairs.rs:128 () i " { helix_case("(#[|(]#", "i ", "( #[|(]#") }
+test "helix auto_pairs.rs:128 {} i " { helix_case("{#[|{]#", "i ", "{ #[|{]#") }
+test "helix auto_pairs.rs:128 [] i " { helix_case("[#[|[]#", "i ", "[ #[|[]#") }
+test "helix auto_pairs.rs:182 () i(" { helix_case("foo#[\n|]#", "i(", "foo(#[|)]#\n") }
+test "helix auto_pairs.rs:182 {} i{" { helix_case("foo#[\n|]#", "i{", "foo{#[|}]#\n") }
+test "helix auto_pairs.rs:182 [] i[" { helix_case("foo#[\n|]#", "i[", "foo[#[|]]#\n") }
+test "helix auto_pairs.rs:192 '' i'" { helix_case("foo#[\n|]#", "i'", "foo'#[|\n]#") }
+test "helix auto_pairs.rs:192 \"\" i\"" { helix_case("foo#[\n|]#", "i\"", "foo\"#[|\n]#") }
+test "helix auto_pairs.rs:192 `` i`" { helix_case("foo#[\n|]#", "i`", "foo`#[|\n]#") }
+test "helix auto_pairs.rs:207 () i(" { helix_case("#[f|]#oo\n", "i(", "(#[|f]#oo\n") }
+test "helix auto_pairs.rs:207 {} i{" { helix_case("#[f|]#oo\n", "i{", "{#[|f]#oo\n") }
+test "helix auto_pairs.rs:207 [] i[" { helix_case("#[f|]#oo\n", "i[", "[#[|f]#oo\n") }
+test "helix auto_pairs.rs:207 '' i'" { helix_case("#[f|]#oo\n", "i'", "'#[|f]#oo\n") }
+test "helix auto_pairs.rs:207 \"\" i\"" { helix_case("#[f|]#oo\n", "i\"", "\"#[|f]#oo\n") }
+test "helix auto_pairs.rs:207 `` i`" { helix_case("#[f|]#oo\n", "i`", "`#[|f]#oo\n") }
+test "helix auto_pairs.rs:222 () i(" { helix_case("#[foo|]#\n", "i(", "(#[|foo]#\n") }
+test "helix auto_pairs.rs:222 {} i{" { helix_case("#[foo|]#\n", "i{", "{#[|foo]#\n") }
+test "helix auto_pairs.rs:222 [] i[" { helix_case("#[foo|]#\n", "i[", "[#[|foo]#\n") }
+test "helix auto_pairs.rs:222 '' i'" { helix_case("#[foo|]#\n", "i'", "'#[|foo]#\n") }
+test "helix auto_pairs.rs:222 \"\" i\"" { helix_case("#[foo|]#\n", "i\"", "\"#[|foo]#\n") }
+test "helix auto_pairs.rs:222 `` i`" { helix_case("#[foo|]#\n", "i`", "`#[|foo]#\n") }
+test "helix auto_pairs.rs:237 () i(" { helix_case("foo#[ wor|]#\n", "i(", "foo(#[|) wor]#\n") }
+test "helix auto_pairs.rs:237 {} i{" { helix_case("foo#[ wor|]#\n", "i{", "foo{#[|} wor]#\n") }
+test "helix auto_pairs.rs:237 [] i[" { helix_case("foo#[ wor|]#\n", "i[", "foo[#[|] wor]#\n") }
+test "helix auto_pairs.rs:252 () i)" { helix_case("foo(#[|) wor]#\n", "i)", "foo()#[| wor]#\n") }
+test "helix auto_pairs.rs:252 {} i}" { helix_case("foo{#[|} wor]#\n", "i}", "foo{}#[| wor]#\n") }
+test "helix auto_pairs.rs:252 [] i]" { helix_case("foo[#[|] wor]#\n", "i]", "foo[]#[| wor]#\n") }
+test "helix auto_pairs.rs:267 () i(" { helix_case("\n#[\n|]#", "i(", "\n(#[|)]#\n") }
+test "helix auto_pairs.rs:267 {} i{" { helix_case("\n#[\n|]#", "i{", "\n{#[|}]#\n") }
+test "helix auto_pairs.rs:267 [] i[" { helix_case("\n#[\n|]#", "i[", "\n[#[|]]#\n") }
+test "helix auto_pairs.rs:267 '' i'" { helix_case("\n#[\n|]#", "i'", "\n'#[|']#\n") }
+test "helix auto_pairs.rs:267 \"\" i\"" { helix_case("\n#[\n|]#", "i\"", "\n\"#[|\"]#\n") }
+test "helix auto_pairs.rs:267 `` i`" { helix_case("\n#[\n|]#", "i`", "\n`#[|`]#\n") }
+test "helix auto_pairs.rs:311 () i(" { helix_case("#[\n|]##(\n|)##(\n|)#", "i(", "(#[|)]#\n(#(|))#\n(#(|))#\n") }
+test "helix auto_pairs.rs:311 {} i{" { helix_case("#[\n|]##(\n|)##(\n|)#", "i{", "{#[|}]#\n{#(|})#\n{#(|})#\n") }
+test "helix auto_pairs.rs:311 [] i[" { helix_case("#[\n|]##(\n|)##(\n|)#", "i[", "[#[|]]#\n[#(|])#\n[#(|])#\n") }
+test "helix auto_pairs.rs:311 '' i'" { helix_case("#[\n|]##(\n|)##(\n|)#", "i'", "'#[|']#\n'#(|')#\n'#(|')#\n") }
+test "helix auto_pairs.rs:311 \"\" i\"" { helix_case("#[\n|]##(\n|)##(\n|)#", "i\"", "\"#[|\"]#\n\"#(|\")#\n\"#(|\")#\n") }
+test "helix auto_pairs.rs:311 `` i`" { helix_case("#[\n|]##(\n|)##(\n|)#", "i`", "`#[|`]#\n`#(|`)#\n`#(|`)#\n") }
+test "helix auto_pairs.rs:331 () i)" { helix_case("hello #[\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}|]# goodbye\n", "i)", "hello )#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:331 {} i}" { helix_case("hello #[\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}|]# goodbye\n", "i}", "hello }#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:331 [] i]" { helix_case("hello #[\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}|]# goodbye\n", "i]", "hello ]#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:372 () i)" { helix_case("(#[)|]#\n", "i)", "()#[|\n]#") }
+test "helix auto_pairs.rs:372 {} i}" { helix_case("{#[}|]#\n", "i}", "{}#[|\n]#") }
+test "helix auto_pairs.rs:372 [] i]" { helix_case("[#[]|]#\n", "i]", "[]#[|\n]#") }
+test "helix auto_pairs.rs:372 '' i'" { helix_case("'#['|]#\n", "i'", "''#[|\n]#") }
+test "helix auto_pairs.rs:372 \"\" i\"" { helix_case("\"#[\"|]#\n", "i\"", "\"\"#[|\n]#") }
+test "helix auto_pairs.rs:372 `` i`" { helix_case("`#[`|]#\n", "i`", "``#[|\n]#") }
+test "helix auto_pairs.rs:397 () i)" { helix_case("(#[)|]#\n(#()|)#\n(#()|)#\n", "i)", "()#[|\n]#()#(|\n)#()#(|\n)#") }
+test "helix auto_pairs.rs:397 {} i}" { helix_case("{#[}|]#\n{#(}|)#\n{#(}|)#\n", "i}", "{}#[|\n]#{}#(|\n)#{}#(|\n)#") }
+test "helix auto_pairs.rs:397 [] i]" { helix_case("[#[]|]#\n[#(]|)#\n[#(]|)#\n", "i]", "[]#[|\n]#[]#(|\n)#[]#(|\n)#") }
+test "helix auto_pairs.rs:397 '' i'" { helix_case("'#['|]#\n'#('|)#\n'#('|)#\n", "i'", "''#[|\n]#''#(|\n)#''#(|\n)#") }
+test "helix auto_pairs.rs:397 \"\" i\"" { helix_case("\"#[\"|]#\n\"#(\"|)#\n\"#(\"|)#\n", "i\"", "\"\"#[|\n]#\"\"#(|\n)#\"\"#(|\n)#") }
+test "helix auto_pairs.rs:397 `` i`" { helix_case("`#[`|]#\n`#(`|)#\n`#(`|)#\n", "i`", "``#[|\n]#``#(|\n)#``#(|\n)#") }
+test "helix auto_pairs.rs:422 () i(" { helix_case("(#[)|]#\n", "i(", "((#[|)]#)\n") }
+test "helix auto_pairs.rs:422 {} i{" { helix_case("{#[}|]#\n", "i{", "{{#[|}]#}\n") }
+test "helix auto_pairs.rs:422 [] i[" { helix_case("[#[]|]#\n", "i[", "[[#[|]]#]\n") }
+test "helix auto_pairs.rs:480 () a(" { helix_case("#[\n|]#", "a(", "#[\n()|]#\n") }
+test "helix auto_pairs.rs:480 {} a{" { helix_case("#[\n|]#", "a{", "#[\n{}|]#\n") }
+test "helix auto_pairs.rs:480 [] a[" { helix_case("#[\n|]#", "a[", "#[\n[]|]#\n") }
+test "helix auto_pairs.rs:480 '' a'" { helix_case("#[\n|]#", "a'", "#[\n''|]#\n") }
+test "helix auto_pairs.rs:480 \"\" a\"" { helix_case("#[\n|]#", "a\"", "#[\n\"\"|]#\n") }
+test "helix auto_pairs.rs:480 `` a`" { helix_case("#[\n|]#", "a`", "#[\n``|]#\n") }
+test "helix auto_pairs.rs:500 () a(" { helix_case("#[ |]#\n#( |)#\n#( |)#\n", "a(", "#[ ()|]#\n#( ()|)#\n#( ()|)#\n") }
+test "helix auto_pairs.rs:500 {} a{" { helix_case("#[ |]#\n#( |)#\n#( |)#\n", "a{", "#[ {}|]#\n#( {}|)#\n#( {}|)#\n") }
+test "helix auto_pairs.rs:500 [] a[" { helix_case("#[ |]#\n#( |)#\n#( |)#\n", "a[", "#[ []|]#\n#( []|)#\n#( []|)#\n") }
+test "helix auto_pairs.rs:500 '' a'" { helix_case("#[ |]#\n#( |)#\n#( |)#\n", "a'", "#[ ''|]#\n#( ''|)#\n#( ''|)#\n") }
+test "helix auto_pairs.rs:500 \"\" a\"" { helix_case("#[ |]#\n#( |)#\n#( |)#\n", "a\"", "#[ \"\"|]#\n#( \"\"|)#\n#( \"\"|)#\n") }
+test "helix auto_pairs.rs:500 `` a`" { helix_case("#[ |]#\n#( |)#\n#( |)#\n", "a`", "#[ ``|]#\n#( ``|)#\n#( ``|)#\n") }
+test "helix auto_pairs.rs:520 () a)" { helix_case("#[(|]#)\n", "a)", "#[()\n|]#") }
+test "helix auto_pairs.rs:520 {} a}" { helix_case("#[{|]#}\n", "a}", "#[{}\n|]#") }
+test "helix auto_pairs.rs:520 [] a]" { helix_case("#[[|]#]\n", "a]", "#[[]\n|]#") }
+test "helix auto_pairs.rs:520 '' a'" { helix_case("#['|]#'\n", "a'", "#[''\n|]#") }
+test "helix auto_pairs.rs:520 \"\" a\"" { helix_case("#[\"|]#\"\n", "a\"", "#[\"\"\n|]#") }
+test "helix auto_pairs.rs:520 `` a`" { helix_case("#[`|]#`\n", "a`", "#[``\n|]#") }
+test "helix auto_pairs.rs:545 () a)" { helix_case("#[(|]#)\n#((|)#)\n#((|)#)\n", "a)", "#[()\n|]##(()\n|)##(()\n|)#") }
+test "helix auto_pairs.rs:545 {} a}" { helix_case("#[{|]#}\n#({|)#}\n#({|)#}\n", "a}", "#[{}\n|]##({}\n|)##({}\n|)#") }
+test "helix auto_pairs.rs:545 [] a]" { helix_case("#[[|]#]\n#([|)#]\n#([|)#]\n", "a]", "#[[]\n|]##([]\n|)##([]\n|)#") }
+test "helix auto_pairs.rs:545 '' a'" { helix_case("#['|]#'\n#('|)#'\n#('|)#'\n", "a'", "#[''\n|]##(''\n|)##(''\n|)#") }
+test "helix auto_pairs.rs:545 \"\" a\"" { helix_case("#[\"|]#\"\n#(\"|)#\"\n#(\"|)#\"\n", "a\"", "#[\"\"\n|]##(\"\"\n|)##(\"\"\n|)#") }
+test "helix auto_pairs.rs:545 `` a`" { helix_case("#[`|]#`\n#(`|)#`\n#(`|)#`\n", "a`", "#[``\n|]##(``\n|)##(``\n|)#") }
+test "helix auto_pairs.rs:570 () a(" { helix_case("fo#[o|]#\n", "a(", "fo#[o()|]#\n") }
+test "helix auto_pairs.rs:570 {} a{" { helix_case("fo#[o|]#\n", "a{", "fo#[o{}|]#\n") }
+test "helix auto_pairs.rs:570 [] a[" { helix_case("fo#[o|]#\n", "a[", "fo#[o[]|]#\n") }
+test "helix auto_pairs.rs:590 () a)" { helix_case("#[wo|]#rd\n", "a)", "#[wo)r|]#d\n") }
+test "helix auto_pairs.rs:590 {} a}" { helix_case("#[wo|]#rd\n", "a}", "#[wo}r|]#d\n") }
+test "helix auto_pairs.rs:590 [] a]" { helix_case("#[wo|]#rd\n", "a]", "#[wo]r|]#d\n") }
+test "helix auto_pairs.rs:605 () a(" { helix_case("fo#[o|]#\nfo#(o|)#\nfo#(o|)#\n", "a(", "fo#[o()|]#\nfo#(o()|)#\nfo#(o()|)#\n") }
+test "helix auto_pairs.rs:605 {} a{" { helix_case("fo#[o|]#\nfo#(o|)#\nfo#(o|)#\n", "a{", "fo#[o{}|]#\nfo#(o{}|)#\nfo#(o{}|)#\n") }
+test "helix auto_pairs.rs:605 [] a[" { helix_case("fo#[o|]#\nfo#(o|)#\nfo#(o|)#\n", "a[", "fo#[o[]|]#\nfo#(o[]|)#\nfo#(o[]|)#\n") }
+test "helix auto_pairs.rs:625 () a(" { helix_case("f#[oo(|]#)\n", "a(", "f#[oo(()|]#)\n") }
+test "helix auto_pairs.rs:625 {} a{" { helix_case("f#[oo{|]#}\n", "a{", "f#[oo{{}|]#}\n") }
+test "helix auto_pairs.rs:625 [] a[" { helix_case("f#[oo[|]#]\n", "a[", "f#[oo[[]|]#]\n") }
+test "helix auto_pairs.rs:683 () i<backspace>" { helix_case("(#[|)]#\n", "i<backspace>", "#[|\n]#") }
+test "helix auto_pairs.rs:683 {} i<backspace>" { helix_case("{#[|}]#\n", "i<backspace>", "#[|\n]#") }
+test "helix auto_pairs.rs:683 [] i<backspace>" { helix_case("[#[|]]#\n", "i<backspace>", "#[|\n]#") }
+test "helix auto_pairs.rs:683 '' i<backspace>" { helix_case("'#[|']#\n", "i<backspace>", "#[|\n]#") }
+test "helix auto_pairs.rs:683 \"\" i<backspace>" { helix_case("\"#[|\"]#\n", "i<backspace>", "#[|\n]#") }
+test "helix auto_pairs.rs:683 `` i<backspace>" { helix_case("`#[|`]#\n", "i<backspace>", "#[|\n]#") }
+test "helix auto_pairs.rs:698 () i<backspace>" { helix_case("(#[|)]#\n(#(|))#\n(#(|))#\n", "i<backspace>", "#[|\n]#\n#(|\n)#\n#(|\n)#\n") }
+test "helix auto_pairs.rs:698 {} i<backspace>" { helix_case("{#[|}]#\n{#(|})#\n{#(|})#\n", "i<backspace>", "#[|\n]#\n#(|\n)#\n#(|\n)#\n") }
+test "helix auto_pairs.rs:698 [] i<backspace>" { helix_case("[#[|]]#\n[#(|])#\n[#(|])#\n", "i<backspace>", "#[|\n]#\n#(|\n)#\n#(|\n)#\n") }
+test "helix auto_pairs.rs:698 '' i<backspace>" { helix_case("'#[|']#\n'#(|')#\n'#(|')#\n", "i<backspace>", "#[|\n]#\n#(|\n)#\n#(|\n)#\n") }
+test "helix auto_pairs.rs:698 \"\" i<backspace>" { helix_case("\"#[|\"]#\n\"#(|\")#\n\"#(|\")#\n", "i<backspace>", "#[|\n]#\n#(|\n)#\n#(|\n)#\n") }
+test "helix auto_pairs.rs:698 `` i<backspace>" { helix_case("`#[|`]#\n`#(|`)#\n`#(|`)#\n", "i<backspace>", "#[|\n]#\n#(|\n)#\n#(|\n)#\n") }
+test "helix auto_pairs.rs:724 () i<backspace>" { helix_case("( #[| ]#)", "i<backspace>", "(#[|)]#") }
+test "helix auto_pairs.rs:724 {} i<backspace>" { helix_case("{ #[| ]#}", "i<backspace>", "{#[|}]#") }
+test "helix auto_pairs.rs:724 [] i<backspace>" { helix_case("[ #[| ]#]", "i<backspace>", "[#[|]]#") }
+test "helix auto_pairs.rs:724 '' i<backspace>" { helix_case("' #[| ]#'", "i<backspace>", "'#[|']#") }
+test "helix auto_pairs.rs:724 \"\" i<backspace>" { helix_case("\" #[| ]#\"", "i<backspace>", "\"#[|\"]#") }
+test "helix auto_pairs.rs:724 `` i<backspace>" { helix_case("` #[| ]#`", "i<backspace>", "`#[|`]#") }
+test "helix auto_pairs.rs:738 () i<backspace>" { helix_case("foo( #[| ]#)", "i<backspace>", "foo(#[|)]#") }
+test "helix auto_pairs.rs:738 {} i<backspace>" { helix_case("foo{ #[| ]#}", "i<backspace>", "foo{#[|}]#") }
+test "helix auto_pairs.rs:738 [] i<backspace>" { helix_case("foo[ #[| ]#]", "i<backspace>", "foo[#[|]]#") }
+test "helix auto_pairs.rs:738 '' i<backspace>" { helix_case("foo' #[| ]#'", "i<backspace>", "foo'#[|']#") }
+test "helix auto_pairs.rs:738 \"\" i<backspace>" { helix_case("foo\" #[| ]#\"", "i<backspace>", "foo\"#[|\"]#") }
+test "helix auto_pairs.rs:738 `` i<backspace>" { helix_case("foo` #[| ]#`", "i<backspace>", "foo`#[|`]#") }
+test "helix auto_pairs.rs:752 () i<backspace>" { helix_case("( #[| ]#)\n( #(|()#))\n(( #(| )))#\nfoo #(|\n)#\n", "i<backspace>", "(#[|)]#\n(#(|()#))\n((#(|)))#\nfoo#(|\n)#\n") }
+test "helix auto_pairs.rs:752 {} i<backspace>" { helix_case("{ #[| ]#}\n{ #(|{)#}}\n{{ #(| }})#\nfoo #(|\n)#\n", "i<backspace>", "{#[|}]#\n{#(|{)#}}\n{{#(|}})#\nfoo#(|\n)#\n") }
+test "helix auto_pairs.rs:752 [] i<backspace>" { helix_case("[ #[| ]#]\n[ #(|[)#]]\n[[ #(| ]])#\nfoo #(|\n)#\n", "i<backspace>", "[#[|]]#\n[#(|[)#]]\n[[#(|]])#\nfoo#(|\n)#\n") }
+test "helix auto_pairs.rs:752 '' i<backspace>" { helix_case("' #[| ]#'\n' #(|')#''\n'' #(| '')#\nfoo #(|\n)#\n", "i<backspace>", "'#[|']#\n'#(|')#''\n''#(|'')#\nfoo#(|\n)#\n") }
+test "helix auto_pairs.rs:752 \"\" i<backspace>" { helix_case("\" #[| ]#\"\n\" #(|\")#\"\"\n\"\" #(| \"\")#\nfoo #(|\n)#\n", "i<backspace>", "\"#[|\"]#\n\"#(|\")#\"\"\n\"\"#(|\"\")#\nfoo#(|\n)#\n") }
+test "helix auto_pairs.rs:752 `` i<backspace>" { helix_case("` #[| ]#`\n` #(|`)#``\n`` #(| ``)#\nfoo #(|\n)#\n", "i<backspace>", "`#[|`]#\n`#(|`)#``\n``#(|``)#\nfoo#(|\n)#\n") }
+test "helix auto_pairs.rs:784 () a<backspace>" { helix_case("#[( |]# )\n#(( |)#())\n#((( |)# ))\n#(foo |)#\n", "a<backspace>", "#[()|]#\n#(((|)#))\n#((()|)#)\n#(foo\n|)#\n") }
+test "helix auto_pairs.rs:784 {} a<backspace>" { helix_case("#[{ |]# }\n#({ |)#{}}\n#({{ |)# }}\n#(foo |)#\n", "a<backspace>", "#[{}|]#\n#({{|)#}}\n#({{}|)#}\n#(foo\n|)#\n") }
+test "helix auto_pairs.rs:784 [] a<backspace>" { helix_case("#[[ |]# ]\n#([ |)#[]]\n#([[ |)# ]]\n#(foo |)#\n", "a<backspace>", "#[[]|]#\n#([[|)#]]\n#([[]|)#]\n#(foo\n|)#\n") }
+test "helix auto_pairs.rs:784 '' a<backspace>" { helix_case("#[' |]# '\n#(' |)#'''\n#('' |)# ''\n#(foo |)#\n", "a<backspace>", "#[''|]#\n#(''|)#''\n#('''|)#'\n#(foo\n|)#\n") }
+test "helix auto_pairs.rs:784 \"\" a<backspace>" { helix_case("#[\" |]# \"\n#(\" |)#\"\"\"\n#(\"\" |)# \"\"\n#(foo |)#\n", "a<backspace>", "#[\"\"|]#\n#(\"\"|)#\"\"\n#(\"\"\"|)#\"\n#(foo\n|)#\n") }
+test "helix auto_pairs.rs:784 `` a<backspace>" { helix_case("#[` |]# `\n#(` |)#```\n#(`` |)# ``\n#(foo |)#\n", "a<backspace>", "#[``|]#\n#(``|)#``\n#(```|)#`\n#(foo\n|)#\n") }
+test "helix auto_pairs.rs:816 () i<backspace>" { helix_case("(  #[|)]#", "i<backspace>", "( #[|)]#") }
+test "helix auto_pairs.rs:816 {} i<backspace>" { helix_case("{  #[|}]#", "i<backspace>", "{ #[|}]#") }
+test "helix auto_pairs.rs:816 [] i<backspace>" { helix_case("[  #[|]]#", "i<backspace>", "[ #[|]]#") }
+test "helix auto_pairs.rs:816 '' i<backspace>" { helix_case("'  #[|']#", "i<backspace>", "' #[|']#") }
+test "helix auto_pairs.rs:816 \"\" i<backspace>" { helix_case("\"  #[|\"]#", "i<backspace>", "\" #[|\"]#") }
+test "helix auto_pairs.rs:816 `` i<backspace>" { helix_case("`  #[|`]#", "i<backspace>", "` #[|`]#") }
+test "helix auto_pairs.rs:830 () i<backspace>" { helix_case("( #[|(]#", "i<backspace>", "(#[|(]#") }
+test "helix auto_pairs.rs:830 {} i<backspace>" { helix_case("{ #[|{]#", "i<backspace>", "{#[|{]#") }
+test "helix auto_pairs.rs:830 [] i<backspace>" { helix_case("[ #[|[]#", "i<backspace>", "[#[|[]#") }
+test "helix auto_pairs.rs:873 () i<backspace>" { helix_case("foo(#[|)]#", "i<backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:873 {} i<backspace>" { helix_case("foo{#[|}]#", "i<backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:873 [] i<backspace>" { helix_case("foo[#[|]]#", "i<backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:873 '' i<backspace>" { helix_case("foo'#[|']#", "i<backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:873 \"\" i<backspace>" { helix_case("foo\"#[|\"]#", "i<backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:873 `` i<backspace>" { helix_case("foo`#[|`]#", "i<backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:887 () ofoo(<backspace>" { helix_case("#[\n|]#\n", "ofoo(<backspace>", "\nfoo#[\n|]#\n") }
+test "helix auto_pairs.rs:887 {} ofoo{<backspace>" { helix_case("#[\n|]#\n", "ofoo{<backspace>", "\nfoo#[\n|]#\n") }
+test "helix auto_pairs.rs:887 [] ofoo[<backspace>" { helix_case("#[\n|]#\n", "ofoo[<backspace>", "\nfoo#[\n|]#\n") }
+test "helix auto_pairs.rs:901 () i(<space><backspace><backspace>" { helix_case("foo#[\n|]#", "i(<space><backspace><backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:901 {} i{<space><backspace><backspace>" { helix_case("foo#[\n|]#", "i{<space><backspace><backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:901 [] i[<space><backspace><backspace>" { helix_case("foo#[\n|]#", "i[<space><backspace><backspace>", "foo#[|\n]#") }
+test "helix auto_pairs.rs:915 () i(<space><backspace><backspace>" { helix_case("through a day#[\n|]#\nin and out of weeks#(\n|)#\nover a year#(\n|)#\n", "i(<space><backspace><backspace>", "through a day#[|\n]#\nin and out of weeks#(|\n)#\nover a year#(|\n)#\n") }
+test "helix auto_pairs.rs:915 {} i{<space><backspace><backspace>" { helix_case("through a day#[\n|]#\nin and out of weeks#(\n|)#\nover a year#(\n|)#\n", "i{<space><backspace><backspace>", "through a day#[|\n]#\nin and out of weeks#(|\n)#\nover a year#(|\n)#\n") }
+test "helix auto_pairs.rs:915 [] i[<space><backspace><backspace>" { helix_case("through a day#[\n|]#\nin and out of weeks#(\n|)#\nover a year#(\n|)#\n", "i[<space><backspace><backspace>", "through a day#[|\n]#\nin and out of weeks#(|\n)#\nover a year#(|\n)#\n") }
+test "helix auto_pairs.rs:937 () a(<space><backspace><backspace>" { helix_case("fo#[o|]#", "a(<space><backspace><backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:937 {} a{<space><backspace><backspace>" { helix_case("fo#[o|]#", "a{<space><backspace><backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:937 [] a[<space><backspace><backspace>" { helix_case("fo#[o|]#", "a[<space><backspace><backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:951 () a(<space><backspace><backspace>" { helix_case("#[through a day|]#\n#(in and out of weeks|)#\n#(over a year|)#\n", "a(<space><backspace><backspace>", "#[through a day\n|]#\n#(in and out of weeks\n|)#\n#(over a year\n|)#\n") }
+test "helix auto_pairs.rs:951 {} a{<space><backspace><backspace>" { helix_case("#[through a day|]#\n#(in and out of weeks|)#\n#(over a year|)#\n", "a{<space><backspace><backspace>", "#[through a day\n|]#\n#(in and out of weeks\n|)#\n#(over a year\n|)#\n") }
+test "helix auto_pairs.rs:951 [] a[<space><backspace><backspace>" { helix_case("#[through a day|]#\n#(in and out of weeks|)#\n#(over a year|)#\n", "a[<space><backspace><backspace>", "#[through a day\n|]#\n#(in and out of weeks\n|)#\n#(over a year\n|)#\n") }
+test "helix auto_pairs.rs:974 () i<backspace>" { helix_case("(#[|f]#oo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:974 {} i<backspace>" { helix_case("{#[|f]#oo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:974 [] i<backspace>" { helix_case("[#[|f]#oo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:974 '' i<backspace>" { helix_case("'#[|f]#oo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:974 \"\" i<backspace>" { helix_case("\"#[|f]#oo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:974 `` i<backspace>" { helix_case("`#[|f]#oo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:982 () i<backspace>" { helix_case("()#[|f]#oo\n", "i<backspace>", "(#[|f]#oo\n") }
+test "helix auto_pairs.rs:982 {} i<backspace>" { helix_case("{}#[|f]#oo\n", "i<backspace>", "{#[|f]#oo\n") }
+test "helix auto_pairs.rs:982 [] i<backspace>" { helix_case("[]#[|f]#oo\n", "i<backspace>", "[#[|f]#oo\n") }
+test "helix auto_pairs.rs:982 '' i<backspace>" { helix_case("''#[|f]#oo\n", "i<backspace>", "'#[|f]#oo\n") }
+test "helix auto_pairs.rs:982 \"\" i<backspace>" { helix_case("\"\"#[|f]#oo\n", "i<backspace>", "\"#[|f]#oo\n") }
+test "helix auto_pairs.rs:982 `` i<backspace>" { helix_case("``#[|f]#oo\n", "i<backspace>", "`#[|f]#oo\n") }
+test "helix auto_pairs.rs:990 () i<backspace>" { helix_case("(#[|)]#foo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:990 {} i<backspace>" { helix_case("{#[|}]#foo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:990 [] i<backspace>" { helix_case("[#[|]]#foo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:990 '' i<backspace>" { helix_case("'#[|']#foo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:990 \"\" i<backspace>" { helix_case("\"#[|\"]#foo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:990 `` i<backspace>" { helix_case("`#[|`]#foo\n", "i<backspace>", "#[|f]#oo\n") }
+test "helix auto_pairs.rs:1005 () i<backspace>" { helix_case("(#[|foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1005 {} i<backspace>" { helix_case("{#[|foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1005 [] i<backspace>" { helix_case("[#[|foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1005 '' i<backspace>" { helix_case("'#[|foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1005 \"\" i<backspace>" { helix_case("\"#[|foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1005 `` i<backspace>" { helix_case("`#[|foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1013 () i<backspace>" { helix_case("()#[|foo]#\n", "i<backspace>", "(#[|foo]#\n") }
+test "helix auto_pairs.rs:1013 {} i<backspace>" { helix_case("{}#[|foo]#\n", "i<backspace>", "{#[|foo]#\n") }
+test "helix auto_pairs.rs:1013 [] i<backspace>" { helix_case("[]#[|foo]#\n", "i<backspace>", "[#[|foo]#\n") }
+test "helix auto_pairs.rs:1013 '' i<backspace>" { helix_case("''#[|foo]#\n", "i<backspace>", "'#[|foo]#\n") }
+test "helix auto_pairs.rs:1013 \"\" i<backspace>" { helix_case("\"\"#[|foo]#\n", "i<backspace>", "\"#[|foo]#\n") }
+test "helix auto_pairs.rs:1013 `` i<backspace>" { helix_case("``#[|foo]#\n", "i<backspace>", "`#[|foo]#\n") }
+test "helix auto_pairs.rs:1021 () i<backspace>" { helix_case("(#[|)foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1021 {} i<backspace>" { helix_case("{#[|}foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1021 [] i<backspace>" { helix_case("[#[|]foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1021 '' i<backspace>" { helix_case("'#[|'foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1021 \"\" i<backspace>" { helix_case("\"#[|\"foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1021 `` i<backspace>" { helix_case("`#[|`foo]#\n", "i<backspace>", "#[|foo]#\n") }
+test "helix auto_pairs.rs:1035 () i<backspace>" { helix_case("foo(#[|) wor]#\n", "i<backspace>", "foo#[| wor]#\n") }
+test "helix auto_pairs.rs:1035 {} i<backspace>" { helix_case("foo{#[|} wor]#\n", "i<backspace>", "foo#[| wor]#\n") }
+test "helix auto_pairs.rs:1035 [] i<backspace>" { helix_case("foo[#[|] wor]#\n", "i<backspace>", "foo#[| wor]#\n") }
+test "helix auto_pairs.rs:1035 '' i<backspace>" { helix_case("foo'#[|' wor]#\n", "i<backspace>", "foo#[| wor]#\n") }
+test "helix auto_pairs.rs:1035 \"\" i<backspace>" { helix_case("foo\"#[|\" wor]#\n", "i<backspace>", "foo#[| wor]#\n") }
+test "helix auto_pairs.rs:1035 `` i<backspace>" { helix_case("foo`#[|` wor]#\n", "i<backspace>", "foo#[| wor]#\n") }
+test "helix auto_pairs.rs:1049 () i<backspace>" { helix_case("\n(#[|)]#\n", "i<backspace>", "\n#[|\n]#") }
+test "helix auto_pairs.rs:1049 {} i<backspace>" { helix_case("\n{#[|}]#\n", "i<backspace>", "\n#[|\n]#") }
+test "helix auto_pairs.rs:1049 [] i<backspace>" { helix_case("\n[#[|]]#\n", "i<backspace>", "\n#[|\n]#") }
+test "helix auto_pairs.rs:1049 '' i<backspace>" { helix_case("\n'#[|']#\n", "i<backspace>", "\n#[|\n]#") }
+test "helix auto_pairs.rs:1049 \"\" i<backspace>" { helix_case("\n\"#[|\"]#\n", "i<backspace>", "\n#[|\n]#") }
+test "helix auto_pairs.rs:1049 `` i<backspace>" { helix_case("\n`#[|`]#\n", "i<backspace>", "\n#[|\n]#") }
+test "helix auto_pairs.rs:1092 () i<backspace>" { helix_case("hello )#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1092 {} i<backspace>" { helix_case("hello }#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1092 [] i<backspace>" { helix_case("hello ]#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1092 '' i<backspace>" { helix_case("hello '#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1092 \"\" i<backspace>" { helix_case("hello \"#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1092 `` i<backspace>" { helix_case("hello `#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1099 () i<backspace>" { helix_case("hello ()#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello (#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1099 {} i<backspace>" { helix_case("hello {}#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello {#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1099 [] i<backspace>" { helix_case("hello []#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello [#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1099 '' i<backspace>" { helix_case("hello ''#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello '#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1099 \"\" i<backspace>" { helix_case("hello \"\"#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello \"#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1099 `` i<backspace>" { helix_case("hello ``#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello `#[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1106 () i<backspace>" { helix_case("hello (#[|)]#\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1106 {} i<backspace>" { helix_case("hello {#[|}]#\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1106 [] i<backspace>" { helix_case("hello [#[|]]#\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1106 '' i<backspace>" { helix_case("hello '#[|']#\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1106 \"\" i<backspace>" { helix_case("hello \"#[|\"]#\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1106 `` i<backspace>" { helix_case("hello `#[|`]#\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1113 () i<backspace>" { helix_case("hello (#[|)\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1113 {} i<backspace>" { helix_case("hello {#[|}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1113 [] i<backspace>" { helix_case("hello [#[|]\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1113 '' i<backspace>" { helix_case("hello '#[|'\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1113 \"\" i<backspace>" { helix_case("hello \"#[|\"\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1113 `` i<backspace>" { helix_case("hello `#[|`\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n", "i<backspace>", "hello #[|\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}]# goodbye\n") }
+test "helix auto_pairs.rs:1153 () i<backspace>" { helix_case("((#[|)]#)\n", "i<backspace>", "(#[|)]#\n") }
+test "helix auto_pairs.rs:1153 {} i<backspace>" { helix_case("{{#[|}]#}\n", "i<backspace>", "{#[|}]#\n") }
+test "helix auto_pairs.rs:1153 [] i<backspace>" { helix_case("[[#[|]]#]\n", "i<backspace>", "[#[|]]#\n") }
+test "helix auto_pairs.rs:1209 () a<backspace>" { helix_case("#[\n(|]#)\n", "a<backspace>", "#[\n\n|]#") }
+test "helix auto_pairs.rs:1209 {} a<backspace>" { helix_case("#[\n{|]#}\n", "a<backspace>", "#[\n\n|]#") }
+test "helix auto_pairs.rs:1209 [] a<backspace>" { helix_case("#[\n[|]#]\n", "a<backspace>", "#[\n\n|]#") }
+test "helix auto_pairs.rs:1209 '' a<backspace>" { helix_case("#[\n'|]#'\n", "a<backspace>", "#[\n\n|]#") }
+test "helix auto_pairs.rs:1209 \"\" a<backspace>" { helix_case("#[\n\"|]#\"\n", "a<backspace>", "#[\n\n|]#") }
+test "helix auto_pairs.rs:1209 `` a<backspace>" { helix_case("#[\n`|]#`\n", "a<backspace>", "#[\n\n|]#") }
+test "helix auto_pairs.rs:1229 () a<backspace>" { helix_case("#[ (|]#)\n#( (|)#)\n#( (|)#)\n", "a<backspace>", "#[ \n|]##( \n|)##( \n|)#") }
+test "helix auto_pairs.rs:1229 {} a<backspace>" { helix_case("#[ {|]#}\n#( {|)#}\n#( {|)#}\n", "a<backspace>", "#[ \n|]##( \n|)##( \n|)#") }
+test "helix auto_pairs.rs:1229 [] a<backspace>" { helix_case("#[ [|]#]\n#( [|)#]\n#( [|)#]\n", "a<backspace>", "#[ \n|]##( \n|)##( \n|)#") }
+test "helix auto_pairs.rs:1229 '' a<backspace>" { helix_case("#[ '|]#'\n#( '|)#'\n#( '|)#'\n", "a<backspace>", "#[ \n|]##( \n|)##( \n|)#") }
+test "helix auto_pairs.rs:1229 \"\" a<backspace>" { helix_case("#[ \"|]#\"\n#( \"|)#\"\n#( \"|)#\"\n", "a<backspace>", "#[ \n|]##( \n|)##( \n|)#") }
+test "helix auto_pairs.rs:1229 `` a<backspace>" { helix_case("#[ `|]#`\n#( `|)#`\n#( `|)#`\n", "a<backspace>", "#[ \n|]##( \n|)##( \n|)#") }
+test "helix auto_pairs.rs:1249 () a<backspace>" { helix_case("fo#[o(|]#)\n", "a<backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:1249 {} a<backspace>" { helix_case("fo#[o{|]#}\n", "a<backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:1249 [] a<backspace>" { helix_case("fo#[o[|]#]\n", "a<backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:1249 '' a<backspace>" { helix_case("fo#[o'|]#'\n", "a<backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:1249 \"\" a<backspace>" { helix_case("fo#[o\"|]#\"\n", "a<backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:1249 `` a<backspace>" { helix_case("fo#[o`|]#`\n", "a<backspace>", "fo#[o\n|]#") }
+test "helix auto_pairs.rs:1269 () i<backspace>" { helix_case("bar = (#[|)]#\n    #(|\n)#\nfoo#(|\n)#\n", "i<backspace>", "bar = #[|\n]#\n#(|\n)#\nfo#(|\n)#\n") }
+test "helix auto_pairs.rs:1269 {} i<backspace>" { helix_case("bar = {#[|}]#\n    #(|\n)#\nfoo#(|\n)#\n", "i<backspace>", "bar = #[|\n]#\n#(|\n)#\nfo#(|\n)#\n") }
+test "helix auto_pairs.rs:1269 [] i<backspace>" { helix_case("bar = [#[|]]#\n    #(|\n)#\nfoo#(|\n)#\n", "i<backspace>", "bar = #[|\n]#\n#(|\n)#\nfo#(|\n)#\n") }
+test "helix auto_pairs.rs:1269 '' i<backspace>" { helix_case("bar = '#[|']#\n    #(|\n)#\nfoo#(|\n)#\n", "i<backspace>", "bar = #[|\n]#\n#(|\n)#\nfo#(|\n)#\n") }
+test "helix auto_pairs.rs:1269 \"\" i<backspace>" { helix_case("bar = \"#[|\"]#\n    #(|\n)#\nfoo#(|\n)#\n", "i<backspace>", "bar = #[|\n]#\n#(|\n)#\nfo#(|\n)#\n") }
+test "helix auto_pairs.rs:1269 `` i<backspace>" { helix_case("bar = `#[|`]#\n    #(|\n)#\nfoo#(|\n)#\n", "i<backspace>", "bar = #[|\n]#\n#(|\n)#\nfo#(|\n)#\n") }
+test "helix auto_pairs.rs:1287 () i<backspace>" { helix_case("bar = (#[|)woop]#\n    #(|word)#\nfo#(|o)#\n", "i<backspace>", "bar = #[|woop]#\n#(|word)#\nf#(|o)#\n") }
+test "helix auto_pairs.rs:1287 {} i<backspace>" { helix_case("bar = {#[|}woop]#\n    #(|word)#\nfo#(|o)#\n", "i<backspace>", "bar = #[|woop]#\n#(|word)#\nf#(|o)#\n") }
+test "helix auto_pairs.rs:1287 [] i<backspace>" { helix_case("bar = [#[|]woop]#\n    #(|word)#\nfo#(|o)#\n", "i<backspace>", "bar = #[|woop]#\n#(|word)#\nf#(|o)#\n") }
+test "helix auto_pairs.rs:1287 '' i<backspace>" { helix_case("bar = '#[|'woop]#\n    #(|word)#\nfo#(|o)#\n", "i<backspace>", "bar = #[|woop]#\n#(|word)#\nf#(|o)#\n") }
+test "helix auto_pairs.rs:1287 \"\" i<backspace>" { helix_case("bar = \"#[|\"woop]#\n    #(|word)#\nfo#(|o)#\n", "i<backspace>", "bar = #[|woop]#\n#(|word)#\nf#(|o)#\n") }
+test "helix auto_pairs.rs:1287 `` i<backspace>" { helix_case("bar = `#[|`woop]#\n    #(|word)#\nfo#(|o)#\n", "i<backspace>", "bar = #[|woop]#\n#(|word)#\nf#(|o)#\n") }
+test "helix auto_pairs.rs:1306 () a<backspace>" { helix_case("bar = #[|woop(]#)\n#(|    )#word\n#(|fo)#o\n", "a<backspace>", "bar = #[woop\n|]#\n#(w|)#ord\n#(fo|)#\n") }
+test "helix auto_pairs.rs:1306 {} a<backspace>" { helix_case("bar = #[|woop{]#}\n#(|    )#word\n#(|fo)#o\n", "a<backspace>", "bar = #[woop\n|]#\n#(w|)#ord\n#(fo|)#\n") }
+test "helix auto_pairs.rs:1306 [] a<backspace>" { helix_case("bar = #[|woop[]#]\n#(|    )#word\n#(|fo)#o\n", "a<backspace>", "bar = #[woop\n|]#\n#(w|)#ord\n#(fo|)#\n") }
+test "helix auto_pairs.rs:1306 '' a<backspace>" { helix_case("bar = #[|woop']#'\n#(|    )#word\n#(|fo)#o\n", "a<backspace>", "bar = #[woop\n|]#\n#(w|)#ord\n#(fo|)#\n") }
+test "helix auto_pairs.rs:1306 \"\" a<backspace>" { helix_case("bar = #[|woop\"]#\"\n#(|    )#word\n#(|fo)#o\n", "a<backspace>", "bar = #[woop\n|]#\n#(w|)#ord\n#(fo|)#\n") }
+test "helix auto_pairs.rs:1306 `` a<backspace>" { helix_case("bar = #[|woop`]#`\n#(|    )#word\n#(|fo)#o\n", "a<backspace>", "bar = #[woop\n|]#\n#(w|)#ord\n#(fo|)#\n") }
+test "helix auto_pairs.rs:1331 () a<backspace>" { helix_case("fo#[o(|]#)\nfo#(o(|)#)\nfo#(o(|)#)\n", "a<backspace>", "fo#[o\n|]#fo#(o\n|)#fo#(o\n|)#") }
+test "helix auto_pairs.rs:1331 {} a<backspace>" { helix_case("fo#[o{|]#}\nfo#(o{|)#}\nfo#(o{|)#}\n", "a<backspace>", "fo#[o\n|]#fo#(o\n|)#fo#(o\n|)#") }
+test "helix auto_pairs.rs:1331 [] a<backspace>" { helix_case("fo#[o[|]#]\nfo#(o[|)#]\nfo#(o[|)#]\n", "a<backspace>", "fo#[o\n|]#fo#(o\n|)#fo#(o\n|)#") }
+test "helix auto_pairs.rs:1331 '' a<backspace>" { helix_case("fo#[o'|]#'\nfo#(o'|)#'\nfo#(o'|)#'\n", "a<backspace>", "fo#[o\n|]#fo#(o\n|)#fo#(o\n|)#") }
+test "helix auto_pairs.rs:1331 \"\" a<backspace>" { helix_case("fo#[o\"|]#\"\nfo#(o\"|)#\"\nfo#(o\"|)#\"\n", "a<backspace>", "fo#[o\n|]#fo#(o\n|)#fo#(o\n|)#") }
+test "helix auto_pairs.rs:1331 `` a<backspace>" { helix_case("fo#[o`|]#`\nfo#(o`|)#`\nfo#(o`|)#`\n", "a<backspace>", "fo#[o\n|]#fo#(o\n|)#fo#(o\n|)#") }
+test "helix auto_pairs.rs:1351 () a<backspace>" { helix_case("f#[oo((|]#))\n", "a<backspace>", "f#[oo()|]#\n") }
+test "helix auto_pairs.rs:1351 {} a<backspace>" { helix_case("f#[oo{{|]#}}\n", "a<backspace>", "f#[oo{}|]#\n") }
+test "helix auto_pairs.rs:1351 [] a<backspace>" { helix_case("f#[oo[[|]#]]\n", "a<backspace>", "f#[oo[]|]#\n") }
+test "helix auto_pairs.rs:1351 '' a<backspace>" { helix_case("f#[oo''|]#''\n", "a<backspace>", "f#[oo''|]#\n") }
+test "helix auto_pairs.rs:1351 \"\" a<backspace>" { helix_case("f#[oo\"\"|]#\"\"\n", "a<backspace>", "f#[oo\"\"|]#\n") }
+test "helix auto_pairs.rs:1351 `` a<backspace>" { helix_case("f#[oo``|]#``\n", "a<backspace>", "f#[oo``|]#\n") }
+test "helix auto_pairs.rs:1375 () a<backspace>" { helix_case("f#[oo((|]#))\n", "a<backspace>", "f#[oo()|]#\n") }
+test "helix auto_pairs.rs:1375 {} a<backspace>" { helix_case("f#[oo{{|]#}}\n", "a<backspace>", "f#[oo{}|]#\n") }
+test "helix auto_pairs.rs:1375 [] a<backspace>" { helix_case("f#[oo[[|]#]]\n", "a<backspace>", "f#[oo[]|]#\n") }
+test "helix auto_pairs.rs:1375 '' a<backspace>" { helix_case("f#[oo''|]#''\n", "a<backspace>", "f#[oo''|]#\n") }
+test "helix auto_pairs.rs:1375 \"\" a<backspace>" { helix_case("f#[oo\"\"|]#\"\"\n", "a<backspace>", "f#[oo\"\"|]#\n") }
+test "helix auto_pairs.rs:1375 `` a<backspace>" { helix_case("f#[oo``|]#``\n", "a<backspace>", "f#[oo``|]#\n") }
