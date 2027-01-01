@@ -90,6 +90,10 @@ the settings leaves only `Ctrl-x`.
 `space r` renames what the cursor is on, wherever it's used. Files that weren't open are opened for it, and nothing is saved
 until you say so, with `:wa`. Undoing is for each file by itself. If some of it can't be done, nothing is.
 
+`space s` lists the names defined in the file, and `space S` those in the whole project, which the server looks for as you
+type. `space d` lists what's wrong in the file and `space D` in the project, errors first. How much of the project that is
+depends on the server.
+
 `:format` formats the file and `=` what's selected, which fewer servers can do: `gopls`, `rust-analyzer` and
 `goblish lsp` only format whole files. It's one step to undo, and the cursor stays where it was. With `auto-format = true`
 in the settings, files are formatted when you save them. Unlike in Helix, that's off for every language until you say so.

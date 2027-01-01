@@ -52,7 +52,10 @@ priv fn Serving.serve(mut s: Serving) needs { std.sys.Fs, std.sys.Process } {
 priv fn Serving.until(mut s: Serving, f: Serving -> bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let last = std.perf.now_ns() + 10000000000
     while std.perf.now_ns() < last {
+        // As the main loop does.
+        let _ = s.files.go_on_picking(mut s.e)
         s.live.step(mut s.e, mut s.d, mut s.files, mut s.plugins)
+        if s.e.requests.len() > 0 { s.serve() }
         if f(s) { return true }
         std.time.sleep(std.time.millis(2))
     }
@@ -779,4 +782,150 @@ test "places by other names for a file, and one by itself" {
         s.end()
         assert line == 1
     }
+}
+
+/// What the list says, with the word for each entry.
+priv fn Serving.listed(s: Serving) -> str {
+    let out = ""
+    if s.e.picker is .Some(p) { for i in 0..p.count() { out.push("${p.marks[p.nth(i)]} ${p.names[p.nth(i)]}|") } }
+    out.replace("${s.dir}/", "").replace("extensions/build/${file_name(s.dir)}/", "")
+}
+
+test "the lists of problems" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--utf16"] {
+            let s = Serving.new("lsp-wrong", options, ["𝄞 TODO\nx\né bad\n", "fine\n𝄞 bad\n", "fine\n"])?
+            let is_there = s.until { s => s.found() != "" }
+            // Errors first, and only the line, as it's all in one file.
+            s.keys("<space>d")
+            let here = s.listed()
+            let g = terminal.new_grid(100, 20)
+            s.e.fit(20)
+            s.e.fit_columns(100)
+            let v = Preview { grammar: Grammar { dir: "" } }
+            s.files.draw_picker(mut g, mut s.e, mut v, sixteen())
+            let row = row_of(g, 5)
+            s.keys("TODO<ret>")
+            let at = s.e.selection.main().cursor(s.e.store, s.e.root)
+            // Those in files that aren't open too.
+            s.keys("<space>D")
+            let _ = s.until { s => s.e.picker is .Some(_) }
+            let everywhere = s.listed()
+            s.keys("there<ret>")
+            let (name, line, byte) = (s.name(), s.e.main_line(), s.e.selection.main().cursor(s.e.store, s.e.root))
+            // They stay known when a file is closed.
+            let _ = s.until { s => s.found() != "" }
+            s.keys(":bc<ret><space>D")
+            let _ = s.until { s => s.e.picker is .Some(_) }
+            let after = s.listed()
+            s.keys("<esc>gg%d")
+            let _ = s.until { s => s.found() == "" }
+            s.keys("<space>d")
+            let none = s.e.status.clone()
+            s.end()
+            assert is_there && here == "error bad isn't good at all  3|warning TODO isn't good at all  1|" && row.contains("warning  TODO isn't good at all  1") && at == 5
+            assert everywhere == "error bad isn't good at all  a.go:3|error bad there  b.go:2|warning TODO isn't good at all  a.go:1|"
+            assert name == "b.go" && line == 1 && byte == 10 && after.contains("b.go:2") && none == "no problems"
+        }
+    }
+}
+
+test "the lists of names" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for options in ["", "--flat --utf16"] {
+            let s = Serving.new("lsp-names", options, ["type Box\n  func area\nfunc main\n", "𝄞\nfunc mainly\n"])?
+            let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+            s.keys("<space>s")
+            let _ = s.until { s => s.e.picker is .Some(_) }
+            let here = s.listed()
+            s.keys("ar<ret>")
+            let at = s.e.selection.main().cursor(s.e.store, s.e.root)
+            // The server looks for what's typed, and Enter waits for that.
+            s.keys("<space>S")
+            let _ = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+            let all = s.listed()
+            s.keys("mainly<ret>")
+            let is_open = s.e.picker is .Some(_)
+            let _ = s.until { s => s.e.picker is .None }
+            let (name, line) = (s.name(), s.e.main_line())
+            // A mistake there is as if nothing was found.
+            s.keys("<space>Sfail")
+            let _ = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+            let none = s.listed()
+            s.keys("<esc>")
+            // A macro finds the same.
+            s.keys("gaggQ<space>Smainly<ret>")
+            let _ = s.until { s => s.e.picker is .None }
+            s.keys("Qgaggq")
+            let _ = s.until { s => s.e.picker is .None }
+            let played = s.name()
+            s.end()
+            assert here == "struct Box  1|function area  2|function main  3|" && at == 16 && all == if options == "" { "struct Box  a.go:1|function area  a.go:2|function main  a.go:3|function mainly  b.go:2|" } else { "" }
+            assert is_open && name == "b.go" && line == 1 && none == "" && played == "b.go"
+        }
+        let s = Serving.new("lsp-names", "--no-names", ["x\n"])?
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.keys("<space>S")
+        let find = s.e.status.clone()
+        s.keys("<space>s")
+        let is_told = s.until { s => s.e.status == "this server doesn't list names" }
+        s.keys("<space>D")
+        let is_fine = s.until { s => s.e.status == "no problems" }
+        s.end()
+        assert find == "this server doesn't look for names" && is_told && is_fine
+    }
+}
+
+test "looking for names when the server isn't the one for this file, or is gone" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = Serving.new("lsp-names-gone", "", ["func one\nfunc other\n"])?
+        let _ = s.until { s => s.live.sessions[0].can is .Some(_) }
+        s.write("notes.txt", "x\n")
+        s.keys("<space>S")
+        let _ = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+        s.keys("<esc>")
+        // The same one is asked from a file that has none.
+        s.keys(":o ${s.dir}/notes.txt<ret><space>'oth")
+        let is_found = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+        let found = s.listed()
+        s.keys("<C-w>")
+        let _ = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+        // Once it's gone, what it had found is still there to choose from.
+        s.keys("<esc>:bc ${s.dir}/a.go<ret>")
+        let is_gone = s.live.sessions.len() == 0
+        s.keys("<space>'oth")
+        let is_over = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+        let left = s.listed()
+        s.keys("<ret>")
+        let (name, line) = (s.name(), s.e.main_line())
+        // It stops while it's looking.
+        let _ = s.until { s => s.live.sessions.len() > 0 && s.live.sessions[0].can is .Some(_) }
+        s.keys("<space>Scrash<ret>")
+        let is_answered = s.until { s => s.e.picker is .Some(p) && !p.is_asking() }
+        s.keys("<esc><space>S")
+        let (why, is_open) = (s.e.status.clone(), s.e.picker is .Some(_))
+        // One that couldn't be started.
+        s.write("x.c", "x\n")
+        s.keys("<esc>:o ${s.dir}/x.c<ret>")
+        let _ = s.until { s => s.e.is_error }
+        s.keys("<space>S")
+        let missing = s.e.status.clone()
+        s.end()
+        assert is_found && found == "function other  a.go:2|" && is_gone
+        assert is_over && left == "function other  a.go:2|" && name == "a.go" && line == 1
+        assert is_answered && why == "the language server has stopped" && !is_open && missing == "there's no language server running"
+    }
+}
+
+test "how what's listed is drawn" {
+    let theme = forest()
+    let g = terminal.new_grid(40, 1)
+    let name = "Name  a.go:3"
+    // The word keeps to its width, and what's selected shows behind all of it.
+    draw_said(mut g, 0, 0, 40, "constructor", 6, name, 4, Vec.filled<bool>(name.len(), false), theme, theme.selected)
+    assert row_of(g, 0).starts_with("constr  Name  a.go:3")
+    draw_said(mut g, 0, 0, 40, "error", 6, name, 4, Vec.filled<bool>(name.len(), false), theme, theme.text.bg)
+    assert style_at(g, 14, 0).fg == theme.quiet && style_at(g, 8, 0).fg == theme.text.fg
+    draw_said(mut g, 0, 0, 40, "error", 6, name, 4, Vec.filled<bool>(name.len(), false), theme, theme.selected)
+    assert style_at(g, 0, 0).bg == theme.selected
 }

@@ -132,7 +132,8 @@ only running the server and drawing what comes back.
 - [x] `gr`, `gi`, `gy` and `gD`, with a list to choose from if there are several places
 - [x] Rename (`space r`), in all files that use a name
 - [ ] Rename where files have to be renamed too, as for a module in Rust
-- [ ] Extension: the lists of problems and symbols
+- [x] Lists of problems (`space d`, `space D`) and of names (`space s`, `space S`)
+- [ ] The names in a file without a server, by what's known of its syntax, as Helix has them
 - [x] Formatting: `:format`, `=` where a server can do part of a file, and `auto-format` for when it's saved
 - [ ] Then the host for plugins in Goblish as an extension like that, written in Blood and using Goblish as it is. The core is left
       with one kind of thing outside it, and another language can be added without changing it.

@@ -119,6 +119,11 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         // First, so that it's there for a server that starts.
         plugins.keep_outline(e)
         live.step(mut e, mut d, mut files, mut plugins)
+        // Enter may have been pressed in a list before the server had filled it.
+        if open && e.requests.len() > 0 {
+            ask_live(mut e, mut d, mut files, mut plugins, mut live)
+            open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
+        }
         grammar.load(mut e)
         e.fit(screen.grid.rows)
         e.fit_columns(screen.grid.cols)
@@ -195,6 +200,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
 
 /// Asks what was asked for of the extension that keeps running, and has it format what's about to be saved.
 pub fn ask_live(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live) needs { std.sys.Fs, std.sys.Process } {
+    if e.is_in_macro() && !e.is_typing_on() { live.finish_asking(mut e, mut d, mut files, mut plugins) }
     if !e.requests.any({ r => r is .AskServer { .. } || r is .Save { .. } || r is .SaveAll { .. } || r is .GoPlace { .. } || r is .Rename { .. } }) { return }
     let rest: Vec<Request> = []
     for r in std.mem.replace(mut e.requests, []) {

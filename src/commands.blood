@@ -8,7 +8,7 @@ pub struct Named { pub name: str, pub cmd: Cmd, pub extend: Option<bool>, pub do
 /// A command for the `:` prompt, with its short names after the long one, and whether it's of little use without more.
 pub struct Typed { pub names: str, needs: bool, pub doc: str }
 
-pub const NAMED: [Named; 200] = [
+pub const NAMED: [Named; 206] = [
     Named { name: "move_char_left", cmd: .Left, extend: .Some(false), doc: "Move left" },
     Named { name: "move_char_right", cmd: .Right, extend: .Some(false), doc: "Move right" },
     Named { name: "move_line_up", cmd: .Up, extend: .Some(false), doc: "Move up" },
@@ -72,6 +72,10 @@ pub const NAMED: [Named; 200] = [
     Named { name: "goto_implementation", cmd: .Implementation, extend: .None, doc: "Go to what implements this (language server)" },
     Named { name: "goto_reference", cmd: .References, extend: .None, doc: "List where this is used (language server)" },
     Named { name: "hover", cmd: .Hover, extend: .None, doc: "Show what this is (language server)" },
+    Named { name: "diagnostics_picker", cmd: .Problems, extend: .None, doc: "List the problems in the file (language server)" },
+    Named { name: "workspace_diagnostics_picker", cmd: .AllProblems, extend: .None, doc: "List the problems in the project (language server)" },
+    Named { name: "symbol_picker", cmd: .Symbols, extend: .None, doc: "List the names defined in the file (language server)" },
+    Named { name: "workspace_symbol_picker", cmd: .FindSymbols, extend: .None, doc: "Look for a name defined in the project (language server)" },
     Named { name: "rename_symbol", cmd: .Rename, extend: .None, doc: "Rename this wherever it's used (language server)" },
     Named { name: "format_selections", cmd: .Format, extend: .None, doc: "Format the selection (language server)" },
     Named { name: "completion", cmd: .Complete, extend: .None, doc: "Complete the word being typed (language server)" },
@@ -208,6 +212,8 @@ pub const NAMED: [Named; 200] = [
     Named { name: "extend_visual_line_down", cmd: .Down, extend: .Some(true), doc: "" },
     Named { name: "exit_select_mode", cmd: .NormalMode, extend: .None, doc: "" },
     Named { name: "smart_tab", cmd: .Tab, extend: .None, doc: "" },
+    Named { name: "lsp_or_syntax_symbol_picker", cmd: .Symbols, extend: .None, doc: "" },
+    Named { name: "lsp_or_syntax_workspace_symbol_picker", cmd: .FindSymbols, extend: .None, doc: "" },
     Named { name: "no_op", cmd: .Nothing, extend: .None, doc: "" },
 ]
 
