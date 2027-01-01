@@ -70,6 +70,14 @@ pub fn Editor.after_typing_help(mut e: Editor, x: Input, was_inserting: bool, be
     for t in triggers { if t != "" && end.ends_with(t) { e.helping.wanted = soon; return } }
 }
 
+/// Asks soon if the cursor is now where arguments are to go, as after a name that came with its brackets.
+pub fn Editor.want_help(mut e: Editor) {
+    if !e.settings.auto_signature_help { return }
+    let at = e.selection.main().cursor(e.store, e.root)
+    let end = lossy(e.store.slice(e.root, at - std.num.min(at, 8), at))
+    for t in e.helping.triggers ?? [] { if t != "" && end.ends_with(t) { e.helping.wanted = .Some(std.perf.now_ns() + HELP_PAUSE_NS) } }
+}
+
 /// Notes what is about to be asked, as number `id`. Returns where the cursor is, if it's time.
 pub fn Editor.ask_help(mut e: Editor, id: u64) -> Option<u64> {
     if !(e.helping.wanted is .Some(at) && std.perf.now_ns() >= at) { return .None }

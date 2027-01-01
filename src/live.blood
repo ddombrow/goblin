@@ -811,7 +811,7 @@ fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Files, 
             cmd.cwd = l.sessions[i].root.clone()
             let s = start_line(cmd) catch { std.sys.IoError { kind, .. } => { l.sessions[i].is_missing = true; e.complain("couldn't start ${command[0]}: ${why(kind)}"); l.sessions[i].tell([b("stopped")]); return true } }
             end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s)))
-            l.sessions[i].tell([b("started")])
+            l.sessions[i].tell([b("started"), b(if e.settings.snippets { "snippets" } else { "" })])
         }
         "send" if m.len() == 2 => if std.mem.replace(mut l.sessions[i].server, .None) is .Some(s) { s.out.push_bytes(m[1]); end_line(std.mem.replace(mut l.sessions[i].server, .Some(move s))) }
         "problems" if m.len() >= 2 && (m.len() - 2) % 4 == 0 => {
@@ -877,20 +877,20 @@ fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Files, 
         "choices" if m.len() >= 3 => l.take_choices(id, mut e, m)
         "changes" if m.len() >= 3 && (m.len() - 3) % 6 == 0 => l.take_changes(id, mut e, mut files, m)
         "edits" if m.len() >= 3 && (m.len() - 3) % 5 == 0 => l.take_edits(id, mut e, mut files, m)
-        "offer" if m.len() >= 4 && (m.len() - 4) % 8 == 0 => {
+        "offer" if m.len() >= 4 && (m.len() - 4) % 9 == 0 => {
             if id != l.front || e.file != l.file { return true }
             let (at, root) = if e.completing.question is .Some(q) && q.id == number_in(m[1]) { (q.at, q.kept.root) } else { return true }
             let in_bytes = lossy(m[3]) == "utf-8"
             let (items, names) = (Vec.new<Item>(), Vec.new<str>())
-            for k in 0..(m.len() - 4) / 8 {
-                let f = 4 + k * 8
+            for k in 0..(m.len() - 4) / 9 {
+                let f = 4 + k * 9
                 let change: Option<(u64, u64)> = .None
                 if m[f + 4].len() > 0 {
                     let from = place_in(e, root, m[f + 4], m[f + 5], in_bytes) ?? return false
                     let to = place_in(e, root, m[f + 6], m[f + 7], in_bytes) ?? return false
                     change = .Some((std.num.min(from, at), std.num.max(to, at)))
                 }
-                items.push(Item { label: lossy(m[f]), kind: lossy(m[f + 1]), text: lossy(m[f + 3]), change })
+                items.push(Item { label: lossy(m[f]), kind: lossy(m[f + 1]), text: lossy(m[f + 3]), change, is_snippet: m[f + 8].len() > 0 })
                 names.push(lossy(m[f + 2]))
             }
             e.offer(number_in(m[1]), items, names, lossy(m[2]) == "1")

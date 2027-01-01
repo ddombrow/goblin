@@ -437,6 +437,41 @@ test "completing with a server" {
     }
 }
 
+test "filling in what a server completes with" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for can in [true, false] {
+            let s = Serving.new("lsp-snippets", "--snippets --utf16", ["func fine(a, b)\n\u{1D11E} \n"])?
+            s.e.settings.snippets = can
+            assert s.until { s => s.e.completing.triggers is .Some(_) }
+            assert s.list_for("geAfi") == "fine()"
+            s.keys("<tab><ret>")
+            if can {
+                // What it takes is shown, as if the bracket had been typed.
+                assert s.until { s => s.e.helping.shown is .Some(_) }
+                s.keys("x<tab>y<tab>;")
+            }
+            assert lossy(s.e.text()) == "func fine(a, b)\n\u{1D11E} fine${if can { "(x, y);" } else { "" }}\n"
+            assert s.until { s => s.dump("") == lossy(s.e.text()) }
+            // With an import, while you're filling it in.
+            s.keys("<esc>")
+            assert s.list_for("A far") == "far_away()"
+            s.keys("<tab><ret>")
+            if can { s.keys("x") }
+            assert s.until { s => lossy(s.e.text()).starts_with("use far\n") }
+            if can { s.keys("<tab>y") }
+            assert lossy(s.e.text()).ends_with(" far_away${if can { "(x, y)" } else { "" }}\n")
+            // Only what's said to be one is.
+            s.keys("<esc>")
+            assert s.list_for("A raw") == "raw_b raw_a far_away()"
+            s.keys("<tab>")
+            assert lossy(s.e.text()).ends_with(" $${raw_b}\n")
+            s.keys("<tab>")
+            assert lossy(s.e.text()).ends_with(" $${raw_a}\n")
+            s.end()
+        }
+    }
+}
+
 test "words and paths with a server" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         let s = Serving.new("lsp-nearby", "", ["func fine\nfunc first\n// finished folders\n\n"])?

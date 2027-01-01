@@ -603,6 +603,7 @@ pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)
     let before = (e.root, e.selection.clone())
     try { e.try_actions(actions, spans, gets)? } catch {
         PluginFault { why } => {
+            e.filling = []
             e.root = before.0
             e.selection = before.1.clone()
             e.pending = .None

@@ -39,7 +39,7 @@ Agreed on 2027-01-01: first parity with Helix in what's used every day, in this 
       - [x] Settings: relative line numbers, the margin when scrolling, rulers, blanks at the ends of lines and the last line's
             end when saving, `.editorconfig`
 - [x] **Shell commands:** `|` `!` `$` and `:sh`, for what you type yourself. Plugins that ask for a program are in step 4
-- [ ] **Snippets** in completion
+- [x] **Snippets** in completion
 - [ ] **Shell, HTML and CSS** syntax
 
 The steps below are how goblin got here, with what's left of each.
@@ -148,7 +148,7 @@ only running the server and drawing what comes back.
 - [x] Core: a small popup, for hover
 - [x] Completion, with what it changes elsewhere, such as imports
 - [x] Completion of words in open files and of paths
-- [ ] Completion with places to fill in (snippets)
+- [x] Completion with places to fill in (snippets)
 - [x] Core: marks beside the text for what has changed since the last commit, `]g` and `[g`, and `:reset-diff-change`
 - [x] Selecting a change (`mig`), and a list of the files that have changed (`space g`)
 - [x] `gr`, `gi`, `gy` and `gD`, with a list to choose from if there are several places

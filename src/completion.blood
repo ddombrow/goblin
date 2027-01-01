@@ -21,7 +21,7 @@ priv const MOST_BESIDE: u64 = 64
 pub struct Wanted { at: u64, trigger: str = "", by_hand: bool = false, only_path: bool = false }
 
 /// The text at some point of an insert, to go back to.
-priv struct Kept { root: u32, selection: Selection, changed: Vec<Span>, pending: Option<(u32, Selection)> }
+priv struct Kept { root: u32, selection: Selection, changed: Vec<Span>, pending: Option<(u32, Selection)>, filling: Vec<Filling> }
 
 /// What was asked: about the text then, with the cursor at `at` in a word that starts at `start`.
 pub struct Question { id: u64, start: u64, at: u64, by_hand: bool, kept: Kept, own: Vec<(Item, str)> = [] }
@@ -33,8 +33,8 @@ pub struct Change { from: u64, to: u64, text: str }
 @derive(Copy, Eq, Show)
 pub enum Source { Path, Server, Word }
 
-/// An entry. Without a `change` its text replaces the word.
-pub struct Item { label: str, kind: str, text: str, change: Option<(u64, u64)> = .None, of: Source = .Server }
+/// An entry. Without a `change` its text replaces the word. That of a snippet has places to fill in.
+pub struct Item { label: str, kind: str, text: str, change: Option<(u64, u64)> = .None, of: Source = .Server, is_snippet: bool = false }
 
 /// What a server says about an entry once it's asked: some text, and changes elsewhere, such as an import.
 priv struct Detail { item: u64, text: str, more: Vec<Change> }
@@ -69,13 +69,14 @@ pub struct Completing {
     late: Option<Late> = .None
 }
 
-priv fn Editor.keep_text(e: Editor) -> Kept { Kept { root: e.root, selection: e.selection.clone(), changed: e.changed.clone(), pending: e.pending.clone() } }
+fn Editor.keep_text(e: Editor) -> Kept { Kept { root: e.root, selection: e.selection.clone(), changed: e.changed.clone(), pending: e.pending.clone(), filling: e.filling.clone() } }
 
-priv fn Editor.go_back_to(mut e: Editor, k: Kept) {
+fn Editor.go_back_to(mut e: Editor, k: Kept) {
     e.root = k.root
     e.selection = k.selection.clone()
     e.changed = k.changed.clone()
     e.pending = k.pending.clone()
+    e.filling = k.filling.clone()
 }
 
 priv fn Editor.cursor_at(e: Editor) -> u64 { e.selection.main().cursor(e.store, e.root) }
@@ -252,13 +253,13 @@ priv fn Editor.choose_item(mut e: Editor, back: bool) {
     if i >= c.top + MOST_SHOWN { c.top = i + 1 - MOST_SHOWN }
     let extra = if c.typed is .Some(t) { e.typed_since(c.question, t) } else { "" }
     e.go_back_to(c.question.kept)
-    e.put_in(c.question, c.items[c.found[i]], extra)
+    let _ = e.put_in(c.question, c.items[c.found[i]], extra)
     e.completing.list = .Some(move c)
 }
 
 /// Puts an entry in at every cursor that has the same before it, in the text that was asked about. `extra` is what was typed
-/// since, for the other cursors.
-priv fn Editor.put_in(mut e: Editor, q: Question, item: Item, extra: str) {
+/// since, for the other cursors. Returns what it put in at the main one, and where that ends.
+priv fn Editor.put_in(mut e: Editor, q: Question, item: Item, extra: str) -> (str, u64) {
     let at = q.at
     let (from, to) = item.change ?? (q.start, at)
     let text = std.bytes.of_str(if e.crlf { item.text.replace("\r\n", "\n").replace("\n", "\r\n") } else { item.text.clone() })
@@ -266,19 +267,35 @@ priv fn Editor.put_in(mut e: Editor, q: Question, item: Item, extra: str) {
     let len = e.store.len(e.root)
     let edits: Vec<Edit> = []
     let last = 0u64
+    let (shapes, places, main, main_end) = (Vec.new<Shape>(), Vec.new<u64>(), text.clone(), 0u64)
+    // How much longer the text is by then.
+    let (put, took) = (0u64, 0u64)
+    let cursor = e.cursor_at()
     for r in e.selection.ranges {
         let here = r.cursor(e.store, e.root)
         let (back, on) = (before.len(), after.len())
         if here < last + back || e.store.slice(e.root, here - back, here) != before {
             // What was typed there stays.
-            if here >= last && extra != "" { edits.push(Edit { from: here, to: here, text: std.bytes.of_str(extra) }) }
+            if here >= last && extra != "" { edits.push(Edit { from: here, to: here, text: std.bytes.of_str(extra) }); put += extra.len() }
             continue
         }
-        edits.push(Edit { from: here - back, to: here, text: text.clone() })
+        if item.is_snippet {
+            let start = e.store.line_start(e.root, e.store.line_of(e.root, here - back))
+            let blanks = std.num.min(std.num.max(skip_blanks(e.store, e.root, start), start), here - back)
+            let shape = shape_of(item.text, lossy(e.store.slice(e.root, start, blanks)), e.indent, e.tab, e.eol())
+            if here == cursor { main = shape.text.clone(); main_end = here - back + put - took + main.len() }
+            places.push(here - back + put - took)
+            put += shape.text.len()
+            edits.push(Edit { from: here - back, to: here, text: shape.text.clone() })
+            shapes.push(move shape)
+        } else { edits.push(Edit { from: here - back, to: here, text: text.clone() }); put += text.len() }
+        took += back
         last = here
-        if on > 0 && here + on <= len && e.store.slice(e.root, here, here + on) == after { edits.push(Edit { from: here, to: here + on, text: [] }); last = here + on }
+        if on > 0 && here + on <= len && e.store.slice(e.root, here, here + on) == after { edits.push(Edit { from: here, to: here + on, text: [] }); last = here + on; took += on }
     }
     e.apply(edits, .None)
+    if item.is_snippet { e.start_filling(shapes, places) }
+    (lossy(main), main_end)
 }
 
 /// What was typed between the question and `t`, if it's only that.
@@ -303,24 +320,23 @@ priv fn Editor.take_item(mut e: Editor) {
     let same: Vec<Input> = []
     for _ in 0..graphemes(e.store.slice(typed.root, std.num.min(from, cursor), cursor)) { same.push(.Key { key: named_key("backspace") }) }
     for _ in 0..graphemes(e.store.slice(c.question.kept.root, c.question.at, to)) { same.push(.Key { key: named_key("del") }) }
-    if item.text != "" { same.push(.Paste { text: item.text.replace("\r\n", "\n") }) }
-    for x in same {
-        if e.recording.len() > 0 { e.recording[0].typed.push(x.clone()) }
-        e.last_insert.typed.push(x.clone())
-    }
     // What was typed before is a step by itself.
     let extra = e.typed_since(c.question, typed)
     e.go_back_to(c.question.kept)
     e.commit()
     let (root, age) = (e.root, e.age)
-    e.put_in(c.question, item, extra)
+    let (text, end) = e.put_in(c.question, item, extra)
+    if text != "" { same.push(.Paste { text: text.replace("\r\n", "\n") }) }
+    for x in same { e.note_typed(x) }
+    if item.is_snippet { e.note_move(e.root, end) }
     e.end_completion()
     e.completing.late = .Some(Late { id: c.question.id, item: index, at: from, root, age, is_asked: item.of != .Server || c.asked_about == .Some(index) })
     if c.detail is .Some(d) && d.item == index { e.change_elsewhere(d.more) }
     e.want_completion(true)
+    if item.is_snippet { e.want_help() }
 }
 
-priv fn graphemes(b: [u8]) -> u64 {
+fn graphemes(b: [u8]) -> u64 {
     let (n, i) = (0u64, 0u64)
     while i < b.len() { i = std.text.next_grapheme_bytes(b, i); n += 1 }
     n

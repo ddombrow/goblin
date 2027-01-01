@@ -38,6 +38,8 @@ pub struct Settings {
     pub word_completion_length: u64 = 7
     /// Whether language servers are used, and for each language the usual one that was found, or nothing if there was none.
     pub has_servers: bool = true
+    /// Whether servers may complete with places to fill in. Each is told when it starts.
+    pub snippets: bool = true
     pub found_servers: Vec<(str, Vec<str>)> = []
     /// Whether what can follow a key is shown while it's waited for.
     pub auto_info: bool = true
@@ -96,7 +98,7 @@ fn read_more(mut s: Settings, text: str) {
                 } else { s.problems.push("word-completion: it has to be a table, such as { enable = true, trigger-length = 4 }") }
                 "lsp" => if x.value is .Table { entries } {
                     for w in entries {
-                        if w.key != "enable" { s.problems.push("lsp: there's no setting '${w.key}'") } else if w.value is .Bool { v } { s.has_servers = v } else { s.problems.push("lsp.enable: it has to be true or false") }
+                        if w.key != "enable" && w.key != "snippets" { s.problems.push("lsp: there's no setting '${w.key}'") } else if w.value is .Bool { v } { if w.key == "enable" { s.has_servers = v } else { s.snippets = v } } else { s.problems.push("lsp.${w.key}: it has to be true or false") }
                     }
                 } else { s.problems.push("lsp: it has to be a table, such as { enable = false }") }
                 "auto-info" => if x.value is .Bool { v } { s.auto_info = v } else { s.problems.push("auto-info: it has to be true or false") }

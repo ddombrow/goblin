@@ -28,6 +28,7 @@ args.add_argument("--split", action="store_true", help="write a few bytes at a t
 args.add_argument("--busy", type=int, default=0, help="have each question asked again this many times")
 args.add_argument("--markdown", action="store_true", help="hover in Markdown, whatever was asked for")
 args.add_argument("--parts", action="store_true", help="hover in several parts, as older servers do")
+args.add_argument("--snippets", action="store_true", help="complete with what functions take, if the editor can fill that in")
 args.add_argument("--part", action="store_true", help="complete with only what starts with what's typed, and say there's more")
 args.add_argument("--format", choices=["lines", "whole", "no"], default="lines", help="format with an edit for each line, one for it all, or not at all")
 args.add_argument("--no-part", action="store_true", help="format only whole files")
@@ -179,6 +180,7 @@ while True:
     if method in ("textDocument/definition", "textDocument/hover"):
         left = o.busy
     if method == "initialize":
+        can_fill_in = p["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"]
         time.sleep(o.slow)
         root = urllib.parse.unquote(p["rootUri"][7:])
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {
@@ -392,6 +394,13 @@ while True:
         where = {"start": place(text, start), "end": at}
         items = [{"label": n + "()", "kind": 3, "filterText": n, "sortText": "%04d" % i, "textEdit": {"range": where, "newText": n}, "data": n}
                  for i, n in enumerate(names) if n.startswith(typed) or not o.part]
+        if o.snippets and can_fill_in:
+            for i in items:
+                i["insertTextFormat"] = 2
+                i["textEdit"]["newText"] += "(${1:a}, ${2:b})$0"
+        if o.snippets and "raw".startswith(typed):
+            # What kind of thing it is says nothing about how it's written.
+            items += [{"label": n, "kind": 15, "sortText": "9", "insertText": "${%s}" % n, "data": n, **more} for n, more in (("raw_a", {}), ("raw_b", {"insertTextFormat": 1}))]
         time.sleep(o.slow)
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"isIncomplete": o.part, "items": items[::-1]}})
     elif method == "completionItem/resolve":
