@@ -420,7 +420,7 @@ fn Named.is_for(n: Named, use: Step) -> bool {
 /// Lists all commands: those for keys, then those for the `:` prompt, and those of plugins.
 pub fn Editor.pick_command(mut e: Editor, mut all: Plugins, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
-    all.give_plugins(true)
+    all.give_plugins(.Commands)
     let p = Picker.new()
     let offers = Offers { count, register: register.clone() }
     let uses = e.uses()

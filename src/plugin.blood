@@ -45,6 +45,8 @@ pub struct Plugin {
     uses: Vec<(str, Option<i64>)> = []
     /// What's wrong with it if nothing imports it: that it has no `plugin`.
     missing: str = ""
+    /// Whether it has no colours, and so is only loaded when a command is asked for.
+    can_wait: bool = false
     /// Whether the host was lost over reading it, so that it isn't tried again until it changes.
     is_bad: bool = false
     /// The same for what it was asked about its language: `colours` or `parts`.
@@ -441,7 +443,7 @@ pub fn Editor.plugin_tones(mut e: Editor, mut all: Plugins, raw: [u8]) -> Vec<To
     // Then it's no language that a plugin could be for.
     if e.path == "" && e.chosen_language is .None { return [] }
     all.refresh()
-    all.give_plugins(false)
+    all.give_plugins(.Colours)
     let text = lossy(raw)
     for i in 0..all.loaded.len() {
         if all.loaded[i].problem != "" || !e.is_for_plugin(all.loaded[i].syntaxes) { continue }
@@ -502,7 +504,7 @@ priv fn decode_part(line: str, text: str) -> (u64, u64, str) fails { PluginFault
 /// Makes `given` what the open file consists of, unless it already is. False if there's no plugin for files like it.
 pub fn Plugins.read_parts(mut all: Plugins, e: Editor) -> bool needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
     all.refresh()
-    all.give_plugins(true)
+    all.give_plugins(.Syntax)
     for i in 0..all.loaded.len() {
         let p = all.loaded[i].clone()
         if !e.is_for_plugin(p.trees) { continue }

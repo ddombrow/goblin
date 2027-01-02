@@ -7,6 +7,7 @@
 ///
 ///     start LANGUAGE NAME SOURCE ...     what plugins in it can use: the files in `runtime/LANGUAGE`
 ///     imports LANGUAGE SOURCE            what a file needs besides those, as names and the files they're in
+///     may-colour LANGUAGE SOURCE         `yes`, or `no` if it's certain that it has no colours or syntax
 ///     load PLUGIN SOURCE NAME SOURCE ... gets a plugin ready, with the files it needs; the answer is its commands, or `none`
 ///                                        and why if all that's wrong is that it's no plugin
 ///     run PLUGIN ...                     runs a command, told as `Editor.input_for` does; the answer is what to do
@@ -75,6 +76,7 @@ priv fn Hosted.answer(mut all: Hosted, asked: Vec<str>) -> Vec<str> fails { Plug
             all.runtimes.push((asked[1].clone(), move r))
         }
         "imports" if asked.len() == 3 => for (name, file) in all.runtimes[all.place_of(asked[1])?].1.imports(asked[2]) { given.push(name.clone()); given.push(file.clone()) }
+        "may-colour" if asked.len() == 3 => given.push(if all.runtimes[all.place_of(asked[1])?].1.may_colour(asked[2]) { "yes" } else { "no" })
         "load" if asked.len() % 2 == 1 => {
             let (script, offers) = all.runtimes[all.place_of(plugin_language(asked[1]))?].1.load(asked[2], pairs_of(asked.view_of()[3..asked.len()]))?
             if move script is .Some(s) { all.scripts.retain({ x => x.0 != asked[1] }); all.scripts.push((asked[1].clone(), move s)) }

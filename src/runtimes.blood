@@ -27,6 +27,10 @@ pub fn start_runtime(language: str, files: Vec<(str, str)>) -> Runtime fails { P
 /// this one.
 pub fn Runtime.imports(r: Runtime, source: str) -> Vec<(str, str)> { match r { .Goblish(g) => g.imports(source), .Roc(g) => g.imports(source) } }
 
+/// Whether a plugin could have colours and syntax for files, if that can be told without loading it. What's only for commands can
+/// wait until one is used.
+pub fn Runtime.may_colour(r: Runtime, source: str) -> bool { match r { .Goblish(_) => true, .Roc(g) => g.may_colour(source) } }
+
 /// Makes a plugin. `files` are those it imports, by what the language calls them. Also gives what it offers. Without a script that's
 /// `none` and why: all that's wrong is that it's no plugin, as it may be there to be imported.
 pub fn Runtime.load(r: Runtime, source: str, files: Vec<(str, str)>) -> (Option<Script>, Vec<str>) fails { PluginFault } {

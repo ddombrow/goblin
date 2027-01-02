@@ -239,8 +239,9 @@ shout = |c| [Replace(c.texts.map(|t| t.text.with_ascii_uppercased()))]
 `runtime/roc/Editor.roc` has what a command is told and can ask for, and the files in `extensions` work as plugins too. goblin
 has the platform itself, so the one in the first line doesn't have to be there. If you have Roc, a link to
 `runtime/roc` named `platform` beside your plugin lets `roc check`, `roc test` and your editor find it. `import Words` is for
-`Words.roc` next to it. Pinfeather has most of Roc 0.1.0, and says so if you use something it lacks. Loading one takes some
-milliseconds more than in Goblish, and running it about as long.
+`Words.roc` next to it. Packages, other folders and files that aren't Roc can't be imported. Pinfeather has nearly all of Roc
+0.1.0, and says so if you use something it lacks. Loading one takes some milliseconds more than in Goblish, and running it
+about as long.
 
 #### A calculator
 
