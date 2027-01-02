@@ -116,3 +116,24 @@ test "a plugin or a language that ends the host costs the others nothing" {
         assert wrong == 2 && first == again
     }
 }
+
+test "the calculator works out a file, and again after a change" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("roc-calc", "/// a = 0.1\n/// b = 0.2\n/// sum =>\nx = f(1)\n", [("calc.roc", lossy(std.sys.Fs.read("plugins/calc.roc")?))])?
+        // Its comments are those of the file's language.
+        t.e.path = "a.rs"
+        let said: Vec<str> = [said_after(mut t, ":calc<ret>")]
+        let first = t.text()
+        said.push(said_after(mut t, ":calc<ret>"))
+        said.push(said_after(mut t, ":calc (a + b) * 10<ret>"))
+        t.keys("ggf1;r5")
+        said.push(said_after(mut t, ":calc<ret>"))
+        let second = t.text()
+        t.keys("u")
+        let undone = t.text()
+        t.end()
+        assert first == "/// a = 0.1\n/// b = 0.2\n/// sum => 0.3\nx = f(1)\n"
+        assert second == "/// a = 0.5\n/// b = 0.2\n/// sum => 0.7\nx = f(1)\n" && undone == "/// a = 0.5\n/// b = 0.2\n/// sum => 0.3\nx = f(1)\n"
+        assert std.text.join(said, ", ") == "1 new answer, the answers are right already, (a + b) * 10 = 3, 1 new answer"
+    }
+}

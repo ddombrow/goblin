@@ -194,6 +194,7 @@ These come with goblin:
 | `comment.goblish` | `Ctrl-c` and `Space c` turn line comments on and off |
 | `increment.goblish` | `Ctrl-a` and `Ctrl-x` add to and subtract from numbers and dates, also `:increment 5` |
 | `reflow.goblish` | `:reflow 100` breaks lines again to fit 100 columns |
+| `calc.roc` | `:calc` works out the sums in a file: [see below](#a-calculator) |
 | `tidy.goblish` | `:sort`, `:shout`, `:surround` and `:trim`, mostly as examples |
 | `roc-syntax.goblish` | Colours and syntax for Roc files |
 
@@ -240,6 +241,26 @@ has the platform itself, so the one in the first line doesn't have to be there. 
 `runtime/roc` named `platform` beside your plugin lets `roc check`, `roc test` and your editor find it. `import Words` is for
 `Words.roc` next to it. Pinfeather has most of Roc 0.1.0, and says so if you use something it lacks. Loading one takes some
 milliseconds more than in Goblish, and running it about as long.
+
+#### A calculator
+
+`plugins/calc.roc` is a bigger example: a tokenizer, a parser and a type for sums, with its own tests, in one file. `:calc` puts
+the answer after each `=>`, in any file. Change a number and run it again, and the old answers are replaced:
+
+```
+- rent = 1_250
+- food = 412.35
+- total = sum => 1662.35
+
+total + 20% => 1994.82
+round(total / 3, 2) => 554.12
+```
+
+A line can give what it works out a name for the lines after it, and can be in a line comment or a list. `sum` is
+everything named since the last empty line or the last `sum`, unless you name something `sum` yourself. There's
+`+ - * / ^`, brackets, percentages and `round`. Numbers are Roc's `Dec`, so `0.1 + 0.2` is exactly `0.3`, and they have 18
+decimal places. `:calc total * 12` only says the answer at the bottom of the screen. If a sum has a mistake, its line
+stays as it is, and goblin says which one it is.
 
 ### How plugins run
 
