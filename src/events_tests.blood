@@ -1,0 +1,461 @@
+/// Listeners, in a real plugin host and in extensions.
+namespace goblin
+
+/// An editor with plugins, and what listens in them.
+priv struct Ears { t: Try, s: Events }
+
+priv fn Ears.new(name: str, text: str, files: Vec<(str, str)>) -> Ears needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = Try.new(name, text, files)?
+    t.e.file = t.files.add_front()
+    let s = Events { plugins: Plugins { dirs: t.all.dirs.clone(), helper: built_goblin(), api: "runtime" } }
+    Ears { t: move t, s: move s }
+}
+
+/// Goes on until nothing is left to do, as the main loop does once you've stopped typing.
+priv fn Ears.rest(mut h: Ears, servers: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let until = std.perf.now_ns() + 20000000000
+    while std.perf.now_ns() < until {
+        let _ = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, servers, 0)
+        h.t.e.move_notes()
+        if h.s.is_done() { return }
+        std.time.sleep(std.time.millis(2))
+    }
+}
+
+priv fn Ears.keys(mut h: Ears, keys: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { h.t.keys(keys); h.rest([]) }
+
+/// `:w`, as the main loop does it.
+priv fn Ears.save(mut h: Ears, line: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for k in parse_keys(":$line<ret>") { h.t.e.key(k.clone()) }
+    h.s.before_saving(mut h.t.e, mut h.t.files, mut h.t.all)
+    let _ = serve(mut h.t.e, mut h.t.d, mut h.t.files, mut h.t.all, mut h.t.clipboard, mut h.t.grammar)
+}
+
+/// What has been remembered since this was asked last, by the first plugin that did.
+priv fn Ears.log(mut h: Ears) -> str {
+    if h.t.all.memory.len() == 0 { return "" }
+    let out = h.t.all.memory[0].1.clone()
+    h.t.all.memory = []
+    out.trim().clone()
+}
+
+priv fn Ears.end(move h: Ears) needs { std.sys.Process } { let Ears { t, s } = move h; s.stop(); t.end() }
+
+/// Notes as places and texts, in order.
+priv fn said_notes(e: Editor) -> str {
+    let out: Vec<str> = []
+    for p in e.problems { out.push("${p.from}-${p.to}${if p.is_error { "!" } else { "" }} ${p.text}") }
+    std.text.join(out, "|")
+}
+
+/// The same for a file, which may not be there, as nothing may leave while there's a host.
+priv fn file_text(path: str) -> str needs { std.sys.Fs } { lossy(std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }) }
+
+/// Remembers each event it's told of.
+priv const LOGS: str = "let all = [Opened, Closed, Left, Paused, Typed, Moved, ModeChanged, Ran, Saving, Saved, ProblemsChanged, ServerStarted, ServerStopped, SettingsChanged, FocusGained, FocusLost, BranchChanged, ChangesChanged]
+let names = [(\"Opened\", Opened), (\"Closed\", Closed), (\"Left\", Left), (\"Paused\", Paused), (\"Typed\", Typed), (\"Moved\", Moved), (\"ModeChanged\", ModeChanged), (\"Ran\", Ran), (\"Saving\", Saving), (\"Saved\", Saved), (\"ProblemsChanged\", ProblemsChanged), (\"ServerStarted\", ServerStarted), (\"ServerStopped\", ServerStopped), (\"SettingsChanged\", SettingsChanged), (\"FocusGained\", FocusGained), (\"FocusLost\", FocusLost), (\"BranchChanged\", BranchChanged), (\"ChangesChanged\", ChangesChanged)]
+let log (c: Context) =
+    let name = names |> List.filter_map (fun (n, e) -> if e = c.event then Some n else None) |> Str.join \"\"
+    let text = c.texts |> List.map (fun t -> t.text) |> Str.join \"\"
+    [Remember $\"{c.memory}{name}({c.arg}) {c.path} {Str.len text} {c.mode}\\n\"]
+let plugin = [Listener { on = all, gets = Everything, run = log }]
+"
+
+/// Only the events, and of `Moved` nothing, as nearly everything does that.
+priv fn events_in(log: str) -> str {
+    let out: Vec<str> = []
+    for line in log.split("\n") { let one = "${line[0..line.find(")") ?? 0]})"; if one != ")" && one != "Moved()" { out.push(one) } }
+    std.text.join(out, " ")
+}
+
+test "every event" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-all", "ab\ncd\n", [("log.goblish", LOGS.clone())])?
+        h.rest([])
+        let first = h.log()
+        let got: Vec<(str, str)> = []
+        h.keys("ixy"); got.push(("typed", events_in(h.log())))
+        h.keys("<esc>"); got.push(("left insert", events_in(h.log())))
+        h.keys("j"); got.push(("moved", h.log()))
+        h.keys("ma("); got.push(("nothing there", events_in(h.log())))
+        h.keys(":set scrolloff 3<ret>"); got.push(("set", events_in(h.log())))
+        let folder = h.t.all.dirs[0].clone()
+        h.save("w $folder/b.txt"); h.rest([]); got.push(("saved", events_in(h.log())))
+        h.keys(":n<ret>"); let left = h.log(); got.push(("left", events_in(left)))
+        h.keys("ga"); got.push(("back", events_in(h.log())))
+        h.keys(":o $folder/log.goblish<ret>"); got.push(("opened", events_in(h.log())))
+        h.keys(":bc<ret>"); let closed = h.log(); got.push(("closed", events_in(closed)))
+        h.rest(["gopls"]); got.push(("server", events_in(h.log())))
+        h.rest([]); got.push(("no server", events_in(h.log())))
+        h.t.e.set_problems([Problem { from: 0, to: 1, is_error: true, text: "bad" }]); h.rest([]); got.push(("problems", events_in(h.log())))
+        h.s.focus(h.t.e, false); h.rest([]); got.push(("away", events_in(h.log())))
+        h.s.focus(h.t.e, true); h.rest([]); got.push(("here", events_in(h.log())))
+        h.t.e.changes.asked = "x"; h.t.e.changes.branch = "main"; h.rest([]); got.push(("git", events_in(h.log())))
+        h.t.e.changes.branch = "other"; h.rest([]); got.push(("branch", events_in(h.log())))
+        h.t.e.changes.hunks = [Hunk { from: 0, to: 1, was_from: 0, was_to: 1 }]; h.rest([]); got.push(("changes", events_in(h.log())))
+        let said = h.t.e.status.clone()
+        h.end()
+        assert "$said" == ""
+        // The first is that the plugin is new.
+        assert first == "Opened() a.c 6 normal\nMoved() a.c 6 normal"
+        let wanted: Vec<(str, str)> = [
+            ("typed", "Paused() ModeChanged(normal) Typed(xy) Ran(insert_mode)"),
+            ("left insert", "ModeChanged(insert) Ran(normal_mode)"),
+            ("moved", "Moved() a.c 8 normal\nRan(move_line_down) a.c 8 normal"),
+            ("nothing there", "Ran(select_textobject_around)"),
+            ("set", "Ran(command_mode set) SettingsChanged()"),
+            ("saved", "Saving() Saved() Ran(command_mode w)"),
+            ("left", "Left() Ran(command_mode n)"),
+            ("back", "Ran(goto_last_accessed_file)"),
+            ("opened", "Left() Opened() Ran(command_mode o)"),
+            ("closed", "Closed() Ran(command_mode bc)"),
+            ("server", "ServerStarted(gopls)"),
+            ("no server", "ServerStopped(gopls)"),
+            ("problems", "ProblemsChanged()"),
+            ("away", "FocusLost()"),
+            ("here", "FocusGained()"),
+            ("git", ""),
+            ("branch", "BranchChanged(main)"),
+            ("changes", "ChangesChanged()"),
+        ]
+        for i in 0..wanted.len() { assert "${got[i].0}: ${got[i].1}" == "${wanted[i].0}: ${wanted[i].1}" }
+        // About the one that was left, and a file that's gone has no text.
+        assert left.contains("Left() extensions/build/events-all/b.txt 8 normal")
+        assert closed.contains("Closed() extensions/build/events-all/log.goblish 0 normal")
+    }
+}
+
+priv const MARKS_X: str = "let on_x (c: Context) =
+    let text = c.texts |> List.map (fun t -> t.text) |> Str.join \"\"
+    match Str.find \"x\" text with
+    | Some at -> [Notes [{ from = at, to = at + 1, text = \"an x\", error = false }], Show \"has x\"]
+    | None -> [Notes [], Show \"\"]
+let plugin = [Listener { on = [Opened, Paused], gets = Everything, run = on_x }]
+"
+
+test "notes and words in the status line" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-notes", "abx\ncd\n", [("marks.goblish", MARKS_X.clone())])?
+        h.rest([])
+        let first = said_notes(h.t.e)
+        // Beside what a server found, which comes and goes by itself.
+        h.t.e.set_problems([Problem { from: 4, to: 5, is_error: true, text: "bad" }])
+        let both = said_notes(h.t.e)
+        h.t.e.set_problems([])
+        let one = said_notes(h.t.e)
+        let here = h.t.e.problem_here() is .Some(_)
+        let shown = h.t.e.status_part("plugins", 0)
+        let counted = h.t.e.status_part("diagnostics", 0)
+        // They move with the text before the plugin has seen it, also back.
+        h.t.keys("iéé<esc>"); h.t.e.move_notes()
+        let moved = said_notes(h.t.e)
+        h.t.keys("u"); h.t.e.move_notes()
+        let back = said_notes(h.t.e)
+        h.keys("gg]d")
+        let at = h.t.e.selection.main().from()
+        h.keys("d")
+        let none = "${said_notes(h.t.e)}${h.t.e.status_part("plugins", 0)}"
+        h.keys("u")
+        let again = said_notes(h.t.e)
+        // A plugin that's gone shows nothing.
+        sh("rm ${h.t.all.dirs[0]}/marks.goblish")
+        h.keys("ix<esc>")
+        let gone = "${said_notes(h.t.e)}${h.t.e.status_part("plugins", 0)}"
+        h.end()
+        assert "$first; $both; $one; $shown; $counted" == "2-3 an x; 2-3 an x|4-5! bad; 2-3 an x; has x; "
+        assert here && at == 2
+        assert "$moved; $back; $none; $again; $gone" == "6-7 an x; 2-3 an x; ; 2-3 an x; "
+    }
+}
+
+priv const BEFORE: str = "let up (c: Context) = [Replace (List.map (fun t -> Str.to_upper t.text) c.texts), Show \"up\"]
+let plugin = [Listener { on = [Saving], gets = Everything, run = up }]
+"
+
+test "before saving the text can change, and it's saved in any case" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-saving", "ab\n", [("up.goblish", BEFORE.clone())])?
+        let path = "${h.t.all.dirs[0]}/a.txt"
+        h.t.e.path = path.clone()
+        h.save("w")
+        let (saved, said) = (file_text(path), h.t.e.status.clone())
+        h.t.keys("u")
+        let undone = h.t.text()
+        // All those that are saved, also in the back.
+        h.t.keys("ic<esc>:n<ret>id<esc>")
+        h.t.e.path = "${h.t.all.dirs[0]}/b.txt"
+        h.save("wa")
+        let all = "${file_text(path)}${file_text("${h.t.all.dirs[0]}/b.txt")}"
+        // One that fails, never ends or asks for what it can't, costs nothing but its own answer.
+        let bad: Vec<str> = []
+        for body in ["failwith \"no\"", "[Insert \"x\"]", "[Change [{ from = 9999, to = 9999, text = \"\" }], Notes [{ from = 0, to = 1, text = \"n\", error = false }]]", "while true do ()\n    []"] {
+            h.t.write("up.goblish", "let bad (c: Context) =\n    $body\nlet plugin = [Listener { on = [Saving], gets = Everything, run = bad }]\n")
+            h.t.keys("ie<esc>")
+            h.save("w")
+            bad.push("${h.t.e.status} ${h.t.e.is_modified()} ${h.t.e.problems.len()}")
+            // And then not again.
+            h.t.keys("ie<esc>")
+            h.save("w")
+            bad.push("${h.t.e.status.contains("listen")}")
+        }
+        h.end()
+        assert "$saved $said" == "AB\n wrote 3 bytes to extensions/build/events-saving/a.txt"
+        assert "$undone $all" == "ab\n CAB\nD\n"
+        for i in 0..4 { assert "$i ${bad[i * 2].contains("wrote ")} ${bad[i * 2].contains("up.goblish doesn't listen any more: ")} ${bad[i * 2].ends_with(" false 0")} ${bad[i * 2 + 1]}" == "$i true true true false" }
+        assert bad[0].contains("no") && bad[2].contains("before saving") && bad[4].contains("byte 9999")
+    }
+}
+
+test "a listener that does what it can't is switched off" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let two = "let plugin = [
+    Listener { on = [Opened, Paused], gets = Everything, run = fun c -> [Insert \"x\"] },
+    Listener { on = [Opened, Paused], gets = Lines, run = fun c -> [Show $\"{List.len c.texts}\"] },
+    Command { name = \"hi\", doc = \"\", gets = Lines, run = fun c -> [Status \"hi\"] }
+]
+"
+        let h = Ears.new("events-off", "ab\n", [("two.goblish", two.clone())])?
+        h.rest([])
+        let first = "${h.t.text()}${h.t.e.status}"
+        // Its other listeners and its commands go on.
+        h.keys("oc<esc>%<A-s>")
+        h.keys("ix<esc>")
+        let second = "${h.t.e.status}${h.t.e.status_part("plugins", 0)}"
+        h.keys(":hi<ret>")
+        let hi = h.t.e.status.clone()
+        // Once it has changed it's tried again, and one that's wrong says so once.
+        h.t.write("two.goblish", two.replace("Insert \"x\"", "Status \"well\""))
+        h.keys("ix<esc>")
+        let well = h.t.e.status.clone()
+        h.t.write("two.goblish", two.replace("Insert", "Inser"))
+        h.keys("ix<esc>")
+        let wrong = h.t.e.status.clone()
+        h.keys("ix<esc>")
+        let once = h.t.e.status.clone()
+        h.end()
+        assert first == "ab\ntwo.goblish doesn't listen any more: only `Saving` may change the text or what's selected"
+        assert "$second $hi $well" == "2 hi well"
+        assert wrong.starts_with("two.goblish: line 2") && once == ""
+    }
+}
+
+test "nothing runs while you type, nor about a text that has changed" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let slow = "let rec count n = if n = 0 then 0 else count (n - 1)
+let plugin = [Listener { on = [Opened, Paused], gets = Everything, run = fun c ->
+    let none = count 300000
+    [Remember $\"{c.memory}{c.texts |> List.map (fun t -> t.text) |> Str.concat |> Str.trim},\"] }]
+"
+        let h = Ears.new("events-quiet", "a\n", [("slow.goblish", slow.clone())])?
+        let later = std.perf.now_ns() + 3600000000000
+        let when = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, [], later)
+        let is_idle = h.s.plugins.loaded.len() == 0 && when == later
+        // It starts, and then there's another text, and another after that.
+        let _ = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, [], 0)
+        let is_running = h.s.busy is .Some(_)
+        h.t.keys("ib")
+        h.rest([])
+        let log = h.log()
+        // What's typed isn't cut in two by it.
+        h.t.keys("c<esc>u")
+        let undone = h.t.text()
+        h.end()
+        assert is_idle && is_running
+        assert "$log $undone" == "ba,ba, a\n"
+    }
+}
+
+test "what's remembered is there for commands too, and the screen can be told" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let plugin = "let plugin = [
+    Listener { on = [Moved], gets = Screen, run = fun c -> [Remember (c.texts |> List.map (fun t -> $\"{t.line}:{t.text}\") |> Str.concat)] },
+    Command { name = \"what\", doc = \"\", gets = Screen, run = fun c -> [Status (Str.replace \"\\n\" \"/\" c.memory), Show \"cmd\"] },
+    Command { name = \"much\", doc = \"\", gets = Lines, run = fun c -> [Remember (Str.repeat 70000 \"x\")] }
+]
+"
+        let h = Ears.new("events-memory", "a\nb\nc\nd\n", [("mem.goblish", plugin.clone())])?
+        h.t.e.height = 2
+        h.t.e.top = 1
+        h.rest([])
+        h.t.keys(":what<ret>")
+        h.t.wait()
+        let said = "${h.t.e.status} ${h.t.e.status_part("plugins", 0)}"
+        h.t.keys(":much<ret>")
+        h.t.wait()
+        let much = h.t.e.status.clone()
+        h.end()
+        assert "$said $much" == "1:b/c/ cmd the plugin's answer is no good: it wants more than 64 KB to be remembered"
+    }
+}
+
+/// Why an extension says it failed.
+priv fn crash_of(path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let child = start_plugin(built_goblin(), path, 2000000000) catch { PluginFault { .. } => return "" }
+    let at = 0u64
+    let _ = give(mut child, pack(["command", "1", "crash"]), mut at)
+    end_of(move child)
+}
+
+test "extensions listen too" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        for name in ["blood-probe", "probe"] {
+            if !std.sys.Fs.exists("extensions/build/tests/$name.extension")? { continue }
+            let h = Ears.new("events-$name", "ab\n", [])?
+            sh("cp extensions/build/tests/$name.extension ${h.t.all.dirs[0]}/")
+            h.rest([])
+            let opened = "${h.t.e.status_part("plugins", 0)} ${h.t.e.status.contains(";normal;c;")}"
+            h.keys("~")
+            let paused = h.t.e.status.contains("Ab")
+            // And with one that doesn't work.
+            let fault = crash_of("${h.t.all.dirs[0]}/$name.extension")
+            h.end()
+            assert "$name $opened $paused ${fault != ""}" == "$name first true true true"
+        }
+    }
+}
+
+test "the examples" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-examples", "\n\na // TODO: é \n\n\n\nFIXME\n", [("todo.roc", file_text("examples/todo.roc")), ("tidy_on_save.goblish", file_text("examples/tidy_on_save.goblish"))])?
+        h.t.e.path = "${h.t.all.dirs[0]}/a.txt"
+        h.rest([])
+        let found = "${said_notes(h.t.e)} ${h.t.e.status_part("plugins", 0)}"
+        h.save("w")
+        let saved = file_text(h.t.e.path)
+        h.rest([])
+        let after = said_notes(h.t.e)
+        let said = h.t.e.status.clone()
+        h.end()
+        assert found == "7-11 TODO: é|20-25! FIXME 2 to do"
+        assert "$saved$after" == "a // TODO: é \n\nFIXME\n5-9 TODO: é|16-21! FIXME"
+        assert said.starts_with("wrote ") && !said.contains(";")
+    }
+}
+
+test "a plugin's answer that's no good leaves the notes of others where they belong" {
+    for by_listener in [false, true] {
+        let e = Editor.new(std.bytes.of_str("éa x\n"))
+        let all = Plugins { dirs: [], helper: "" }
+        e.take_notes("a", [.Notes { list: [(4, 5, false, "x")] }])
+        e.keys("iéé<esc>")
+        let bad: Vec<Action> = [.Notes { list: [(0, 2, false, "b")] }, .Change { edits: [(1, 1, "no")] }]
+        if by_listener { let _ = e.obey_listener("b", bad, e.root, e.age, [], .Everything) } else { e.obey_command(mut all, "b", bad, [], .Everything) }
+        e.move_notes()
+        provide { std.sys.SystemProcess } { all.stop() }
+        assert "$by_listener ${said_notes(e)}" == "$by_listener 8-9 x"
+    }
+}
+
+test "what an answer says is only shown if it counts" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let plugin = "let plugin = [Listener { on = [Paused], gets = Everything, run = fun c -> [Status (c.texts |> List.map (fun t -> Str.trim t.text) |> Str.concat), Remember $\"{c.memory}+\"] }]\n"
+        let h = Ears.new("events-status", "a\n", [("say.goblish", plugin.clone())])?
+        h.rest([])
+        h.t.keys("ib<esc>")
+        let _ = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, [], 0)
+        let is_running = h.s.busy is .Some(_)
+        h.t.keys("ic<esc>")
+        // It answers about the text before that.
+        std.time.sleep(std.time.millis(300))
+        h.t.e.status = ""
+        h.s.go_on(mut h.t.e, mut h.t.files, mut h.t.all, 0)
+        let early = h.t.e.status.clone()
+        h.rest([])
+        let (late, runs) = (h.t.e.status.clone(), h.log())
+        // The same once more, but seeing the change before the answer.
+        h.t.keys("id<esc>")
+        let _ = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, [], 0)
+        h.t.keys("ie<esc>")
+        std.time.sleep(std.time.millis(300))
+        h.rest([])
+        let once = h.log()
+        h.end()
+        assert is_running
+        assert "$early; $late; $runs; $once" == "; bca; +; +"
+    }
+}
+
+test "what's typed without a rest is only kept up to a point" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-long", "a\n", [])?
+        for _ in 0..50 {
+            h.t.e.typed_in = "é".repeat(1000)
+            h.t.e.ran = ["a_long_name_for_a_command".repeat(20)]
+            let _ = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, [], std.perf.now_ns() + 3600000000000)
+        }
+        let most = 0u64
+        for x in h.s.heard { most = std.num.max(most, x.arg.len()) }
+        h.end()
+        assert most >= MOST_KEPT && most <= MOST_KEPT * 2
+    }
+}
+
+test "a file without a name isn't changed by saving all" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-unnamed", "ab\n", [("up.goblish", BEFORE.clone())])?
+        h.t.e.path = ""
+        h.t.keys("ic<esc>")
+        h.save("wa")
+        let text = h.t.text()
+        h.end()
+        assert "$text" == "cab\n"
+    }
+}
+
+test "a file that's read again just before you leave it has changed" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-again", "ab\n", [("log.goblish", LOGS.clone())])?
+        let path = "${h.t.all.dirs[0]}/a.txt"
+        h.t.e.path = path.clone()
+        h.save("w")
+        h.rest([])
+        let _ = h.log()
+        sh("echo cd > $path")
+        h.t.keys(":e!<ret>:n<ret>")
+        h.rest([])
+        let log = h.log()
+        h.end()
+        assert log.contains("Paused() $path")
+    }
+}
+
+test "a listener from a module that a plugin imports" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-import", "ab\n", [("uses.goblish", "import Helper\nlet plugin = Helper.offers\n"), ("helper.goblish", "let offers = []\n")])?
+        h.rest([])
+        let before = "${h.t.e.status}${h.t.e.status_part("plugins", 0)}"
+        h.t.write("helper.goblish", "let offers = [Listener { on = [Opened], gets = Lines, run = fun c -> [Show \"helped\"] }]\n")
+        // While none listen it only looks now and then.
+        h.s.looked_at = 0
+        h.keys("ix<esc>")
+        let after = "${h.t.e.status}${h.t.e.status_part("plugins", 0)}"
+        h.end()
+        // The calculator imports too, but nothing with a listener is beside it.
+        let c = Ears.new("events-calc", "ab\n", [("calc.roc", file_text("plugins/calc.roc"))])?
+        c.rest([])
+        let is_hosted = c.s.plugins.hosted is .Some(_)
+        c.end()
+        assert "$before; $after; $is_hosted" == "; helped; false"
+    }
+}
+
+test "an extension that doesn't read holds nothing up" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let h = Ears.new("events-deaf", "some words\n".repeat(20000), [])?
+        let dir = h.t.all.dirs[0].clone()
+        // In place of goblin, which would confine it: it says what it offers, and then only sleeps.
+        let offers = pack(["goblin 7", "listener", "2", "everything", "Opened"])
+        let _ = try { std.sys.Fs.write("$dir/offers", offers)?; std.sys.Fs.write("$dir/stuck.extension", [])?; std.sys.Fs.write("$dir/helper", std.bytes.of_str("#!/bin/sh\nif [ \"$$3\" = commands ]; then cat \"$${0%/*}/offers\"; else exec sleep 5; fi\n"))?; true } catch { std.sys.IoError { .. } => false }
+        sh("chmod +x $dir/helper")
+        h.s.plugins.helper = std.sys.Fs.resolve("$dir/helper") catch { std.sys.IoError { .. } => "" }
+        let start = std.perf.now_ns()
+        let _ = h.s.step(mut h.t.e, mut h.t.files, mut h.t.all, [], 0)
+        let took = (std.perf.now_ns() - start) / 1000000
+        let is_running = h.s.busy is .Some(_)
+        h.rest([])
+        let said = h.t.e.status.clone()
+        h.end()
+        assert is_running && took < 1000
+        assert said == "stuck.extension doesn't listen any more: it took too long"
+    }
+}

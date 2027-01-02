@@ -8,7 +8,7 @@ tag=$1 downloads=$2 bundles=$3
 base=https://github.com/$GITHUB_REPOSITORY/releases/download/$tag
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for name in main highlighter language; do cp "$bundles/$name"/*.tar.zst "$tmp/"; done
+for name in main listener highlighter language; do cp "$bundles/$name"/*.tar.zst "$tmp/"; done
 cp "$downloads"/*.tar.gz "$tmp/"
 url() { echo "$base/$(cd "$bundles/$1" && ls ./*.tar.zst | sed 's|^\./||')"; }
 (cd "$tmp" && sha256sum ./*.tar.* | sed 's|\./||' > SHA256SUMS)
@@ -21,6 +21,7 @@ and build it with \`roc build NAME.roc --output=NAME.extension\`:
 
 \`\`\`roc
 app [commands] { pf: platform "$(url main)" }
+app [commands, listeners] { pf: platform "$(url listener)" }
 app [extensions, highlight] { pf: platform "$(url highlighter)" }
 app [extensions, highlight, parts] { pf: platform "$(url language)" }
 \`\`\`

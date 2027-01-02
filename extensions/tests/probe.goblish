@@ -1,13 +1,20 @@
 // The same plugin as `probe.roc`, `probe-syntax.roc` and `extensions/blood/probe`, for `src/contract_tests.blood`: it uses all that
 // goblin and plugins can say to each other.
 
+let every = [("Opened", Opened), ("Closed", Closed), ("Left", Left), ("Paused", Paused), ("Typed", Typed), ("Moved", Moved), ("ModeChanged", ModeChanged), ("Ran", Ran), ("Saving", Saving), ("Saved", Saved), ("ProblemsChanged", ProblemsChanged), ("ServerStarted", ServerStarted), ("ServerStopped", ServerStopped), ("SettingsChanged", SettingsChanged), ("FocusGained", FocusGained), ("FocusLost", FocusLost), ("BranchChanged", BranchChanged), ("ChangesChanged", ChangesChanged)]
+
 let back_or_not (s: Selection) = if s.back then "back" else ""
+
+let error_or_not (n: Note) = if n.error then "error" else ""
 
 // All it's told, in one line.
 let told (c: Context) =
     let selections = c.selections |> List.map (fun s -> $"{s.from}-{s.to}{back_or_not s}") |> Str.join ","
     let texts = c.texts |> List.map (fun t -> $"{t.from}:{t.line}:{t.text}") |> Str.join ","
-    Str.join ";" [c.arg, c.path, $"{c.count}", c.register, c.eol, $"{c.tab}", c.indent, Str.join "," c.comment.line, c.comment.open, c.comment.close, selections, texts]
+    let event = every |> List.filter_map (fun (name, e) -> if e = c.event then Some name else None) |> Str.join ","
+    let changes = c.changes |> List.map (fun x -> $"{x.from}-{x.to}") |> Str.join ","
+    let problems = c.problems |> List.map (fun p -> $"{p.from}-{p.to}:{error_or_not p}:{p.text}") |> Str.join ","
+    Str.join ";" [event, c.mode, c.language, c.branch, changes, problems, c.memory, c.arg, c.path, $"{c.count}", c.register, c.eol, $"{c.tab}", c.indent, Str.join "," c.comment.line, c.comment.open, c.comment.close, selections, texts]
 
 let tell (c: Context) = [Status (told c)]
 
@@ -16,7 +23,10 @@ let all (c: Context) = [
     Replace ["a", "", "b\n"],
     Insert "i",
     Select [{ from = 1, to = 2, back = true }, { from = 3, to = 4, back = false }],
-    Status "s"
+    Status "s",
+    Notes [{ from = 1, to = 2, text = "n", error = true }, { from = 3, to = 3, text = "m", error = false }],
+    Show "w",
+    Remember "r\n"
 ]
 
 let crash (c: Context) = failwith "on purpose"
@@ -44,5 +54,7 @@ let plugin = [
     Command { name = "nothing", doc = "", gets = Everything, run = fun c -> [] },
     Command { name = "crash", doc = "", gets = Lines, run = crash },
     Command { name = "forever", doc = "", gets = Lines, run = forever },
+    Listener { on = [Opened, Saving], gets = Screen, run = fun c -> [Show "first"] },
+    Listener { on = every |> List.map (fun (name, e) -> e), gets = Everything, run = tell },
     Language { extensions = ["probe", "prb"], highlight = highlight, parts = Some parts }
 ]

@@ -1,0 +1,18 @@
+// Takes out empty lines at the start of a file, and all but one of several in a row, whenever you save it. The same by hand is
+// `:one-empty-line`. It's an example of a plugin that changes what's saved. To have it, put it in ~/.config/goblin/plugins.
+
+// Each line, and whether the one before it was empty too. The first counts as after an empty one.
+let rec keep was_empty lines kept = match lines with
+    | [] -> List.rev kept
+    | line :: rest ->
+        let is_empty = Str.trim line = ""
+        if is_empty && was_empty then keep true rest kept else keep is_empty rest (line :: kept)
+
+let tidied text = Str.split "\n" text |> (fun lines -> keep true lines []) |> Str.join "\n"
+
+let tidy (c: Context) = [Replace (List.map (fun t -> tidied t.text) c.texts)]
+
+let plugin = [
+    Command { name = "one-empty-line", doc = "Leave one empty line where there are several", gets = Everything, run = tidy },
+    Listener { on = [Saving], gets = Everything, run = tidy }
+]

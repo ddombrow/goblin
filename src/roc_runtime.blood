@@ -12,7 +12,7 @@ priv const ROC_TONES_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 
 priv const ROC_LOAD_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 5000000 }
 
 /// The files that have a platform each. The others in `runtime/roc` are modules.
-priv const PLATFORMS: [str; 3] = ["main", "highlighter", "language"]
+priv const PLATFORMS: [str; 4] = ["main", "listener", "highlighter", "language"]
 
 /// What's in `runtime/roc`.
 pub struct RocRuntime { platform: Vec<pinfeather.Source> }
@@ -38,11 +38,11 @@ priv fn platform_of(source: str) -> Option<str> {
     let .App { provides, .. } = p.header else { return .None }
     let all: Vec<str> = []
     for g in provides { all.push(p.ast.names[g.name].clone()) }
-    .Some(if all.contains("parts") { "language" } else if all.contains("highlight") { "highlighter" } else { "main" })
+    .Some(if all.contains("parts") { "language" } else if all.contains("highlight") { "highlighter" } else if all.contains("listeners") { "listener" } else { "main" })
 }
 
 /// The header says so, and reading that is much quicker than the rest.
-pub fn RocRuntime.may_colour(_r: RocRuntime, source: str) -> bool { (platform_of(source) ?? "main") != "main" }
+pub fn RocRuntime.may_colour(_r: RocRuntime, source: str) -> bool { let p = platform_of(source) ?? "main"; p == "highlighter" || p == "language" }
 
 pub fn RocRuntime.load(r: RocRuntime, source: str, files: Vec<(str, str)>) -> (Option<RocScript>, Vec<str>) fails { PluginFault } {
     let name = platform_of(source) ?? return (.None, ["none", "this is no plugin: it has to start with `app [commands] { pf: platform \"platform/main.roc\" }`"])

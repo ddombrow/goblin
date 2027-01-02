@@ -30,7 +30,8 @@ highlight : Str -> List(Syntax.Span)
 highlight = |line| [{ len: line.to_utf8().len(), tone: Comment }]
 END
 cp comment.roc roc-syntax.roc "$tmp/"
-for pair in comment:main quiet:highlighter roc-syntax:language; do
+cp tests/probe.roc "$tmp/"
+for pair in comment:main probe:listener quiet:highlighter roc-syntax:language; do
     extension=${pair%:*} platform=${pair#*:}
     url=http://127.0.0.1:$port/$(cd "$out" && ls "$platform"/*.tar.zst)
     sed "s|platform/$platform\.roc|$url|" "$tmp/$extension.roc" > "$tmp/$extension.new"
@@ -42,6 +43,7 @@ done
 # Those for this system also have to run.
 target=$(host/target.sh)
 "$tmp/comment.$target" commands | grep -q "Turn line comments" || { echo "the extension doesn't work" >&2; exit 1; }
+"$tmp/probe.$target" commands | grep -q ChangesChanged || { echo "the listeners don't work" >&2; exit 1; }
 "$tmp/quiet.$target" commands | grep -q quiet || { echo "the highlighter doesn't work" >&2; exit 1; }
 "$tmp/roc-syntax.$target" commands | grep -q roc || { echo "the language doesn't work" >&2; exit 1; }
 echo "Extensions can be built from the bundles for every system."

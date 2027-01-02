@@ -96,13 +96,15 @@ priv fn start() -> u8
     }
     let clipboard = find_clipboard()
     let plugins = Plugins { dirs: plugin_dirs(), helper: own_program(), api: runtime_dir() }
+    let events = Events { plugins: Plugins { dirs: plugin_dirs(), helper: own_program(), api: runtime_dir() } }
     let live = Live { home: std.sys.Env.var_non_empty("HOME") ?? "", search_path: std.sys.Env.var_non_empty("PATH") ?? "" }
     files.home = live.home.clone()
     let git = Git { env: git_env() }
-    run(mut host, mut e, mut d, mut files, mut plugins, mut live, mut git, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
+    run(mut host, mut e, mut d, mut files, mut plugins, mut events, mut live, mut git, mut clipboard, Grammar { dir: "${runtime_dir()}/grammars" })
     live.stop()
     git.stop()
     plugins.stop()
+    events.stop()
     let _ = terminal.Host.close(move host)
     0
 }
@@ -116,7 +118,7 @@ priv fn new_screen(host: terminal.Host) -> terminal.Screen needs { std.sys.Env, 
 
 priv fn open_host() -> terminal.Host needs { std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } { terminal.Host.open_options(terminal.HostOptions { mouse: false }) }
 
-priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut live: Live, mut git: Git, mut clipboard: Clipboard, move grammar: Grammar)
+priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins, mut events: Events, mut live: Live, mut git: Git, mut clipboard: Clipboard, move grammar: Grammar)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, Shell }
 {
     let screen = new_screen(host)
@@ -124,6 +126,8 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
     let shape: Option<Mode> = .None
     let rev = 0u64
     let idle = 0u64
+    // From when on you're not typing, as far as listeners go.
+    let rested = 0u64
     let open = true
     // Typed and not done yet, as a macro is playing.
     let ahead: Vec<Input> = []
@@ -140,6 +144,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         live.step(mut e, mut d, mut files, mut plugins)
         // Enter may have been pressed in a list before the server had filled it.
         if open && e.requests.len() > 0 {
+            events.before_saving(mut e, mut files, mut plugins)
             ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
         }
@@ -149,6 +154,9 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         let list_look = git.list_on(mut e, 0)
         let compare_at = e.compare()
         let save_at = saving.step(mut e, mut d, mut files)
+        // Once there's something on the screen.
+        let listen_at = if rev == 0 { std.perf.now_ns() } else { events.step(mut e, mut files, mut plugins, live.servers(), if e.is_playing() || ahead.len() > 0 { std.perf.now_ns() + CALM_NS } else { rested }) }
+        e.move_notes()
         grammar.load(mut e)
         e.above = files.rows_above(e, screen.grid.rows)
         e.fit(screen.grid.rows - e.above)
@@ -186,7 +194,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         if is_early || is_looking { due = std.perf.now_ns() }
         if building is .Some(_) { let soon = std.perf.now_ns() + BUILDING_NS; if due == 0 || due > soon { due = soon } }
         if plugins.is_waiting() { let soon = std.perf.now_ns() + HOSTING_NS; if due == 0 || due > soon { due = soon } }
-        for look in [live.next_look(e), git_look, list_look, compare_at, save_at, shells.next_look()] { if look != 0 && (due == 0 || due > look) { due = look } }
+        for look in [live.next_look(e), git_look, list_look, compare_at, save_at, listen_at, shells.next_look()] { if look != 0 && (due == 0 || due > look) { due = look } }
         let got = host.read(due, mut input)
         if got < 0 { break }
         let more = input.view_of()[0..got.to_u64()]
@@ -197,7 +205,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
                 .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE && key_of(code, mods) is .Some(k) { ahead.push(.Key { key: move k }) }
                 .Paste { span } => ahead.push(.Paste { text: lossy(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]) })
                 .Resize { cols, rows, .. } => screen.fit(std.num.min(cols, 65535).to_u16(), std.num.min(rows, 65535).to_u16())
-                .Focus { gained } => if !gained && e.settings.looks.saves_on_leaving { files.save_changed(mut e, mut d) }
+                .Focus { gained } => { events.focus(e, gained); if !gained && e.settings.looks.saves_on_leaving { files.save_changed(mut e, mut d) } }
                 _ => {}
             }
         }
@@ -215,6 +223,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
                 match ahead[done].clone() { .Key { key } => e.key(key), .Paste { text } => e.paste_text(text) }
                 done += 1
             } else { break }
+            events.before_saving(mut e, mut files, mut plugins)
             ask_live(mut e, mut d, mut files, mut plugins, mut live)
             open = serve(mut e, mut d, mut files, mut plugins, mut clipboard, mut grammar)
             e.go_folder(mut files, mut live)
@@ -242,6 +251,7 @@ priv fn run(mut host: terminal.Host, mut e: Editor, mut d: Disk, mut files: File
         for i in done..ahead.len() { rest.push(ahead[i].clone()) }
         ahead = move rest
         let now = std.perf.now_ns()
+        if got > 0 || e.is_playing() { rested = now + CALM_NS }
         if got > 0 || e.is_playing() { idle = now + IDLE_NS } else if idle != 0 && now >= idle { idle = 0; keep_recovery(mut e, mut d) }
     }
     stop_building(move building)
@@ -305,6 +315,7 @@ pub fn serve(mut e: Editor, mut d: Disk, mut files: Files, mut plugins: Plugins,
             .AskServer { .. } | .GoPlace { .. } | .Rename { .. } | .Act { .. } => {}
             // It was saved as it is.
             .Unformatted { why } => { let said = e.status.clone(); e.complain("$said; not formatted: $why") }
+            .AndSay { why } => { let said = e.status.clone(); e.complain(if said == "" { why.clone() } else { "$said; $why" }) }
             .Reload => match reload(mut e, mut d) { .Ok(is_new) => e.say(if is_new { "read ${shown_name(e)} again" } else { "nothing was different" }), .Err(said) => e.complain(said) }
             .ReloadAll => files.reload_all(mut e, mut d)
             .Move { path, force } => files.move_to(mut e, mut d, path, force)

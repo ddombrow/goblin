@@ -56,21 +56,33 @@ priv fn telling(command: str) -> Vec<str> {
     [
         "command", "1", command.clone(), "arg", "1", "an arg", "path", "1", "a/é.c", "count", "1", "3", "register", "1", "x", "eol", "1", "\r\n", "tab", "1", "8", "indent", "1", "\t",
         "comment", "4", "/*", "*/", "//", "///", "selections", "6", "1", "2", "", "5", "9", "back", "texts", "6", "0", "0", "one", "7", "2", "zwei ü",
+        "mode", "1", "select", "language", "1", "c", "branch", "1", "a/b", "changes", "4", "1", "2", "4", "4",
+        "problems", "8", "0", "1", "error", "bad", "3", "3", "", "so: so", "memory", "1", "m\n",
         // From a later goblin.
         "news", "2", "a", "b",
     ]
 }
 
+/// The same for a listener, which has no name.
+priv fn hearing(nth: str, event: str) -> Vec<str> {
+    let out = telling("")
+    for x in ["listener", "1", nth.clone(), "event", "1", event.clone()] { out.push(x.clone()) }
+    out
+}
+
 test "every language on both paths says the same" {
     provide { std.sys.SystemFs, std.sys.SystemProcess } {
         let cases: Vec<(str, Vec<str>, str)> = [
-            ("run", telling("tell"), "status|1|an arg;a/é.c;3;x;\r\n;8;\t;//,///;/*;*/;1-2,5-9back;0:0:one,7:2:zwei ü|"),
-            ("run", ["command", "1", "tell", "arg", "1", "", "path", "1", "", "count", "1", "1", "register", "1", "\"", "eol", "1", "\n", "tab", "1", "4", "indent", "1", "", "comment", "2", "", "", "selections", "0", "texts", "0"], "status|1|;;1;\";\n;4;;;;;;|"),
-            ("run", telling("all"), "change|6|0|1|é|2|2||replace|3|a||b\n|insert|1|i|select|6|1|2|back|3|4||status|1|s|"),
+            ("run", telling("tell"), "status|1|;select;c;a/b;1-2,4-4;0-1:error:bad,3-3::so: so;m\n;an arg;a/é.c;3;x;\r\n;8;\t;//,///;/*;*/;1-2,5-9back;0:0:one,7:2:zwei ü|"),
+            ("run", ["command", "1", "tell", "arg", "1", "", "path", "1", "", "count", "1", "1", "register", "1", "\"", "eol", "1", "\n", "tab", "1", "4", "indent", "1", "", "comment", "2", "", "", "selections", "0", "texts", "0", "mode", "1", "", "language", "1", "", "branch", "1", "", "changes", "0", "problems", "0", "memory", "1", ""], "status|1|;;;;;;;;;1;\";\n;4;;;;;;|"),
+            ("run", telling("all"), "change|6|0|1|é|2|2||replace|3|a||b\n|insert|1|i|select|6|1|2|back|3|4||status|1|s|notes|8|1|2|error|n|3|3||m|show|1|w|remember|1|r\n|"),
             ("run", telling("nothing"), ""),
             ("run", telling("crash"), "!"),
             ("run", telling("forever"), "!"),
         ]
+        for event in "Opened Closed Left Paused Typed Moved ModeChanged Ran Saving Saved ProblemsChanged ServerStarted ServerStopped SettingsChanged FocusGained FocusLost BranchChanged ChangesChanged".split(" ") { cases.push(("run", hearing("1", event), "status|1|$event;select;c;a/b;1-2,4-4;0-1:error:bad,3-3::so: so;m\n;an arg;a/é.c;3;x;\r\n;8;\t;//,///;/*;*/;1-2,5-9back;0:0:one,7:2:zwei ü|")) }
+        cases.push(("run", hearing("0", "Saving"), "show|1|first|"))
+        let heard = "Screen Opened,Saving;Everything Opened,Closed,Left,Paused,Typed,Moved,ModeChanged,Ran,Saving,Saved,ProblemsChanged,ServerStarted,ServerStopped,SettingsChanged,FocusGained,FocusLost,BranchChanged,ChangesChanged;"
         let syntax: Vec<(str, Vec<str>, str)> = [
             ("colours", ["probe", ".#ksc", "", "fta!x"], ".#ksc||fta!.|"),
             ("colours", ["prb"], ""),
@@ -87,6 +99,13 @@ test "every language on both paths says the same" {
             let (syntaxes, trees): (Vec<str>, Vec<str>) = ([], [])
             let commands = ""
             for c in decode_offers(list, 0, mut syntaxes, mut trees) catch { PluginFault { .. } => [] } { commands = "$commands${c.name} ${"${c.gets}".replace("Gets.", "")} ${c.doc};" }
+            let listeners = ""
+            for l in decode_listeners(list, 0) catch { PluginFault { .. } => [] } {
+                let on: Vec<str> = []
+                for event in l.on { on.push(event_name(event)) }
+                listeners = "$listeners${"${l.gets}".replace("Gets.", "")} ${std.text.join(on, ",")};"
+            }
+            assert "$name $listeners" == "$name $heard"
             assert "$name $commands ${std.text.join(syntaxes, ",")} ${std.text.join(trees, ",")}" == "$name $wanted_offers"
             for (what, rest, wanted) in cases {
                 let got = said_by(file, what, rest, if rest[2] == "forever" { 300000000 } else { PLUGIN_TIMEOUT_NS })

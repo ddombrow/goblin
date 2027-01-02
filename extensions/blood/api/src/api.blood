@@ -2,12 +2,17 @@
 namespace goblin_api
 
 /// goblin checks this. Change it here, in `extensions/host` and in `src/plugin.blood` when what crosses over changes.
-priv const HELLO: str = "goblin 6"
+priv const HELLO: str = "goblin 7"
 /// How goblin knows that what's on stderr is why.
 priv const EXPLAINED: u8 = 3
 
-/// The text a command gets: each selection, every line they touch, or the whole file.
-@derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything }
+/// The text a command gets: each selection, every line they touch, the whole file, or the lines on the screen.
+@derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything, Screen }
+
+/// What a listener can wait for. `extensions/platform/Editor.roc` says more about each. `Asked` is none of them: it's a command.
+@derive(Copy, Eq, Show) pub enum Trigger { Asked, Opened, Closed, Left, Paused, Typed, Moved, ModeChanged, Ran, Saving, Saved, ProblemsChanged, ServerStarted, ServerStopped, SettingsChanged, FocusGained, FocusLost, BranchChanged, ChangesChanged }
+/// Also `Asked`, so that goblin can say what's wrong with a listener for that.
+priv const EVENTS: [(str, Trigger); 19] = [("Asked", .Asked), ("Opened", .Opened), ("Closed", .Closed), ("Left", .Left), ("Paused", .Paused), ("Typed", .Typed), ("Moved", .Moved), ("ModeChanged", .ModeChanged), ("Ran", .Ran), ("Saving", .Saving), ("Saved", .Saved), ("ProblemsChanged", .ProblemsChanged), ("ServerStarted", .ServerStarted), ("ServerStopped", .ServerStopped), ("SettingsChanged", .SettingsChanged), ("FocusGained", .FocusGained), ("FocusLost", .FocusLost), ("BranchChanged", .BranchChanged), ("ChangesChanged", .ChangesChanged)]
 
 /// From one byte of the file up to another. `back` is for one that was made backwards.
 @derive(Eq, Show) pub struct Selection { pub from: u64, pub to: u64, pub back: bool = false }
@@ -15,21 +20,30 @@ priv const EXPLAINED: u8 = 3
 @derive(Eq, Show) pub struct Text { pub from: u64, pub line: u64, pub text: str }
 /// Puts `text` in place of what's from one byte of the file up to another.
 @derive(Eq, Show) pub struct Edit { pub from: u64, pub to: u64, pub text: str }
+/// Something to say about what's from one byte of the file up to another, shown as the problems that a language server finds.
+@derive(Eq, Show) pub struct Note { pub from: u64, pub to: u64, pub text: str, pub is_error: bool = false }
+/// Lines from one up to another, counted from 0. They're the same if lines were taken out there.
+@derive(Copy, Eq, Show) pub struct Changed { pub from: u64, pub to: u64 }
 /// What can start a comment to the end of the line, and what goes around others.
 @derive(Eq, Show) pub struct Marks { pub line: Vec<str> = [], pub open: str = "", pub close: str = "" }
 
 /// Edits in any order that don't overlap, a new text for each of `texts`, the same text at every cursor, what to select,
-/// or a message.
+/// or a message. The others replace what the extension had there: notes about the file, a few words in the status line, and what it's
+/// told as `memory` from then on.
 @derive(Eq, Show)
-pub enum Action { Change { edits: Vec<Edit> }, Replace { texts: Vec<str> }, Insert { text: str }, Select { list: Vec<Selection> }, Status { text: str } }
+pub enum Action { Change { edits: Vec<Edit> }, Replace { texts: Vec<str> }, Insert { text: str }, Select { list: Vec<Selection> }, Status { text: str }, Notes { list: Vec<Note> }, Show { text: str }, Remember { text: str } }
 
 /// What a command is told.
 pub struct Context {
     pub arg: str = "", pub path: str = "", pub count: u64 = 1, pub register: str = "\"", pub eol: str = "\n", pub tab: u64 = 4, pub indent: str = "    "
     pub comment: Marks = Marks {}, pub selections: Vec<Selection> = [], pub texts: Vec<Text> = []
+    pub event: Trigger = .Asked, pub mode: str = "normal", pub language: str = "", pub branch: str = "", pub changes: Vec<Changed> = [], pub problems: Vec<Note> = [], pub memory: str = ""
 }
 
 pub struct Command { pub name: str, pub doc: str, pub gets: Gets, pub run: fn(Context) -> Vec<Action> }
+
+/// Runs by itself when something in `on` happens. Only `Saving` can change the text.
+pub struct Listener { pub on: Vec<Trigger>, pub gets: Gets, pub run: fn(Context) -> Vec<Action> }
 
 /// `extensions` are the endings of its files.
 pub struct Language { pub extensions: Vec<str>, pub highlight: fn(str) -> Vec<Span>, pub parts: Option<fn(str) -> Vec<Part>> = .None }
@@ -66,10 +80,11 @@ priv fn unpack(b: [u8]) -> Vec<str> fails { Broken } {
 
 priv fn number(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
 
-/// The command's name and what it's told, from a name, how many values it has, those, and the next name. What isn't known
+/// The command's name, or else the listener's number, and what it's told, from a name, how many values it has, those, and the next name. What isn't known
 /// here is passed over, so that a later goblin can say more.
-priv fn told(list: Vec<str>) -> (str, Context) fails { Broken } {
+priv fn told(list: Vec<str>) -> (str, Option<u64>, Context) fails { Broken } {
     let name = ""
+    let listener: Option<u64> = .None
     let c = Context {}
     let at = 0u64
     while at + 1 < list.len() {
@@ -79,6 +94,14 @@ priv fn told(list: Vec<str>) -> (str, Context) fails { Broken } {
         let one = if n > 0 { list[first].clone() } else { "" }
         match list[at] {
             "command" => name = one
+            "listener" => listener = .Some(number(one))
+            "event" => for (x, event) in EVENTS { if x == one { c.event = event } }
+            "mode" => c.mode = one
+            "language" => c.language = one
+            "branch" => c.branch = one
+            "memory" => c.memory = one
+            "changes" => for k in 0..n / 2 { c.changes.push(Changed { from: number(list[first + k * 2]), to: number(list[first + k * 2 + 1]) }) }
+            "problems" => for k in 0..n / 4 { c.problems.push(Note { from: number(list[first + k * 4]), to: number(list[first + k * 4 + 1]), is_error: list[first + k * 4 + 2] == "error", text: list[first + k * 4 + 3].clone() }) }
             "arg" => c.arg = one
             "path" => c.path = one
             "count" => c.count = number(one)
@@ -93,7 +116,7 @@ priv fn told(list: Vec<str>) -> (str, Context) fails { Broken } {
         }
         at = first + n
     }
-    (move name, move c)
+    (move name, listener, move c)
 }
 
 priv fn push_digits(mut out: Vec<u8>, n: u64) {
@@ -109,6 +132,9 @@ priv fn say_action(mut out: Vec<u8>, a: Action) {
         .Insert { text } => { say(mut out, "insert"); say(mut out, "1"); say(mut out, text) }
         .Select { list } => { say(mut out, "select"); say(mut out, "${list.len() * 3}"); for x in list { say(mut out, "${x.from}"); say(mut out, "${x.to}"); say(mut out, if x.back { "back" } else { "" }) } }
         .Status { text } => { say(mut out, "status"); say(mut out, "1"); say(mut out, text) }
+        .Show { text } => { say(mut out, "show"); say(mut out, "1"); say(mut out, text) }
+        .Remember { text } => { say(mut out, "remember"); say(mut out, "1"); say(mut out, text) }
+        .Notes { list } => { say(mut out, "notes"); say(mut out, "${list.len() * 4}"); for x in list { say(mut out, "${x.from}"); say(mut out, "${x.to}"); say(mut out, if x.is_error { "error" } else { "" }); say(mut out, x.text) } }
     }
 }
 
@@ -124,8 +150,10 @@ priv fn is_name(is: Is) -> str {
     }
 }
 
+priv fn gets_name(g: Gets) -> str { match g { .Selections => "selections", .Lines => "lines", .Everything => "everything", .Screen => "screen" } }
+
 /// Answers what goblin asked, and returns what `main` has to.
-pub fn serve(commands: Vec<Command>, language: Option<Language>) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+pub fn serve(commands: Vec<Command>, language: Option<Language>, listeners: Vec<Listener> = []) -> u8 needs { std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
     let what = if args.len() > 0 { args[0].clone() } else { "" }
     let out: Vec<u8> = []
@@ -134,8 +162,12 @@ pub fn serve(commands: Vec<Command>, language: Option<Language>) -> u8 needs { s
         for c in commands {
             for x in ["command", "3"] { say(mut out, x) }
             say(mut out, c.name)
-            say(mut out, match c.gets { .Selections => "selections", .Lines => "lines", .Everything => "everything" })
+            say(mut out, gets_name(c.gets))
             say(mut out, c.doc)
+        }
+        for l in listeners {
+            for x in ["listener", "${l.on.len() + 1}", gets_name(l.gets)] { say(mut out, x) }
+            for event in l.on { for (x, known) in EVENTS { if known == event { say(mut out, x) } } }
         }
         if language is .Some(l) {
             for x in l.extensions { say(mut out, "syntax"); say(mut out, "1"); say(mut out, x) }
@@ -144,7 +176,7 @@ pub fn serve(commands: Vec<Command>, language: Option<Language>) -> u8 needs { s
     } else if what == "run" {
         let input = std.bytes.Bytes.new()
         try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { .. } => return 1 }
-        try { answer(unpack(input.view_of())?, commands, language, mut out)? } catch { Broken {} => return explain("goblin asked something this extension doesn't know") }
+        try { answer(unpack(input.view_of())?, commands, listeners, language, mut out)? } catch { Broken {} => return explain("goblin asked something this extension doesn't know") }
     } else { return explain("this is a goblin extension: put it in ~/.config/goblin/extensions") }
     try { std.sys.Stdio.write_out(out)?; 0 } catch { std.sys.IoError { .. } => 1 }
 }
@@ -154,7 +186,7 @@ priv fn explain(why: str) -> u8 needs { std.sys.Stdio } {
     EXPLAINED
 }
 
-priv fn answer(asked: Vec<str>, commands: Vec<Command>, language: Option<Language>, mut out: Vec<u8>) fails { Broken } {
+priv fn answer(asked: Vec<str>, commands: Vec<Command>, listeners: Vec<Listener>, language: Option<Language>, mut out: Vec<u8>) fails { Broken } {
     if asked.len() == 0 { fail Broken {} }
     if asked[0] == "colours" && language is .Some(l) {
         let highlight = l.highlight
@@ -178,7 +210,13 @@ priv fn answer(asked: Vec<str>, commands: Vec<Command>, language: Option<Languag
         }
         return
     }
-    let (name, context) = told(asked)?
+    let (name, listener, context) = told(asked)?
+    if listener is .Some(n) {
+        if n >= listeners.len() { fail Broken {} }
+        let run = listeners[n].run
+        for a in run(context) { say_action(mut out, a) }
+        return
+    }
     for c in commands {
         if c.name != name { continue }
         let run = c.run

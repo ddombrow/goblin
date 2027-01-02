@@ -75,8 +75,8 @@ priv const MAX_PROBLEMS: u64 = 1000
 /// How much of what the two say goblin passes on before it looks at the keyboard again.
 priv const MAX_PASSED: u64 = 1048576
 
-/// Something wrong in the text, from one byte up to another.
-pub struct Problem { pub from: u64, pub to: u64, pub is_error: bool, pub text: str }
+/// Something wrong in the text, from one byte up to another. `by` is the file of the plugin that said so, or nothing for a language server.
+pub struct Problem { pub from: u64, pub to: u64, pub is_error: bool, pub text: str, pub by: str = "" }
 
 /// A program that's running. `out` from `sent` on is what it hasn't taken yet.
 /// `is_busy` is whether it had something to say, or has more to take.
@@ -250,7 +250,7 @@ pub fn Live.step(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, mut 
         if trouble != "" {
             // Not started again until you go to another file and back.
             let id = l.sessions[i].id
-            if id == l.front { l.front = 0; e.problems = []; e.end_completion(); e.end_help() }
+            if id == l.front { l.front = 0; e.set_problems([]); e.end_completion(); e.end_help() }
             if l.asked is .Some(a) && a.session == id { l.asked = .None }
             e.complain("${l.sessions[i].name} $trouble")
             l.drop_at(i)
@@ -453,7 +453,7 @@ priv fn Live.enter(mut l: Live, mut e: Editor, mut all: Plugins, command: Vec<st
     l.front = 0
     if l.asked is .Some(a) && a.is_change { e.complain("you went to another file before the language server answered, so nothing was changed") }
     l.asked = .None
-    e.problems = []
+    e.set_problems([])
     l.command = command.clone()
     if command.len() == 0 || e.path == "" { return }
     let full = full_path(e.path)
@@ -483,7 +483,7 @@ priv fn Live.restart(mut l: Live, mut e: Editor, mut d: Disk, mut files: Files, 
     l.front = 0
     l.asked = .None
     l.held = .None
-    e.problems = []
+    e.set_problems([])
     e.end_completion()
     e.end_help()
     if is_stop { e.say("stopped $name"); return }
@@ -536,10 +536,10 @@ fn full_path(path: str) -> str needs { std.sys.Fs } {
 }
 
 /// Whether the byte at `at` goes on with a character.
-priv fn goes_on(b: [u8], at: u64) -> bool { at < b.len() && b[at] & 0xC0 == 0x80 }
+fn goes_on(b: [u8], at: u64) -> bool { at < b.len() && b[at] & 0xC0 == 0x80 }
 
 /// Where the byte `at` is after what's from `head` up to `old_end` was replaced by what's up to `new_end`.
-priv fn moved_to(at: u64, head: u64, old_end: u64, new_end: u64) -> u64 { if at <= head { at } else if at >= old_end { at - old_end + new_end } else { std.num.min(at, new_end) } }
+fn moved_to(at: u64, head: u64, old_end: u64, new_end: u64) -> u64 { if at <= head { at } else if at >= old_end { at - old_end + new_end } else { std.num.min(at, new_end) } }
 
 /// Remembers which text of the file in front its session has, for when it isn't in front.
 priv fn Live.note_seen(mut l: Live) {
@@ -558,11 +558,7 @@ priv fn Live.tell_change(mut l: Live, mut e: Editor) needs { std.sys.Process } {
     let (old_end, new_end) = (was.len() - tail, l.text.len() - tail)
     if head == old_end && head == new_end { return }
     // Until there are new ones, they move with the text.
-    let moved: Vec<Problem> = []
-    for p in e.problems {
-        moved.push(Problem { from: moved_to(p.from, head, old_end, new_end), to: moved_to(p.to, head, old_end, new_end), is_error: p.is_error, text: p.text.clone() })
-    }
-    e.problems = move moved
+    e.move_problems(head, old_end, new_end, false)
     l.n += 1
     let new = l.text.view_of()[head..new_end].to_vec()
     l.tell([b("change"), b("${l.n}"), b("$head"), b("$old_end"), move new])
@@ -824,8 +820,7 @@ fn Live.obey(mut l: Live, i: u64, mut e: Editor, mut d: Disk, mut files: Files, 
                 if from > to || to > l.text.len() { return false }
                 out.push(Problem { from, to, is_error: lossy(m[at + 2]) == "error", text: lossy(m[at + 3]) })
             }
-            out.sort_by { x, y => x.from.cmp(y.from) }
-            e.problems = move out
+            e.set_problems(out)
         }
         "ranges" if m.len() >= 2 && m.len() % 2 == 0 => {
             // First, as it may be about a longer text than there is now.
@@ -1003,4 +998,11 @@ test "where a project starts" {
             assert root_of(path, language) == root
         }
     }
+}
+
+/// The language servers that are ready, by the name of their program.
+pub fn Live.servers(l: Live) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in l.sessions { if s.server is .Some(_) && s.can is .Some(_) && !out.contains(file_name(s.command[0])) { out.push(file_name(s.command[0])) } }
+    out
 }

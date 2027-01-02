@@ -1,0 +1,430 @@
+/// What plugins do by themselves: a listener says which events it waits for, and goblin runs it when one of those happens. The
+/// events are found by comparing what there is now with what there was the last time round the main loop, so nothing that changes
+/// something has to say so.
+///
+/// Listeners never run while you're typing, but only once no key has been pressed for `CALM_NS`. If the same has happened to a file
+/// several times by then, it's one event. They have a plugin host of their own, so a slow one holds up no colours or commands.
+/// Only before saving does goblin wait for them, and only then can they change the text. One that fails or is too slow isn't run
+/// again until its file changes.
+namespace goblin
+
+/// `runtime/goblish/editor.goblish` says what each is. Helix has all but `Saving`, `Saved` and the last four, and no others.
+@derive(Copy, Eq, Show)
+pub enum Event { Opened, Closed, Left, Paused, Typed, Moved, ModeChanged, Ran, Saving, Saved, ProblemsChanged, ServerStarted, ServerStopped, SettingsChanged, FocusGained, FocusLost, BranchChanged, ChangesChanged }
+priv const EVENTS: [(str, Event); 18] = [("Opened", .Opened), ("Closed", .Closed), ("Left", .Left), ("Paused", .Paused), ("Typed", .Typed), ("Moved", .Moved), ("ModeChanged", .ModeChanged), ("Ran", .Ran), ("Saving", .Saving), ("Saved", .Saved), ("ProblemsChanged", .ProblemsChanged), ("ServerStarted", .ServerStarted), ("ServerStopped", .ServerStopped), ("SettingsChanged", .SettingsChanged), ("FocusGained", .FocusGained), ("FocusLost", .FocusLost), ("BranchChanged", .BranchChanged), ("ChangesChanged", .ChangesChanged)]
+
+pub fn event_named(name: str) -> Option<Event> { for (x, event) in EVENTS { if x == name { return .Some(event) } }; .None }
+pub fn event_name(event: Event) -> str { for (x, e) in EVENTS { if e == event { return x.clone() } }; "" }
+
+@derive(Eq, Show)
+pub struct Listener { pub on: Vec<Event>, pub gets: Gets }
+
+/// How long no key has to have been pressed.
+pub const CALM_NS: u64 = 200000000
+/// How long one may take, and before saving.
+priv const LISTEN_NS: u64 = 2000000000
+priv const SAVING_NS: u64 = 1000000000
+/// How often to look whether one has answered, and how often for new plugins while there are none that listen.
+priv const LISTEN_LOOK_NS: u64 = 3000000
+priv const SEEK_NS: u64 = 2000000000
+/// How many bytes are kept of what was typed, and how many names of what ran.
+pub const MOST_KEPT: u64 = 10000
+priv const MOST_RAN: u64 = 200
+
+/// Something that has happened to a file. `only` is the plugin it's for, if it isn't for all. A file that's closed has its name here,
+/// as that's all that's left of it.
+@derive(Eq)
+priv struct Heard { event: Event, file: u64, arg: str, only: str, gone: str = "" }
+
+/// One listener to run for it: the file of its plugin and how old that is, and its place there.
+priv struct Turn { heard: Heard, path: str, modified: i64, nth: u64, gets: Gets }
+
+/// One that's running. `root` and `age` are what it was told about. `program` is for an extension, which isn't in the host.
+priv struct Busy { turn: Turn, root: u32, age: u64, spans: Vec<(u64, u64)>, until: u64, program: Option<Started> }
+/// `told` is what it still has to read, from `at` on.
+priv struct Started { child: std.sys.IoChild, got: std.bytes.Bytes, told: Option<Vec<u8>>, at: u64 = 0 }
+
+/// A file as it was the last time.
+priv struct FileSeen { file: u64, path: str, saves: u64, is_opened: bool, branch: str, hunks: Vec<Hunk>, is_known: bool }
+
+pub struct Events {
+    /// The same plugins as goblin has, with a host of their own.
+    pub plugins: Plugins
+    priv heard: Vec<Heard> = []
+    priv turns: Vec<Turn> = []
+    priv busy: Option<Busy> = .None
+    /// The listeners that don't run any more, and the plugins that were told to be wrong.
+    priv off: Vec<(str, i64, u64)> = []
+    priv told: Vec<(str, i64)> = []
+    /// The plugins that have been told of the file in front.
+    priv met: Vec<(str, i64)> = []
+    /// The plugins whose text has been looked at for listeners.
+    priv read: Vec<(str, i64)> = []
+    priv looked_at: u64 = 0
+    priv files: Vec<FileSeen> = []
+    priv front: u64 = 0
+    priv root: u32 = 0
+    priv age: u64 = 0
+    priv place: Option<(Selection, u64, u64)> = .None
+    priv mode: Mode = .Normal
+    priv problems: u64 = 0
+    priv servers: Vec<str> = []
+    priv configured: u64 = 0
+}
+
+pub fn Editor.note_ran(mut e: Editor, name: str) { if name != "" && e.ran.len() < MOST_RAN { e.ran.push(name.clone()) } }
+
+/// Notes that something has happened. What's typed and run adds up, as far as `MOST_KEPT`, and of the rest only the last counts.
+priv fn Events.hear(mut s: Events, event: Event, file: u64, arg: str) { s.put(Heard { event, file, arg: arg.clone(), only: "" }) }
+
+priv fn Events.put(mut s: Events, move h: Heard) {
+    let gap = if h.event == .Ran { " " } else { "" }
+    let adds_up = h.event == .Ran || h.event == .Typed
+    for i in 0..s.heard.len() {
+        if s.heard[i].event != h.event || s.heard[i].file != h.file || s.heard[i].only != h.only { continue }
+        if adds_up { let had = s.heard[i].arg.clone(); h.arg = if had.len() < MOST_KEPT { "$had$gap${h.arg}" } else { had } }
+        let _ = s.heard.remove(i) catch { std.NotFound { .. } => return }
+        break
+    }
+    // Those still to run for the last one are for this one.
+    s.turns.retain({ t => t.heard.event != h.event || t.heard.file != h.file || adds_up || h.only != "" })
+    s.heard.push(move h)
+}
+
+pub fn Events.focus(mut s: Events, e: Editor, is_gained: bool) { s.hear(if is_gained { .FocusGained } else { .FocusLost }, e.file, "") }
+
+/// Sees what's different from the last time.
+priv fn Events.look(mut s: Events, mut e: Editor, mut files: Files, servers: Vec<str>) {
+    let is_first = s.front == 0
+    if s.front != e.file {
+        if !is_first && files.index_of(s.front) is .Some(i) {
+            if files.others[i].e.path != "" { s.hear(.Left, s.front, "") }
+            let typed = std.mem.replace(mut files.others[i].e.typed_in, "")
+            if typed != "" { s.hear(.Typed, s.front, typed) }
+            // It may have changed just before.
+            if files.others[i].e.root != s.root || files.others[i].e.age != s.age { s.hear(.Paused, s.front, "") }
+        }
+        s.front = e.file
+        s.root = e.root
+        s.age = e.age
+        // Another file on the screen counts as having moved.
+        s.place = .None
+        s.mode = e.mode
+        s.problems = e.problems_told
+    }
+    let here = s.seen_at(e)
+    for o in files.others { let _ = s.seen_at(o.e) }
+    for i in 0..s.files.len() {
+        let k = files.index_of(s.files[i].file)
+        if k is .None && s.files[i].file != e.file { continue }
+        let (path, saves) = if k is .Some(n) { (files.others[n].e.path.clone(), files.others[n].e.saves) } else { (e.path.clone(), e.saves) }
+        let file = s.files[i].file
+        if saves != s.files[i].saves { s.files[i].saves = saves; s.hear(.Saved, file, "") }
+        if path != s.files[i].path { s.files[i].path = path }
+    }
+    // Once it has a name.
+    if !s.files[here].is_opened && e.path != "" { s.files[here].is_opened = true; s.hear(.Opened, e.file, "") }
+    for i in 0..s.files.len() {
+        let was = s.files[i].file
+        if was == e.file || files.index_of(was) is .Some(_) || !s.files[i].is_opened { continue }
+        // What happened to it before that can't be told any more.
+        s.heard.retain({ h => h.file != was })
+        s.turns.retain({ t => t.heard.file != was })
+        let gone = s.files[i].path.clone()
+        s.put(Heard { event: .Closed, file: was, arg: "", only: "", gone })
+    }
+    s.files.retain({ f => f.file == e.file || files.index_of(f.file) is .Some(_) })
+    if s.root != e.root || s.age != e.age { s.hear(.Paused, e.file, "") }
+    s.root = e.root
+    s.age = e.age
+    // There may be thousands of selections, so they're only copied if they're others.
+    let is_there = if s.place is .Some(p) { p.0 == e.selection && p.1 == e.top && p.2 == e.left } else { false }
+    if !is_there { s.place = .Some((e.selection.clone(), e.top, e.left)); s.hear(.Moved, e.file, "") }
+    if s.mode != e.mode { s.hear(.ModeChanged, e.file, mode_name(s.mode)); s.mode = e.mode }
+    if e.typed_in != "" { let typed = std.mem.replace(mut e.typed_in, ""); s.hear(.Typed, e.file, typed) }
+    if e.ran.len() > 0 { let ran = std.mem.replace(mut e.ran, []); s.hear(.Ran, e.file, std.text.join(ran, " ")) }
+    if s.problems != e.problems_told { s.problems = e.problems_told; s.hear(.ProblemsChanged, e.file, "") }
+    for x in servers { if !s.servers.contains(x) { s.hear(.ServerStarted, e.file, x) } }
+    for x in s.servers.clone() { if !servers.contains(x) { s.hear(.ServerStopped, e.file, x) } }
+    s.servers = servers.clone()
+    if s.configured != e.configured { s.configured = e.configured; if !is_first { s.hear(.SettingsChanged, e.file, "") } }
+    // git has been asked about it by now, as far as the branch goes.
+    if e.changes.is_looked_up() {
+        let at = s.place_of(e.file)
+        if s.files[at].is_known && s.files[at].branch != e.changes.branch { let was = s.files[at].branch.clone(); s.hear(.BranchChanged, e.file, was) }
+        if s.files[at].hunks != e.changes.hunks { s.files[at].hunks = e.changes.hunks.clone(); s.hear(.ChangesChanged, e.file, "") }
+        s.files[at].branch = e.changes.branch.clone()
+        s.files[at].is_known = true
+    }
+}
+
+priv fn Events.place_of(s: Events, file: u64) -> u64 { for i in 0..s.files.len() { if s.files[i].file == file { return i } }; 0 }
+
+/// Where it is in `files`, after putting it there if it's new.
+priv fn Events.seen_at(mut s: Events, e: Editor) -> u64 {
+    for i in 0..s.files.len() { if s.files[i].file == e.file { return i } }
+    s.files.push(FileSeen { file: e.file, path: e.path.clone(), saves: e.saves, is_opened: false, branch: "", hunks: [], is_known: false })
+    s.files.len() - 1
+}
+
+/// Finds the plugins that listen. `all` are those that commands are from: what one of the two knows of an extension, the other
+/// doesn't have to start it for.
+priv fn Events.gather(mut s: Events, mut e: Editor, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
+    s.looked_at = std.perf.now_ns()
+    s.plugins.learn_from(all)
+    s.plugins.refresh()
+    all.learn_from(s.plugins)
+    s.find_deaf()
+    s.plugins.give_plugins(.Commands)
+    let now: Vec<(str, i64)> = []
+    for p in s.plugins.loaded.clone() {
+        let key = (p.path.clone(), p.modified)
+        if p.is_deaf { continue }
+        now.push(key.clone())
+        if p.language == "" { if !s.met.contains(key) && p.listeners.len() > 0 { s.welcome(e, p) }; continue }
+        // One without a `plugin` is there for others to import.
+        if p.problem != "" && p.missing == "" && !s.told.contains(key) { s.told.push(key.clone()); e.complain("${file_name(p.path)}: ${p.problem}") }
+        if !s.met.contains(key) && p.listeners.len() > 0 { s.welcome(e, p) }
+    }
+    s.met = move now
+}
+
+/// Finds the plugins that can't have any, which saves having most of them in two hosts. One has to name them, or else import
+/// them from a file beside it that does.
+priv fn Events.find_deaf(mut s: Events) needs { std.sys.Fs } {
+    let now: Vec<(str, i64)> = []
+    for p in s.plugins.loaded { if p.language != "" { now.push((p.path.clone(), p.modified)) } }
+    if now == s.read { return }
+    let named: Vec<str> = []
+    let imports: Vec<bool> = []
+    for p in s.plugins.loaded {
+        let text = if p.language == "" { "" } else { lossy(std.sys.Fs.read(p.path) catch { std.sys.IoError { .. } => Vec.new<u8>() }) }
+        imports.push(text.contains("import"))
+        if text.contains("istener") { named.push(p.path.clone()) }
+    }
+    for i in 0..s.plugins.loaded.len() {
+        let p = s.plugins.loaded[i].clone()
+        let (dir, end) = (p.path[0..(p.path.rfind("/") ?? 0) + 1].clone(), ".${p.language}")
+        s.plugins.loaded[i].is_deaf = p.language != "" && !named.contains(p.path) && !(imports[i] && named.any({ x => x.ends_with(end) && x[0..(x.rfind("/") ?? 0) + 1] == dir }))
+    }
+    s.read = move now
+}
+
+/// A plugin that's new, or has changed, is told of the file you're in as if that had just been opened.
+priv fn Events.welcome(mut s: Events, e: Editor, p: Plugin) {
+    if e.path == "" || s.heard.any({ h => h.event == .Opened && h.file == e.file && h.only == "" }) { return }
+    s.put(Heard { event: .Opened, file: e.file, arg: "", only: p.path.clone() })
+}
+
+/// Takes over what's known of extensions that haven't changed.
+priv fn Plugins.learn_from(mut all: Plugins, other: Plugins) {
+    for p in other.loaded { if p.language == "" && !all.loaded.any({ q => q.path == p.path }) { all.loaded.push(p.clone()) } }
+}
+
+/// Which listeners are to run for what has happened.
+priv fn Events.take_turns(mut s: Events) {
+    for h in std.mem.replace(mut s.heard, []) { for p in s.plugins.loaded {
+        if h.only != "" && h.only != p.path { continue }
+        for nth in 0..p.listeners.len() {
+            if !p.listeners[nth].on.contains(h.event) || s.off.contains((p.path.clone(), p.modified, nth)) { continue }
+            s.turns.push(Turn { heard: Heard { event: h.event, file: h.file, arg: h.arg.clone(), only: h.only.clone(), gone: h.gone.clone() }, path: p.path.clone(), modified: p.modified, nth, gets: p.listeners[nth].gets })
+        }
+    } }
+}
+
+/// Goes on with all that. `rested` is from when on you're not typing. Returns when to look again, or 0.
+pub fn Events.step(mut s: Events, mut e: Editor, mut files: Files, mut all: Plugins, servers: Vec<str>, rested: u64) -> u64 needs { std.sys.Process, std.sys.Fs } {
+    s.look(mut e, mut files, servers)
+    let now = std.perf.now_ns()
+    if s.busy is .Some(_) {
+        s.go_on(mut e, mut files, mut all, 0)
+        if s.busy is .Some(_) { return now + LISTEN_LOOK_NS }
+    }
+    if s.heard.len() == 0 && s.turns.len() == 0 { return 0 }
+    if now < rested { return rested }
+    if s.heard.len() > 0 {
+        // Without any that listen there's no need to look at the folders each time.
+        if s.looked_at == 0 || s.plugins.loaded.any({ p => p.listeners.len() > 0 }) || now >= s.looked_at + SEEK_NS { s.gather(mut e, mut all) }
+        s.drop_old(mut e, mut files)
+        s.take_turns()
+    }
+    while s.turns.len() > 0 && s.busy is .None {
+        let turn = s.turns.remove(0) catch { std.NotFound { .. } => break }
+        s.start(mut e, mut files, mut all, move turn, LISTEN_NS)
+    }
+    if s.busy is .Some(_) { now + LISTEN_LOOK_NS } else { 0 }
+}
+
+/// Takes away what plugins that are gone had to show.
+priv fn Events.drop_old(s: Events, mut e: Editor, mut files: Files) {
+    e.drop_notes({ path => !s.plugins.loaded.any({ p => p.path == path }) })
+    for i in 0..files.others.len() { files.others[i].e.drop_notes({ path => !s.plugins.loaded.any({ p => p.path == path }) }) }
+}
+
+/// What to tell a listener about the file it's for. `None` if that's gone or has bytes that aren't UTF-8.
+priv fn told_of(e: Editor, front: Editor, all: Plugins, turn: Turn) -> Option<(Vec<(u64, u64)>, Vec<str>)> {
+    let spans = e.spans_for(turn.gets)
+    if turn.heard.gone != "" { spans = [] }
+    let input = e.input_for("", turn.heard.arg, 1, "\"", spans) ?? return .None
+    // Only the file in front has the settings.
+    tell_one(mut input, "language", e.language_by(front.settings))
+    tell_one(mut input, "memory", all.memory_of(turn.path))
+    tell_one(mut input, "event", event_name(turn.heard.event))
+    tell_one(mut input, "listener", "${turn.nth}")
+    .Some((move spans, move input))
+}
+
+/// Runs a listener.
+priv fn Events.start(mut s: Events, mut e: Editor, mut files: Files, mut all: Plugins, move turn: Turn, timeout_ns: u64) needs { std.sys.Process, std.sys.Fs } {
+    let k = files.index_of(turn.heard.file)
+    let (root, age, told) = if turn.heard.gone != "" {
+        let gone = Editor.new([])
+        gone.path = turn.heard.gone.clone()
+        (0u32, 0u64, told_of(gone, e, all, turn))
+    } else if k is .Some(i) { (files.others[i].e.root, files.others[i].e.age, told_of(files.others[i].e, e, all, turn)) } else if turn.heard.file == e.file { (e.root, e.age, told_of(e, e, all, turn)) } else { return }
+    let .Some((spans, input)) = told else { return }
+    let until = std.perf.now_ns() + timeout_ns
+    let language = plugin_language(turn.path)
+    if language == "" {
+        let child = start_plugin(s.plugins.helper, turn.path, timeout_ns) catch { PluginFault { why } => { s.switch_off(mut e, mut files, turn, why); return } }
+        s.set_busy(Busy { turn: move turn, root, age, spans, until, program: .Some(Started { child: move child, got: std.bytes.Bytes.new(), told: .Some(pack(input)) }) })
+        // Most of them take all of it at once.
+        s.go_on(mut e, mut files, mut all, 0)
+        return
+    }
+    // The last one may have ended it.
+    if s.plugins.hosted is .None { s.plugins.give_plugins(.Commands) }
+    let what: Vec<str> = ["run", turn.path.clone()]
+    for x in input { what.push(x.clone()) }
+    let fault = "there's no plugin host"
+    if std.mem.replace(mut s.plugins.hosted, .None) is .Some(host) {
+        fault = ""
+        let is_over = false
+        try { host.send(what, timeout_ns)? } catch { HostFault { why, .. } => { fault = why.clone(); is_over = true } }
+        if is_over { host.stop() } else { stop_hosting(std.mem.replace(mut s.plugins.hosted, .Some(move host))) }
+    }
+    if fault != "" { s.switch_off(mut e, mut files, turn, fault); return }
+    s.set_busy(Busy { turn: move turn, root, age, spans, until, program: .None })
+}
+
+priv fn Events.set_busy(mut s: Events, move b: Busy) needs { std.sys.Process } { end_busy(std.mem.replace(mut s.busy, .Some(move b))) }
+
+priv fn end_busy(move b: Option<Busy>) needs { std.sys.Process } {
+    if move b is .Some(x) { let Busy { program, .. } = move x; if move program is .Some(p) { let Started { child, .. } = move p; std.sys.IoChild.abort(move child) } }
+}
+
+/// Takes the answer of the one that's running, if that's there within `wait_ns`.
+fn Events.go_on(mut s: Events, mut e: Editor, mut files: Files, mut all: Plugins, wait_ns: u64) needs { std.sys.Process, std.sys.Fs } {
+    let .Some(b) = std.mem.replace(mut s.busy, .None) else { return }
+    let Busy { turn, root, age, spans, until, program } = move b
+    let answer: Option<Vec<str>> = .None
+    let fault = ""
+    if move program is .Some(p) {
+        let Started { child, got, told, at } = move p
+        if told is .Some(input) { if give(mut child, input, mut at) { told = .None } }
+        // There may be more to give it soon.
+        let how = read_on(mut child, mut got, until, MAX_ANSWER, if told is .Some(_) { std.num.min(wait_ns, LISTEN_LOOK_NS) } else { wait_ns })
+        if how == .More { s.set_busy(Busy { turn: move turn, root, age, spans, until, program: .Some(Started { child: move child, got: move got, told, at }) }); return }
+        if how == .Over { let why = end_of(move child); if why == "" { try { answer = .Some(unpack(got.view_of())?) } catch { PluginFault { why } => fault = why.clone() } } else { fault = why } }
+        else { std.sys.IoChild.abort(move child); fault = "it took too long" }
+    } else if std.mem.replace(mut s.plugins.hosted, .None) is .Some(host) {
+        let is_lost = false
+        try { answer = host.answer(wait_ns)? } catch { HostFault { why, is_over } => { fault = if why == "" { "it failed" } else { why.clone() }; is_lost = is_over } }
+        if is_lost { host.stop() } else { stop_hosting(std.mem.replace(mut s.plugins.hosted, .Some(move host))) }
+        if answer is .None && fault == "" { s.set_busy(Busy { turn: move turn, root, age, spans, until, program: .None }); return }
+    } else { fault = "the plugin host stopped" }
+    if fault != "" { s.switch_off(mut e, mut files, turn, fault); return }
+    let actions = decode_actions(answer ?? []) catch { PluginFault { why } => { s.switch_off(mut e, mut files, turn, why); return } }
+    let event = turn.heard.event
+    let why = if event == .Saving { why_not_saving(actions) } else if actions.any({ a => changes_text(a) || a is .Select { .. } || a is .Insert { .. } }) { "only `Saving` may change the text or what's selected" } else { "" }
+    if why != "" { s.switch_off(mut e, mut files, turn, why); return }
+    if turn.heard.gone != "" { e.say_status(actions); all.remember(turn.path, actions); return }
+    let k = files.index_of(turn.heard.file)
+    if k is .None && turn.heard.file != e.file { return }
+    let trouble = if k is .Some(i) { files.others[i].e.obey_listener(turn.path, actions, root, age, spans, turn.gets) } else { e.obey_listener(turn.path, actions, root, age, spans, turn.gets) }
+    match trouble {
+        // It's asked again, about what there is now, unless it's going to be anyway. What was typed or ran is only in this one.
+        .None => {
+            let h = turn.heard.event
+            let is_again = h != .Typed && h != .Ran && s.heard.any({ x => x.event == h && x.file == turn.heard.file && (x.only == "" || x.only == turn.path) })
+            if !is_again { s.turns.push(move turn) }
+        }
+        .Some("") => { e.say_status(actions); all.remember(turn.path, actions) }
+        .Some(bad) => s.switch_off(mut e, mut files, turn, bad)
+    }
+}
+
+priv fn Editor.say_status(mut e: Editor, actions: Vec<Action>) { for a in actions { if a is .Status { text } { e.say(one_line(text)) } } }
+
+priv fn changes_text(a: Action) -> bool { a is .Change { .. } || a is .Replace { .. } }
+priv fn why_not_saving(actions: Vec<Action>) -> str { if actions.any({ a => a is .Select { .. } || a is .Insert { .. } }) { "before saving it can only change or replace text" } else { "" } }
+
+/// Does what a listener answered about this file. `None` if the text isn't what it was told any more, and else what's wrong with the
+/// answer, if anything is.
+fn Editor.obey_listener(mut e: Editor, who: str, actions: Vec<Action>, root: u32, age: u64, spans: Vec<(u64, u64)>, gets: Gets) -> Option<str> {
+    if e.root != root || e.age != age { return .None }
+    let why = e.why_not_noted(actions)
+    if why != "" { return .Some(why) }
+    // In case it's put back.
+    e.move_notes()
+    let before = (e.problems.clone(), e.shown.clone())
+    e.take_notes(who, actions)
+    // Else it's no step to undo, and doesn't cut in two what's being typed.
+    if actions.any({ a => changes_text(a) }) {
+        let edits: Vec<Action> = []
+        for a in actions { if changes_text(a) { edits.push(a.clone()) } }
+        if !e.try_to(edits, spans, gets) { e.problems = before.0.clone(); e.shown = before.1.clone(); let said = e.status.clone(); e.status = ""; e.is_error = false; return .Some(said) }
+    }
+    .Some("")
+}
+
+/// A listener that failed isn't run again until its file changes, and what its plugin had to show is out of date.
+priv fn Events.switch_off(mut s: Events, mut e: Editor, mut files: Files, turn: Turn, why: str) {
+    s.off.push((turn.path.clone(), turn.modified, turn.nth))
+    s.turns.retain({ t => t.path != turn.path || t.nth != turn.nth })
+    e.drop_notes({ path => path == turn.path })
+    for i in 0..files.others.len() { files.others[i].e.drop_notes({ path => path == turn.path }) }
+    e.complain("${file_name(turn.path)} doesn't listen any more: ${one_line(why)}")
+}
+
+/// Has those that wait for it look at what's about to be saved. It's saved whatever they do.
+pub fn Events.before_saving(mut s: Events, mut e: Editor, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
+    let list: Vec<u64> = []
+    for r in e.requests {
+        // Without a name there's nothing to save it as.
+        if r is .Save { path, .. } && path != "" { list.push(e.file) }
+        if r is .SaveAll { .. } { for x in files.unsaved(e) { if (if files.index_of(x) is .Some(i) { files.others[i].e.path != "" } else { e.path != "" }) { list.push(x) } } }
+    }
+    if list.len() == 0 { return }
+    if s.looked_at == 0 || s.plugins.loaded.any({ p => p.listeners.len() > 0 }) || std.perf.now_ns() >= s.looked_at + SEEK_NS { s.finish(mut e, mut files, mut all); s.gather(mut e, mut all) }
+    let (said, was_error) = (e.status.clone(), e.is_error)
+    let trouble = ""
+    for file in list { for p in s.plugins.loaded.clone() { for nth in 0..p.listeners.len() {
+        if !p.listeners[nth].on.contains(.Saving) || s.off.contains((p.path.clone(), p.modified, nth)) { continue }
+        s.finish(mut e, mut files, mut all)
+        // The one before it may have stopped just now, and that's said too.
+        if s.off.contains((p.path.clone(), p.modified, nth)) { continue }
+        let had = s.off.len()
+        s.start(mut e, mut files, mut all, Turn { heard: Heard { event: .Saving, file, arg: "", only: "" }, path: p.path.clone(), modified: p.modified, nth, gets: p.listeners[nth].gets }, SAVING_NS)
+        s.finish(mut e, mut files, mut all)
+        if s.off.len() > had { trouble = e.status.clone() }
+    } } }
+    e.status = said
+    e.is_error = was_error
+    // After what's said about the saving.
+    if trouble != "" { e.requests.push(.AndSay { why: trouble }) }
+}
+
+/// Waits for the one that's running, which has at most the time it was given.
+priv fn Events.finish(mut s: Events, mut e: Editor, mut files: Files, mut all: Plugins) needs { std.sys.Process, std.sys.Fs } {
+    while s.busy is .Some(_) { s.go_on(mut e, mut files, mut all, LISTEN_NS) }
+}
+
+/// Whether there's nothing left to do.
+pub fn Events.is_done(s: Events) -> bool { s.busy is .None && s.turns.len() == 0 && s.heard.len() == 0 }
+
+pub fn Events.stop(move s: Events) needs { std.sys.Process } {
+    let Events { plugins, busy, .. } = move s
+    end_busy(move busy)
+    plugins.stop()
+}

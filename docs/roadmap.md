@@ -131,6 +131,9 @@ who only use goblin should need neither Roc nor Blood.
       - [x] Plugins in Roc, with Pinfeather behind the same interface and one copy of the platforms for both paths
       - [x] What a script may do and hold, measured: an endless one in Roc runs out in 1.5 s at most, and goblin waits for 5
       - [ ] Later, Lua, with Blood's own package. It needs the line of a mistake first
+- [x] **Events:** plugins and extensions can listen for what happens: all that Helix's own events are for, and saving, focus and git.
+      They run once you've stopped typing, in a host of their own, and can show notes and a few words in the status line and have
+      something remembered. Only the one before saving can change the text (`src/events.blood`).
 - [ ] **Installing:** `:plugin-install`, which shows the source and the permissions. Before that, what crosses over to
       plugins has to stay the same from one goblin to the next.
 

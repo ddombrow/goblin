@@ -12,14 +12,14 @@ pub struct Guides { render: bool = false, mark: str = "│", skip: u64 = 0 }
 pub struct StatusParts {
     left: Vec<str> = ["mode", "file-name", "file-modification-indicator", "open-files"]
     center: Vec<str> = []
-    right: Vec<str> = ["selections", "position"]
+    right: Vec<str> = ["plugins", "selections", "position"]
     separator: str = "│"
     normal: str = "NOR"
     insert: str = "INS"
     select: str = "SEL"
 }
 
-priv const KNOWN_PARTS: str = " mode file-name file-base-name file-modification-indicator open-files file-type file-line-ending file-indent-style file-encoding total-line-numbers diagnostics selections primary-selection-length position position-percentage version-control register separator spacer "
+priv const KNOWN_PARTS: str = " mode file-name file-base-name file-modification-indicator open-files file-type file-line-ending file-indent-style file-encoding total-line-numbers diagnostics selections primary-selection-length position position-percentage version-control register plugins separator spacer "
 /// The blanks that can be shown, in the order they're written in.
 priv const BLANKS: [str; 5] = ["space", "nbsp", "nnbsp", "tab", "newline"]
 

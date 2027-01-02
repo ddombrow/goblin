@@ -197,6 +197,8 @@ pub fn Editor.hand_over(mut e: Editor, mut to: Editor) {
     to.fit_language()
     to.steps = std.mem.replace(mut e.steps, [])
     to.last_insert = Insertion { cmd: e.last_insert.cmd, typed: std.mem.replace(mut e.last_insert.typed, []) }
+    to.ran = std.mem.replace(mut e.ran, [])
+    to.configured = e.configured
     to.recording = std.mem.replace(mut e.recording, [])
     to.playing = std.mem.replace(mut e.playing, [])
 }

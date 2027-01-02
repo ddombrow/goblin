@@ -8,21 +8,21 @@ namespace goblin
 priv const HELLO: str = "goblin "
 /// The newest one, and the oldest that still works. Being told more doesn't trouble a plugin, as it passes over what it
 /// doesn't know, so only other changes need the oldest to go up.
-priv const NEWEST: u64 = 6
+priv const NEWEST: u64 = 7
 priv const OLDEST: u64 = 6
 /// How long a plugin gets before it is stopped.
 pub const PLUGIN_TIMEOUT_NS: u64 = 2000000000
 /// The same for colours, which are wanted at every change.
 priv const TONES_TIMEOUT_NS: u64 = 500000000
 /// More than this from a plugin is a mistake.
-priv const MAX_ANSWER: u64 = 268435456
+const MAX_ANSWER: u64 = 268435456
 /// The same for why it failed.
 priv const MAX_REASON: u64 = 65536
 /// The exit code that means stderr says why.
 pub const EXPLAINED: u8 = 3
 
-/// The text a command gets: each selection, every line they touch, or the whole file.
-@derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything }
+/// The text a command gets: each selection, every line they touch, the whole file, or the lines on the screen.
+@derive(Copy, Eq, Show) pub enum Gets { Selections, Lines, Everything, Screen }
 
 /// `doc` says what it does.
 @derive(Eq, Show)
@@ -36,6 +36,9 @@ pub struct Plugin {
     pub syntaxes: Vec<str> = []
     /// The ones it can also say what they consist of for.
     pub trees: Vec<str> = []
+    /// What it does by itself (`src/events.blood`), and whether it can't have any of that, going by its text.
+    pub listeners: Vec<Listener> = []
+    pub is_deaf: bool = false
     /// Why it couldn't be used, if it couldn't.
     pub problem: str = ""
     /// Which of the `PLUGIN_LANGUAGES` it's in, or nothing for an extension. If it's in one, the plugin host says what its commands are,
@@ -77,6 +80,8 @@ pub struct Plugins {
     /// A command to run, once the host has all of the plugins, and one that's running in it.
     to_run: Option<Run> = .None
     running: Option<Running> = .None
+    /// What plugins asked to have remembered, by their path. It's gone when goblin ends.
+    pub memory: Vec<(str, str)> = []
     /// The last colours asked for, and what they were for.
     priv tones: Vec<Tone> = []
     priv tones_of: str = ""
@@ -95,18 +100,61 @@ pub enum Action {
     Change { edits: Vec<(u64, u64, str)> },
     /// From where up to where, and whether it's backwards.
     Select { list: Vec<(u64, u64, bool)> },
+    /// What to say about places, and whether it's an error.
+    Notes { list: Vec<(u64, u64, bool, str)> },
+    Show { text: str }, Remember { text: str },
 }
 
 pub fn Plugins.new(dir: str, helper: str) -> Plugins { Plugins { dirs: [dir.clone()], helper: helper.clone() } }
 
-/// Runs the plugin at `path`, confined, and returns what it writes. `helper` is goblin itself.
-pub fn ask_plugin(helper: str, path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
+/// What `ask_plugin` starts.
+priv fn confined(helper: str, path: str, what: str) -> std.sys.Command needs { std.sys.Fs } fails { PluginFault } {
     // Links are followed first, as the rules are for the file itself.
     let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
     let cmd = std.sys.command(helper)
     for a in [CONFINE.clone(), move real, what.clone()] { cmd.args.push(a.clone()) }
     cmd.env = .Some([])
     cmd.cwd = "/"
+    cmd
+}
+
+/// Starts the extension at `path` to run something. `give` is for what it's told, and `end_of` for when it has answered.
+pub fn start_plugin(helper: str, path: str, timeout_ns: u64) -> std.sys.IoChild needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
+    let cmd = confined(helper, path, "run")?
+    cmd.timeout_ns = timeout_ns
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail PluginFault { why: "it couldn't be started: ${why(kind)}" } }
+}
+
+/// Gives it as much of `input` from `at` on as it takes now, without waiting. True once it has all of it.
+pub fn give(mut child: std.sys.IoChild, input: [u8], mut at: u64) -> bool needs { std.sys.Process } {
+    while at < input.len() {
+        let n = child.write_some(input[at..input.len()]) catch {
+            // One that stops reading is about to say why, or crash.
+            std.sys.IoError { kind, .. } => if kind == .WouldBlock { 0 } else { input.len() - at }
+        }
+        if n == 0 { return false }
+        at += n
+    }
+    child.close_stdin()
+    true
+}
+
+/// Why an extension that has said all it had to didn't work, if it didn't.
+pub fn end_of(move child: std.sys.IoChild) -> str needs { std.sys.Process } {
+    let err = std.bytes.Bytes.new()
+    try { while child.read_stderr_some(mut err)? > 0 && err.len() <= MAX_REASON {} } catch { std.sys.IoError { .. } => {} }
+    let exit = std.sys.IoChild.close_exit(move child) catch { std.sys.IoError { kind, .. } => return if kind == .TimedOut { "it took too long" } else { why(kind) } }
+    match exit {
+        .Code { code } => if code == 0 { "" } else if code == EXPLAINED { lossy(err.view_of()) } else { "it stopped with code $code" }
+        .Signal { number } => "it crashed (signal $number)"
+        .Unknown => "it crashed"
+    }
+}
+
+/// Runs the plugin at `path`, confined, and returns what it writes. `helper` is goblin itself.
+pub fn ask_plugin(helper: str, path: str, what: str, input: [u8], timeout_ns: u64) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { PluginFault } {
+    let cmd = confined(helper, path, what)?
     run_program(mut cmd, input, timeout_ns, true)?
 }
 
@@ -215,6 +263,13 @@ pub fn decode_actions(list: Vec<str>) -> Vec<Action> fails { PluginFault } {
                 for i in 0..v.len() / 3 { ranges.push((place(v[i * 3])?, place(v[i * 3 + 1])?, v[i * 3 + 2] == "back")) }
                 out.push(.Select { list: move ranges })
             }
+            "show" if is_one => out.push(.Show { text: v[0].clone() })
+            "remember" if is_one => out.push(.Remember { text: v[0].clone() })
+            "notes" if v.len() % 4 == 0 => {
+                let list: Vec<(u64, u64, bool, str)> = []
+                for i in 0..v.len() / 4 { list.push((place(v[i * 4])?, place(v[i * 4 + 1])?, v[i * 4 + 2] == "error", v[i * 4 + 3].clone())) }
+                out.push(.Notes { list: move list })
+            }
             _ => fail PluginFault { why: "it returned an unknown action" }
         }
     }
@@ -233,6 +288,25 @@ pub fn decode_commands(list: Vec<str>, mut syntaxes: Vec<str>, mut trees: Vec<st
     decode_offers(list, 1, mut syntaxes, mut trees)?
 }
 
+priv fn gets_named(name: str) -> Gets fails { PluginFault } {
+    match name { "selections" => .Selections, "lines" => .Lines, "everything" => .Everything, "screen" => .Screen, _ => fail PluginFault { why: "it returned a broken command" } }
+}
+
+/// What a plugin does by itself, from the same list.
+pub fn decode_listeners(list: Vec<str>, start: u64) -> Vec<Listener> fails { PluginFault } {
+    let out: Vec<Listener> = []
+    let at = start
+    while at < list.len() {
+        let (name, v) = next_of(list, mut at)?
+        if name != "listener" { continue }
+        if v.len() == 0 { fail PluginFault { why: "it returned a broken listener" } }
+        let on: Vec<Event> = []
+        for i in 1..v.len() { on.push(event_named(v[i]) ?? fail PluginFault { why: "it listens for `${v[i]}`, which goblin doesn't have" }) }
+        out.push(Listener { on, gets: gets_named(v[0])? })
+    }
+    out
+}
+
 /// The same from `start` on.
 pub fn decode_offers(list: Vec<str>, start: u64, mut syntaxes: Vec<str>, mut trees: Vec<str>) -> Vec<PluginCommand> fails { PluginFault } {
     let out: Vec<PluginCommand> = []
@@ -241,9 +315,10 @@ pub fn decode_offers(list: Vec<str>, start: u64, mut syntaxes: Vec<str>, mut tre
         let (name, v) = next_of(list, mut at)?
         match name {
             "command" if v.len() == 3 => {
-                let gets: Gets = match v[1] { "selections" => .Selections, "lines" => .Lines, "everything" => .Everything, _ => fail PluginFault { why: "it returned a broken command" } }
-                out.push(PluginCommand { name: v[0].clone(), gets, doc: v[2].clone() })
+                out.push(PluginCommand { name: v[0].clone(), gets: gets_named(v[1])?, doc: v[2].clone() })
             }
+            // `decode_listeners` reads these.
+            "listener" => {}
             "syntax" if v.len() == 1 => syntaxes.push(v[0].clone())
             "parts" if v.len() == 1 => trees.push(v[0].clone())
             _ => fail PluginFault { why: "it returned a broken command" }
@@ -310,6 +385,7 @@ pub fn Plugin.learn(mut p: Plugin, list: Vec<str>) {
             if name == "live" && v.len() == 0 { is_live = true } else if name == "ask" && v.len() == 1 { asks.push(v[0].clone()) } else { for i in start..at { rest.push(list[i].clone()) } }
         }
         p.commands = decode_commands(rest, mut p.syntaxes, mut p.trees)?
+        p.listeners = decode_listeners(rest, 1)?
         p.is_live = is_live
         p.asks = move asks
     } catch { PluginFault { why } => p.problem = why }
@@ -344,16 +420,32 @@ pub fn Plugins.run(all: Plugins, command: str, input: Vec<str>) -> Option<Vec<Ac
     .None
 }
 
+/// The file of the plugin that has the command `name`, or nothing.
+pub fn Plugins.path_of(all: Plugins, name: str) -> str {
+    for p in all.loaded { for c in p.commands { if c.name == name { return p.path.clone() } } }
+    ""
+}
+
+/// What the plugin in the file `path` wanted to have remembered.
+pub fn Plugins.memory_of(all: Plugins, path: str) -> str { for (by, text) in all.memory { if by == path { return text.clone() } }; "" }
+
+pub fn tell_one(mut input: Vec<str>, name: str, value: str) { input.push(name.clone()); input.push("1"); input.push(value.clone()) }
+
 /// What to tell a command, as named things like those `next_of` reads. `spans` is where the texts it gets are. `None` if
 /// there are bytes in there that aren't UTF-8.
 pub fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: str, spans: Vec<(u64, u64)>) -> Option<Vec<str>> {
     let input: Vec<str> = []
     for (what, value) in [("command", name.clone()), ("arg", arg.clone()), ("path", e.path.clone()), ("count", "$count"), ("register", register.clone()),
-        ("eol", if e.crlf { "\r\n" } else { "\n" }), ("tab", "${e.tab}"), ("indent", e.indent.clone())] {
-        input.push("$what")
-        input.push("1")
-        input.push(value.clone())
-    }
+        ("eol", if e.crlf { "\r\n" } else { "\n" }), ("tab", "${e.tab}"), ("indent", e.indent.clone()),
+        ("mode", mode_name(e.mode)), ("branch", e.changes.branch.clone())] { tell_one(mut input, "$what", value) }
+    input.push("changes")
+    input.push("${e.changes.hunks.len() * 2}")
+    for h in e.changes.hunks { input.push("${h.from}"); input.push("${h.to}") }
+    let found = 0u64
+    for p in e.problems { if p.by == "" { found += 1 } }
+    input.push("problems")
+    input.push("${found * 4}")
+    for p in e.problems { if p.by == "" { input.push("${p.from}"); input.push("${p.to}"); input.push(if p.is_error { "error" } else { "" }); input.push(p.text.clone()) } }
     let marks = e.marks()
     input.push("comment")
     input.push("${marks.line.len() + 2}")
@@ -381,16 +473,23 @@ pub fn Editor.input_for(e: Editor, name: str, arg: str, count: u64, register: st
     .Some(move input)
 }
 
+pub fn mode_name(mode: Mode) -> str { match mode { .Normal => "normal", .Insert => "insert", .Select => "select" } }
+
+/// Where the text is that a plugin gets.
+pub fn Editor.spans_for(e: Editor, gets: Gets) -> Vec<(u64, u64)> {
+    match gets { .Selections => e.selected_spans(), .Lines => e.touched_spans(), .Everything => [(0, e.store.len(e.root))], .Screen => [e.visible()] }
+}
+
 /// Runs a plugin command on the editor. What it does is one undo step. If there are plugins for the host, that's left to the next
 /// `go_on_hosting`.
 pub fn Editor.run_plugin(mut e: Editor, mut all: Plugins, name: str, arg: str, count: u64, register: str) needs { std.sys.Process, std.sys.Fs } {
     all.refresh()
     for p in all.loaded { if p.language != "" { all.to_run = .Some(Run { name: name.clone(), arg: arg.clone(), count, register: register.clone() }); return } }
-    if e.input_of(all, name, arg, count, register) is .Some(told) { e.run_program_plugin(all, name, told) }
+    if e.input_of(all, name, arg, count, register) is .Some(told) { e.run_program_plugin(mut all, name, told) }
 }
 
-/// Text for a command: where it is, how it was asked for, and all there is to tell.
-pub struct Told { spans: Vec<(u64, u64)>, gets: Gets, input: Vec<str> }
+/// Text for a command: the file of its plugin, where the text is, how it was asked for, and all there is to tell.
+pub struct Told { who: str, spans: Vec<(u64, u64)>, gets: Gets, input: Vec<str> }
 
 /// What to tell the command `name`, or `None` if it can't be run, after saying why.
 pub fn Editor.input_of(mut e: Editor, all: Plugins, name: str, arg: str, count: u64, register: str) -> Option<Told> {
@@ -406,14 +505,17 @@ pub fn Editor.input_of(mut e: Editor, all: Plugins, name: str, arg: str, count: 
         return .None
     }
     let gets = command.gets
-    let spans: Vec<(u64, u64)> = match gets { .Selections => e.selected_spans(), .Lines => e.touched_spans(), .Everything => [(0, e.store.len(e.root))] }
+    let spans = e.spans_for(gets)
     let .Some(input) = e.input_for(name, arg, count, register, spans) else { e.complain("can't: there are bytes that aren't UTF-8 in there"); return .None }
-    .Some(Told { spans: move spans, gets, input: move input })
+    let who = all.path_of(name)
+    tell_one(mut input, "language", e.language())
+    tell_one(mut input, "memory", all.memory_of(who))
+    .Some(Told { who, spans: move spans, gets, input: move input })
 }
 
 /// Runs a command of a plugin that's a program.
-pub fn Editor.run_program_plugin(mut e: Editor, all: Plugins, name: str, told: Told) needs { std.sys.Process, std.sys.Fs } {
-    try { if all.run(name, told.input)? is .Some(actions) { e.perform(actions, told.spans, told.gets) } } catch { PluginFault { why } => e.complain("$name failed: $why") }
+pub fn Editor.run_program_plugin(mut e: Editor, mut all: Plugins, name: str, told: Told) needs { std.sys.Process, std.sys.Fs } {
+    try { if all.run(name, told.input)? is .Some(actions) { e.obey_command(mut all, told.who, actions, told.spans, told.gets) } } catch { PluginFault { why } => e.complain("$name failed: $why") }
     e.say_shared(all, name)
 }
 
@@ -581,7 +683,7 @@ pub fn smallest_edit(at: u64, old: str, new: str) -> Option<Edit> {
 }
 
 /// Whether a character can start at `at`, or the text ends there.
-priv fn Editor.is_between(e: Editor, at: u64) -> bool {
+fn Editor.is_between(e: Editor, at: u64) -> bool {
     let len = e.store.len(e.root)
     at == len || (at < len && e.store.byte(e.root, at) & 0xC0 != 0x80)
 }
@@ -606,7 +708,21 @@ priv fn Editor.edits_of(e: Editor, wanted: Vec<(u64, u64, str)>) -> Vec<Edit> fa
 }
 
 /// Does what a plugin asked, or none of it. `spans` is where the texts it was given are.
-pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) {
+pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) { let _ = e.try_to(actions, spans, gets) }
+
+/// The same for a command of the plugin in the file `who`, which can also have something to show or to have remembered.
+pub fn Editor.obey_command(mut e: Editor, mut all: Plugins, who: str, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) {
+    let why = e.why_not_noted(actions)
+    if why != "" { e.complain("the plugin's answer is no good: $why"); return }
+    // First, as the places are in the text that it was told. What there was has to be too, in case it's put back.
+    e.move_notes()
+    let before = (e.problems.clone(), e.shown.clone())
+    e.take_notes(who, actions)
+    if e.try_to(actions, spans, gets) { all.remember(who, actions) } else { e.problems = before.0.clone(); e.shown = before.1.clone() }
+}
+
+/// Whether it worked.
+pub fn Editor.try_to(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) -> bool {
     e.commit()
     let before = (e.root, e.selection.clone())
     try { e.try_actions(actions, spans, gets)? } catch {
@@ -617,12 +733,13 @@ pub fn Editor.perform(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)
             e.pending = .None
             e.changed = []
             e.complain("the plugin's answer is no good: $why")
-            return
+            return false
         }
     }
     // As after other changes.
     if e.root != before.0 && e.mode == .Select { e.mode = .Normal }
     e.commit()
+    true
 }
 
 priv fn Editor.try_actions(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64, u64)>, gets: Gets) fails { PluginFault } {
@@ -632,6 +749,7 @@ priv fn Editor.try_actions(mut e: Editor, actions: Vec<Action>, spans: Vec<(u64,
     for a in actions {
         match a {
             .Status { text } => e.say(text.clone())
+            .Notes { .. } | .Show { .. } | .Remember { .. } => {}
             .Insert { text } => { e.insert_text(text); is_changed = true }
             .Change { edits } => {
                 if is_changed { fail PluginFault { why: "it changed the text twice" } }

@@ -97,6 +97,7 @@ priv fn Editor.is_escaped(e: Editor, at: u64) -> bool {
 
 /// Types `text`, which is from one key, at every cursor.
 pub fn Editor.type_text(mut e: Editor, text: str) {
+    if e.typed_in.len() < MOST_KEPT { e.typed_in.push(text) }
     let code = if std.text.next_grapheme(text, 0) == text.len() { first_code(text) } else { 0 }
     let all = e.twins()
     if code == 0 || (code != ' ' && twin_with(all, code) is .None) { e.insert_text(text); return }

@@ -485,3 +485,6 @@ priv fn spaced(list: Vec<str>) -> str {
     for x in list { out.push("${if out == "" { "" } else { " " }}$x") }
     out
 }
+
+/// What a command is called in the settings, or nothing if it has no name there.
+pub fn name_of(cmd: Cmd) -> str { for x in NAMED { if x.cmd == cmd { return x.name.clone() } }; "" }

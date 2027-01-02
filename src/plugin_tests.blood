@@ -60,6 +60,9 @@ test "commands" {
     let trees: Vec<str> = []
     assert decode_commands(list, mut syntaxes, mut trees)? == [PluginCommand { name: "comment", gets: .Lines, doc: "Comments" }, PluginCommand { name: "sort", gets: .Selections }]
     assert syntaxes == ["roc"] && trees == ["roc"]
+    assert why_not(["goblin 7", "syntax", "1", "a"]) == ""
+    // `Asked` is for commands.
+    assert (try { let _ = decode_listeners(["listener", "3", "lines", "Opened", "Asked"], 0)?; "" } catch { PluginFault { why } => why }) == "it listens for `Asked`, which goblin doesn't have"
     for old in ["", "goblin 5", "goblin", "goblin x", "what"] { assert why_not([old.clone()]).contains("older") }
     assert why_not([]).contains("older") && why_not(["goblin ${NEWEST + 1}"]).contains("newer")
     assert why_not(["goblin 6", "what", "1", "a"]).contains("broken") && why_not(["goblin 6", "command", "3", "a", "words", ""]).contains("broken") && why_not(["goblin 6", "syntax", "2", "a"]).contains("broken")

@@ -12,6 +12,7 @@ try() { # yes|no, and the start of an extension
 }
 ours='pf: platform "platform/main.roc"'
 try yes "app [commands] { $ours }"
+try yes 'app [commands, listeners] { pf: platform "platform/listener.roc" }'
 try yes 'app [extensions, highlight] { pf: platform "platform/highlighter.roc" }'
 try yes 'app [extensions, highlight, parts] { pf: platform "platform/language.roc" }'
 try yes "# A comment\n\napp [\n\tcommands,\n\trun,\n] {\n\t# Another\n\t$ours,\n}"
