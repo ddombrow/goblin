@@ -91,6 +91,7 @@ def main():
             ("another", "b.txt", "7\n", [b"\x01"], "8\n"),
             ("a plugin in Goblish", "h.txt", "you\n", [b":hello\r"], "hello you\n"),
             ("a plugin in Roc", "r.txt", "you\n", [b":bye\r"], "bye you\n"),
+            ("goblin's own in Roc", "s.txt", "a = 0.1\na + 0.2 =>\n", [b":calc\r"], "a = 0.1\na + 0.2 => 0.3\n"),
             ("a grammar", "c.c", "int f(void) { return a + b; }\n", [b"fa", b";", b"\x1bo", b"d"], "int f(void) { return ; }\n"),
             ("a plugin's syntax", "d.roc", "x = [1, 2]\n", [b"f1", b";", b"mdm"], "x = 1, 2\n"),
             ("a language server", "f.go", "one\nfunc one\n", [b"gd", b"d"], "one\nfunc ne\n"),

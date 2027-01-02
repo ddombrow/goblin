@@ -95,6 +95,8 @@ test "a plugin or a language that ends the host costs the others nothing" {
         let helper = std.sys.Fs.resolve("extensions/tests/fragile_host.py")?
         let t = Try.new("roc-fragile", "a\n", [("a.goblish", ho), ("b.roc", bad.clone()), ("c.roc", hi("|_| [Status(\"hi\")]")), ("d.roc", bad)])?
         t.all.helper = move helper
+        // This one is in Python, which can take seconds to start on a busy Mac.
+        t.all.start_ns = 60000000000
         let said: Vec<str> = []
         // The first is given to a host that b ends, and the third to one that d does.
         for keys in [":ho<ret>", ":hi<ret>", ":ho<ret>"] { said.push(said_after(mut t, keys)) }
@@ -114,5 +116,26 @@ test "a plugin or a language that ends the host costs the others nothing" {
         t.end()
         assert std.text.join(said, ", ") == "ho, hi, ho, ho, ho, no such command: hi (extensions/build/roc-fragile/d.roc: couldn't start the plugin host: the plugin host stopped), ho"
         assert wrong == 2 && first == again
+    }
+}
+
+test "the calculator works out a file, and again after a change" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = Try.new("roc-calc", "/// a = 0.1\n/// b = 0.2\n/// sum =>\nx = f(1)\n", [("calc.roc", lossy(std.sys.Fs.read("plugins/calc.roc")?))])?
+        // Its comments are those of the file's language.
+        t.e.path = "a.rs"
+        let said: Vec<str> = [said_after(mut t, ":calc<ret>")]
+        let first = t.text()
+        said.push(said_after(mut t, ":calc<ret>"))
+        said.push(said_after(mut t, ":calc (a + b) * 10<ret>"))
+        t.keys("ggf1;r5")
+        said.push(said_after(mut t, ":calc<ret>"))
+        let second = t.text()
+        t.keys("u")
+        let undone = t.text()
+        t.end()
+        assert first == "/// a = 0.1\n/// b = 0.2\n/// sum => 0.3\nx = f(1)\n"
+        assert second == "/// a = 0.5\n/// b = 0.2\n/// sum => 0.7\nx = f(1)\n" && undone == "/// a = 0.5\n/// b = 0.2\n/// sum => 0.3\nx = f(1)\n"
+        assert std.text.join(said, ", ") == "1 new answer, the answers are right already, (a + b) * 10 = 3, 1 new answer"
     }
 }

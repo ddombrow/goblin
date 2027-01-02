@@ -68,6 +68,8 @@ pub struct Plugins {
     outlined: Option<(u64, str, u64)> = .None
     /// What runs those. `Plugins.stop` ends it.
     pub hosted: Option<Sidecar> = .None
+    /// How long it and each language may take to start.
+    start_ns: u64 = PLUGIN_TIMEOUT_NS
     /// The languages that couldn't be started in it the last time.
     unstarted: Vec<str> = []
     /// A command to run, once the host has all of the plugins, and one that's running in it.

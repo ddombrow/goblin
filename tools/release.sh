@@ -24,7 +24,7 @@ if [ "$(uname -s)" = Linux ]; then
 else
     cp goblin "$to/goblin"
 fi
-cp plugins/*.goblish "$to/plugins/"
+cp plugins/*.goblish plugins/*.roc "$to/plugins/"
 # Extensions that aren't there as plugins in Goblish too.
 for f in extensions/*.roc; do
     name_of=$(basename "$f" .roc)
