@@ -41,6 +41,9 @@ priv fn platform_of(source: str) -> Option<str> {
     .Some(if all.contains("parts") { "language" } else if all.contains("highlight") { "highlighter" } else { "main" })
 }
 
+/// The header says so, and reading that is much quicker than the rest.
+pub fn RocRuntime.may_colour(_r: RocRuntime, source: str) -> bool { (platform_of(source) ?? "main") != "main" }
+
 pub fn RocRuntime.load(r: RocRuntime, source: str, files: Vec<(str, str)>) -> (Option<RocScript>, Vec<str>) fails { PluginFault } {
     let name = platform_of(source) ?? return (.None, ["none", "this is no plugin: it has to start with `app [commands] { pf: platform \"platform/main.roc\" }`"])
     // The platform's own file goes first, and then the modules.
