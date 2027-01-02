@@ -39,8 +39,8 @@ Lock {
       url: "https://github.com/ddombrow/pinfeather.git"
       version: "0.1.0"
       ref: "refs/heads/roc-0.1.0"
-      commit: "6480a857d082afe9d368130c0ce86413209a0c41"
-      hash: "blake3:c31f8a188c06d2fdcb6e6ddeb6e556b22a8f38d791ea02797c6d8af8fc90fcd9"
+      commit: "e4f372222b7c7970a6d101552dba55cf3518ebd4"
+      hash: "blake3:0b6e982f70a7a67c330bf0b2d0c6e81173753b0e689fafc22f448983c25fc4ac"
       path: "lang"
     }
     LockedDep {
