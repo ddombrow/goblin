@@ -7,7 +7,8 @@ namespace goblin
 /// The same as for Goblish. An endless one is out of these in 1 to 1.5 s on a desktop.
 priv const ROC_RUN_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 300000000, max_bytes: 268435456 }
 priv const ROC_TONES_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 50000000, max_bytes: 268435456 }
-/// For what a script works out before it's asked anything.
+/// For each thing that a script works out before it's asked anything. Less than what Pinfeather would give it, as goblin waits 2 s
+/// for a plugin to load.
 priv const ROC_LOAD_LIMITS: pinfeather.Limits = pinfeather.Limits { max_steps: 5000000 }
 
 /// The files that have a platform each. The others in `runtime/roc` are modules.
@@ -26,8 +27,7 @@ pub fn start_roc(files: Vec<(str, str)>) -> RocRuntime fails { PluginFault } {
 
 pub fn RocRuntime.imports(_r: RocRuntime, source: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    if !source.contains("import") { return out }
-    for needed in pinfeather.imports(source) { if !needed.is_platform { out.push((needed.path.clone(), needed.path.clone())) } }
+    for needed in pinfeather.missing([pinfeather.Source { path: "", text: source.clone() }], []) { if !needed.is_platform { out.push((needed.path.clone(), needed.path.clone())) } }
     out
 }
 
@@ -49,9 +49,7 @@ pub fn RocRuntime.load(r: RocRuntime, source: str, files: Vec<(str, str)>) -> (O
     for s in r.platform { if !PLATFORMS.any({ p => s.path == "platform/$p.roc" }) { platform.push(s.clone()) } }
     let script: Vec<pinfeather.Source> = [pinfeather.Source { path: "", text: source.clone() }]
     for (path, text) in files { script.push(pinfeather.Source { path: path.clone(), text: text.clone() }) }
-    let program = pinfeather.compile(script, platform, []) catch { pinfeather.Mistakes { list } => fail PluginFault { why: if list.len() > 0 { mistake_text(list[0]) } else { "it needs what only Roc itself has" } } }
-    let wrong = program.check_values(ROC_LOAD_LIMITS)
-    if wrong.len() > 0 { fail PluginFault { why: mistake_text(wrong[0]) } }
+    let program = pinfeather.compile(script, platform, [], .Some(ROC_LOAD_LIMITS)) catch { pinfeather.Mistakes { list } => fail PluginFault { why: if list.len() > 0 { mistake_text(list[0]) } else { "it needs what only Roc itself has" } } }
     let done = RocScript { program: move program }
     let offers = done.call("goblin_commands", .Unit, ROC_LOAD_LIMITS)?
     (.Some(move done), move offers)

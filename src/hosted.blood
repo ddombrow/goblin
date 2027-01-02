@@ -182,9 +182,10 @@ priv fn Sidecar.add_imports(mut s: Sidecar, mut input: Vec<str>, language: str, 
             let (name, file) = (needed[k * 2].clone(), needed[k * 2 + 1].clone())
             // Nothing that could leave the folder, or be a hidden file or one of another kind.
             if file == ".$language" { fail PluginFault { why: "it imports something without a name" } }
-            if plugin_language(file) != language { fail PluginFault { why: "it imports something that isn't in its language" } }
+            let beside = PluginFault { why: "it imports `$file`, and a plugin can only use .$language files next to it" }
+            if plugin_language(file) != language { fail move beside }
             let stem = file[0..file.len() - language.len() - 1].clone()
-            for i in 0..stem.len() { let b = stem.byte(i); if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { fail PluginFault { why: "it imports something that's no name" } } }
+            for i in 0..stem.len() { let b = stem.byte(i); if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { fail move beside } }
             let path = "$dir/$file"
             if uses.any({ x => x.0 == path }) { continue }
             if uses.len() == MOST_IMPORTS { fail PluginFault { why: "it imports more than $MOST_IMPORTS files" } }

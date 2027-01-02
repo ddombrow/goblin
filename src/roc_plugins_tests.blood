@@ -139,3 +139,56 @@ test "the calculator works out a file, and again after a change" {
         assert std.text.join(said, ", ") == "1 new answer, the answers are right already, (a + b) * 10 = 3, 1 new answer"
     }
 }
+
+test "a plugin in Roc is refused for a value that crashes, and for files that aren't next to it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let run = "${LIST}run = |_| [Status(\"hi\")]\n"
+        let t = Try.new("roc-refused", "a\n", [("hi.roc", "$APP$run")])?
+        let said: Vec<str> = [said_after(mut t, ":hi<ret>")]
+        let sources: Vec<str> = [
+            "$APP${run}\nlimit : U64\nlimit = { crash \"no limit\" }\n",
+            "$APP${run}\nOk(size) = U64.from_str(\"a\")\n",
+            "$APP${run}\nspin : U64 -> U64\nspin = |n| if (n == 7) n else spin((n + 2) % 6)\n\nlast : U64\nlast = spin(0)\n",
+            "${APP}import \"words.txt\" as words : Str\n$run",
+            "${APP}import \"../../../README.md\" as words : Str\n$run",
+            "${APP}import more.Words\n$run",
+            "${APP.replace("{ pf:", "{ json: \"https://example.com/json/1.0.0/a.tar.zst\", pf:")}import json.Json\n$run",
+            "${APP.replace("{ pf:", "{ more: \"../more/main.roc\", pf:")}import more.Words\n$run",
+            "$APP$run",
+        ]
+        for source in sources {
+            t.write("hi.roc", source)
+            said.push(said_after(mut t, ":hi<ret>"))
+        }
+        t.end()
+        let why: Vec<str> = []
+        for s in said { why.push(s.replace("no such command: hi (extensions/build/roc-refused/hi.roc: ", "(")) }
+        assert why[0] == "hi" && why[9] == "hi"
+        assert why[1] == "(line 12, column 11: no limit (this is worked out before the program starts))"
+        assert why[2] == "(line 11, column 1: this value doesn't fit its pattern (this is worked out before the program starts))"
+        // One that never ends is only wrong once it's used.
+        assert why[3] == "hi"
+        assert why[4] == "(it imports `words.txt`, and a plugin can only use .roc files next to it)"
+        assert why[5] == "(it imports `../../../README.md`, and a plugin can only use .roc files next to it)"
+        assert why[6] == "(line 4, column 13: there's no `more` here (the platform is called `pf`))"
+        assert why[7] == "(it imports `https://example.com/json/1.0.0/a.tar.zst/main.roc`, and a plugin can only use .roc files next to it)"
+        assert why[8] == "(it imports `../more/main.roc`, and a plugin can only use .roc files next to it)"
+    }
+}
+
+test "what a plugin in Roc imports can use the platform, and a .roc file can be taken as text" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let helper = "import pf.Editor\n\nWords := [].{\n\tsay : Editor.Context -> List(Editor.Action)\n\tsay = |c| [Status(\"said \".concat(c.arg))]\n}\n"
+        let t = Try.new("roc-helpers", "a\n", [("Words.roc", helper), ("note.roc", "just (text"), ("hi.roc", "${APP}import Words\n${LIST}run = |c| Words.say(c)\n")])?
+        let said: Vec<str> = [said_after(mut t, ":hi it<ret>")]
+        t.write("hi.roc", "${APP}import \"note.roc\" as note : Str\n${LIST}run = |_| [Status(note)]\n")
+        said.push(said_after(mut t, ":hi<ret>"))
+        t.write("hi.roc", "app [commands] { more: \"../more/main.roc\", pf: platform \"platform/main.roc\" }\n\ncommands = []\n")
+        let _ = said_after(mut t, ":hi<ret>")
+        for p in t.all.loaded { if p.path.ends_with("hi.roc") { said.push(p.problem.clone()) } }
+        t.end()
+        assert said[0] == "said it"
+        assert said[1] == "just (text"
+        assert said[2] == "it imports `../more/main.roc`, and a plugin can only use .roc files next to it"
+    }
+}
