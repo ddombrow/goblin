@@ -50,7 +50,13 @@ fn Try.wait(mut t: Try) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
 
 // Without `?`, as nothing may leave while there's a host.
 pub fn sh(what: str) needs { std.sys.Process } { let _ = ask(["/bin/sh", "-c", what.clone()], [], PLUGIN_TIMEOUT_NS, false) catch { PluginFault { .. } => [] } }
-fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write("${t.all.dirs[0]}/$file", std.bytes.of_str(text)) catch { std.sys.IoError { .. } => {} } }
+/// Writes a file until it has another time, which is how goblin sees that it has changed. On some systems that only moves on every
+/// 4 ms, and a plugin with a mistake can be loaded and written again in less.
+fn Try.write(t: Try, file: str, text: str) needs { std.sys.Fs } {
+    let path = "${t.all.dirs[0]}/$file"
+    let before = age_of(path)
+    while age_of(path) == before { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return } }
+}
 
 /// Ends it, and takes its folder away.
 fn Try.end(move t: Try) needs { std.sys.Process } {
