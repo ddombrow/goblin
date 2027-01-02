@@ -1,0 +1,84 @@
+/// What plugins show: notes about places in the text, which are beside what a language server found wrong, and a few words in
+/// the status line. Also what goblin remembers for them.
+namespace goblin
+
+priv const MAX_NOTES: u64 = 1000
+priv const MOST_REMEMBERED: u64 = 65536
+/// How many columns a plugin gets in the status line.
+priv const MAX_SHOWN: u64 = 40
+
+/// Puts what a language server found in place of what it had found before.
+pub fn Editor.set_problems(mut e: Editor, found: Vec<Problem>) {
+    let had = e.problems.len()
+    let all = found.clone()
+    for p in e.problems { if p.by != "" { all.push(p.clone()) } }
+    // There were none, and still aren't any.
+    if found.len() > 0 || had + found.len() != all.len() { e.problems_told += 1 }
+    all.sort_by { x, y => x.from.cmp(y.from) }
+    e.problems = move all
+}
+
+/// What's wrong with the notes there are in `actions`, or with what's to be remembered.
+pub fn Editor.why_not_noted(e: Editor, actions: Vec<Action>) -> str {
+    for a in actions {
+        if a is .Notes { list } { for (from, to, _, _) in list { if from > to || !e.is_between(from) || !e.is_between(to) { return "it has a note about what's from byte $from up to $to" } } }
+        if a is .Remember { text } && text.len() > MOST_REMEMBERED { return "it wants more than ${MOST_REMEMBERED / 1024} KB to be remembered" }
+    }
+    ""
+}
+
+/// Shows what there is in `actions` of the plugin in the file `who`, in place of what it had there.
+pub fn Editor.take_notes(mut e: Editor, who: str, actions: Vec<Action>) {
+    for a in actions {
+        match a {
+            .Notes { list } => {
+                e.move_notes()
+                e.noted = e.root
+                e.problems.retain({ p => p.by != who })
+                for i in 0..std.num.min(list.len(), MAX_NOTES) { e.problems.push(Problem { from: list[i].0, to: list[i].1, is_error: list[i].2, text: list[i].3.clone(), by: who.clone() }) }
+                e.problems.sort_by { x, y => x.from.cmp(y.from) }
+            }
+            .Show { text } => {
+                let short = one_line(text)
+                while width_of(short) > MAX_SHOWN { short = short[0..std.text.prev_grapheme(short, short.len())].clone() }
+                let at = e.shown.len()
+                for i in 0..e.shown.len() { if e.shown[i].0 == who { at = i } }
+                // In its own place, so that the others don't jump about.
+                if at < e.shown.len() { if short == "" { let _ = e.shown.remove(at) catch { std.NotFound { .. } => return } } else { e.shown[at].1 = short } } else if short != "" { e.shown.push((who.clone(), short)) }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Takes away what the plugins for which `is_gone` holds have to show.
+pub fn Editor.drop_notes(mut e: Editor, is_gone: str -> bool) {
+    e.problems.retain({ p => p.by == "" || !is_gone(p.by) })
+    e.shown.retain({ x => !is_gone(x.0) })
+}
+
+/// Keeps what's to be remembered for the plugin in the file `who`.
+pub fn Plugins.remember(mut all: Plugins, who: str, actions: Vec<Action>) {
+    for a in actions { if a is .Remember { text } { all.memory.retain({ m => m.0 != who }); if text != "" { all.memory.push((who.clone(), text.clone())) } } }
+}
+
+/// Moves problems after a change of what was from `head` up to `old_end`, which is now up to `new_end`: those of plugins, or the others.
+pub fn Editor.move_problems(mut e: Editor, head: u64, old_end: u64, new_end: u64, is_notes: bool) {
+    for i in 0..e.problems.len() {
+        if (e.problems[i].by != "") != is_notes { continue }
+        e.problems[i].from = moved_to(e.problems[i].from, head, old_end, new_end)
+        e.problems[i].to = moved_to(e.problems[i].to, head, old_end, new_end)
+    }
+    e.problems.sort_by { x, y => x.from.cmp(y.from) }
+}
+
+/// Has the notes of plugins follow the text, if that has changed since.
+pub fn Editor.move_notes(mut e: Editor) {
+    if e.noted == e.root || !e.problems.any({ p => p.by != "" }) { return }
+    let (was, now) = (e.store.slice(e.noted, 0, e.store.len(e.noted)), e.text())
+    let (head, tail) = in_common(was, now)
+    while head > 0 && (goes_on(was, head) || goes_on(now, head)) { head -= 1 }
+    while tail > 0 && goes_on(was, was.len() - tail) { tail -= 1 }
+    e.noted = e.root
+    e.move_problems(head, was.len() - tail, now.len() - tail, true)
+}

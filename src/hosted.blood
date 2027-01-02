@@ -29,7 +29,7 @@ pub fn Editor.go_on_hosting(mut e: Editor, mut all: Plugins) needs { std.sys.Pro
         let has = false
         for c in p.commands { if c.name == run.name { has = true } }
         if !has { continue }
-        if p.language == "" { e.run_program_plugin(all, run.name, told); return }
+        if p.language == "" { e.run_program_plugin(mut all, run.name, told); return }
         path = p.path.clone()
         break
     }
@@ -62,7 +62,7 @@ priv fn Editor.finish_run(mut e: Editor, mut all: Plugins, timeout_ns: u64) need
     let actions = decode_actions(answer ?? []) catch { PluginFault { why } => { e.complain("${r.name} failed: $why"); return } }
     // It's about what was selected then. If it leaves that and the text alone, or can't be done, you stay where you've gone.
     let now = std.mem.replace(mut e.selection, r.selection.clone())
-    e.perform(actions, r.told.spans, r.told.gets)
+    e.obey_command(mut all, r.told.who, actions, r.told.spans, r.told.gets)
     if e.root == r.root && e.selection == r.selection { e.selection = move now }
     e.say_shared(all, r.name)
 }
@@ -101,7 +101,7 @@ priv fn Plugins.give_each(mut all: Plugins, mut idle: Vec<str>, for_commands: bo
     for i in 0..all.loaded.len() {
         let one = (all.loaded[i].path.clone(), all.loaded[i].modified)
         let language = all.loaded[i].language.clone()
-        if language == "" || all.loaded[i].is_bad || (all.loaded[i].can_wait && !for_commands) || idle.contains(language) { continue }
+        if language == "" || all.loaded[i].is_bad || all.loaded[i].is_deaf || (all.loaded[i].can_wait && !for_commands) || idle.contains(language) { continue }
         let is_started = if all.hosted is .Some(s) { s.languages.contains(language) } else { false }
         if !is_started {
             let has_others = all.hosted is .Some(_)
@@ -131,6 +131,7 @@ priv fn Plugins.give_each(mut all: Plugins, mut idle: Vec<str>, for_commands: bo
         if s.has.contains(one) { put_host(mut all, move s); continue }
         let is_over = false
         all.loaded[i].commands = []
+        all.loaded[i].listeners = []
         all.loaded[i].problem = ""
         try {
             let source = lossy(std.sys.Fs.read(one.0)?)
@@ -144,7 +145,7 @@ priv fn Plugins.give_each(mut all: Plugins, mut idle: Vec<str>, for_commands: bo
                 s.add_imports(mut input, language, one.0[0..one.0.rfind("/") ?? 0].clone(), source, mut all.loaded[i].uses)?
                 let answer = s.ask(input, PLUGIN_TIMEOUT_NS)?
                 if answer.len() == 2 && answer[0] == "none" { all.loaded[i].missing = answer[1].clone() }
-                else { all.loaded[i].commands = decode_offers(answer, 0, mut all.loaded[i].syntaxes, mut all.loaded[i].trees)? }
+                else { all.loaded[i].commands = decode_offers(answer, 0, mut all.loaded[i].syntaxes, mut all.loaded[i].trees)?; all.loaded[i].listeners = decode_listeners(answer, 0)? }
             }
         } catch {
             PluginFault { why } => all.loaded[i].problem = why.clone()

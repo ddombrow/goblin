@@ -14,11 +14,11 @@ for f in arm64mac/start.o arm64musl/libgcc.a x64musl/rcrt1.o; do
 done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for name in main highlighter language; do
+for name in main listener highlighter language; do
     mkdir -p "$tmp/$name" "$out/$name"
     rm -f "$out/$name"/*.tar.zst
     cp -R targets "$tmp/$name/"
-    # The modules it exposes, and those come with no others.
+    # All of the modules are named there, also those that only another one uses.
     for module in $(sed -n 's/^import \([A-Z][A-Za-z]*\)$/\1/p' "$name.roc"); do cp "$module.roc" "$tmp/$name/"; done
     cp "$name.roc" "$tmp/$name/main.roc"
     (cd "$tmp/$name" && roc bundle main.roc $(find . -type f ! -name main.roc | sed 's|^\./||' | sort) --compression 19 --output-dir "$out/$name" >/dev/null)

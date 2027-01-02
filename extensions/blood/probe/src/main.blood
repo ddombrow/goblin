@@ -1,12 +1,19 @@
 /// The same plugin as `extensions/tests/probe.goblish`, which says what it's for.
 namespace probe
 
+const EVERY: [goblin_api.Trigger; 18] = [.Opened, .Closed, .Left, .Paused, .Typed, .Moved, .ModeChanged, .Ran, .Saving, .Saved, .ProblemsChanged, .ServerStarted, .ServerStopped, .SettingsChanged, .FocusGained, .FocusLost, .BranchChanged, .ChangesChanged]
+
 fn told(c: goblin_api.Context) -> Vec<goblin_api.Action> {
     let selections: Vec<str> = []
     for s in c.selections { selections.push("${s.from}-${s.to}${if s.back { "back" } else { "" }}") }
     let texts: Vec<str> = []
     for t in c.texts { texts.push("${t.from}:${t.line}:${t.text}") }
-    let parts: Vec<str> = [c.arg.clone(), c.path.clone(), "${c.count}", c.register.clone(), c.eol.clone(), "${c.tab}", c.indent.clone(), std.text.join(c.comment.line, ","), c.comment.open.clone(), c.comment.close.clone(), std.text.join(selections, ","), std.text.join(texts, ",")]
+    let changes: Vec<str> = []
+    for x in c.changes { changes.push("${x.from}-${x.to}") }
+    let problems: Vec<str> = []
+    for p in c.problems { problems.push("${p.from}-${p.to}:${if p.is_error { "error" } else { "" }}:${p.text}") }
+    let event = if c.event == .Asked { "" } else { "${c.event}".replace("Trigger.", "").replace("goblin_api.", "") }
+    let parts: Vec<str> = [event, c.mode.clone(), c.language.clone(), c.branch.clone(), std.text.join(changes, ","), std.text.join(problems, ","), c.memory.clone(), c.arg.clone(), c.path.clone(), "${c.count}", c.register.clone(), c.eol.clone(), "${c.tab}", c.indent.clone(), std.text.join(c.comment.line, ","), c.comment.open.clone(), c.comment.close.clone(), std.text.join(selections, ","), std.text.join(texts, ",")]
     [.Status { text: std.text.join(parts, ";") }]
 }
 
@@ -17,9 +24,13 @@ fn all(_c: goblin_api.Context) -> Vec<goblin_api.Action> {
         .Insert { text: "i" }
         .Select { list: [goblin_api.Selection { from: 1, to: 2, back: true }, goblin_api.Selection { from: 3, to: 4 }] }
         .Status { text: "s" }
+        .Notes { list: [goblin_api.Note { from: 1, to: 2, text: "n", is_error: true }, goblin_api.Note { from: 3, to: 3, text: "m" }] }
+        .Show { text: "w" }
+        .Remember { text: "r\n" }
     ]
 }
 
+fn first(_c: goblin_api.Context) -> Vec<goblin_api.Action> { [.Show { text: "first" }] }
 fn nothing(_c: goblin_api.Context) -> Vec<goblin_api.Action> { [] }
 fn crash(c: goblin_api.Context) -> Vec<goblin_api.Action> { let none: Vec<u64> = []; [.Status { text: "${none[c.texts.len() + 1]}" }] }
 fn forever(c: goblin_api.Context) -> Vec<goblin_api.Action> {
@@ -54,6 +65,9 @@ pub fn main() -> u8 {
             goblin_api.Command { name: "nothing", doc: "", gets: .Everything, run: nothing }
             goblin_api.Command { name: "crash", doc: "", gets: .Lines, run: crash }
             goblin_api.Command { name: "forever", doc: "", gets: .Lines, run: forever }
-        ], .Some(goblin_api.Language { extensions: ["probe", "prb"], highlight, parts: .Some(parts) }))
+        ], .Some(goblin_api.Language { extensions: ["probe", "prb"], highlight, parts: .Some(parts) }), [
+            goblin_api.Listener { on: [.Opened, .Saving], gets: .Screen, run: first }
+            goblin_api.Listener { on: EVERY[0..18].to_vec(), gets: .Everything, run: told }
+        ])
     }
 }

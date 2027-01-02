@@ -25,6 +25,8 @@ else
     cp goblin "$to/goblin"
 fi
 cp plugins/*.goblish plugins/*.roc "$to/plugins/"
+mkdir "$to/examples"
+cp examples/*.goblish examples/*.roc "$to/examples/"
 # Extensions that aren't there as plugins in Goblish too.
 for f in extensions/*.roc; do
     name_of=$(basename "$f" .roc)

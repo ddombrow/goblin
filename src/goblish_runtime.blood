@@ -64,7 +64,8 @@ pub fn GoblishRuntime.load(r: GoblishRuntime, source: str, files: Vec<(str, str)
 }
 
 pub fn GoblishScript.run(s: GoblishScript, told: [str]) -> Vec<str> fails { PluginFault } {
-    let (command, context) = told_to(told)?
+    let (command, listener, context) = told_to(told)?
+    if listener is .Some(n) { return actions_out(s.call("hear", [.Int(n), move context], RUN_LIMITS)?) }
     actions_out(s.call("run", [.Str(command), move context], RUN_LIMITS)?)
 }
 
@@ -110,9 +111,11 @@ priv fn GoblishScript.call(s: GoblishScript, name: str, args: [goblish.Value], l
 
 priv fn number_of(text: str) -> goblish.Value { .Int(std.num.parse_i64(text) ?? 0) }
 
-/// The command and its `Context`, from what `Editor.input_for` says.
-priv fn told_to(told: [str]) -> (str, goblish.Value) fails { PluginFault } {
+/// The command, or else the number of the listener, and its `Context`, from what `Editor.input_for` says.
+priv fn told_to(told: [str]) -> (str, Option<i64>, goblish.Value) fails { PluginFault } {
     let command = ""
+    let listener: Option<i64> = .None
+    let event = "Asked"
     let fields: Vec<(str, goblish.Value)> = []
     let at = 0u64
     while at < told.len() {
@@ -120,6 +123,18 @@ priv fn told_to(told: [str]) -> (str, goblish.Value) fails { PluginFault } {
         let one = if v.len() > 0 { v[0].clone() } else { "" }
         match what {
             "command" => command = one
+            "listener" => listener = .Some(std.num.parse_i64(one) ?? -1)
+            "event" => event = one
+            "changes" => {
+                let list: Vec<goblish.Value> = []
+                for i in 0..v.len() / 2 { list.push(.Record([("from", number_of(v[i * 2])), ("to", number_of(v[i * 2 + 1]))])) }
+                fields.push(("changes", .List(move list)))
+            }
+            "problems" => {
+                let list: Vec<goblish.Value> = []
+                for i in 0..v.len() / 4 { list.push(.Record([("from", number_of(v[i * 4])), ("to", number_of(v[i * 4 + 1])), ("text", .Str(v[i * 4 + 3].clone())), ("error", .Bool(v[i * 4 + 2] == "error"))])) }
+                fields.push(("problems", .List(move list)))
+            }
             "count" | "tab" => fields.push((what.clone(), number_of(one)))
             "comment" => {
                 let marks: Vec<goblish.Value> = []
@@ -134,12 +149,19 @@ priv fn told_to(told: [str]) -> (str, goblish.Value) fails { PluginFault } {
                 }
                 fields.push((what.clone(), .List(move list)))
             }
-            "arg" | "path" | "register" | "eol" | "indent" => fields.push((what.clone(), .Str(one)))
+            "arg" | "path" | "register" | "eol" | "indent" | "mode" | "language" | "branch" | "memory" => fields.push((what.clone(), .Str(one)))
             // Not in `Context` yet. Other languages and extensions pass over it too.
             _ => {}
         }
     }
-    (move command, .Record(move fields))
+    fields.push(("event", .Case { name: event, held: [] }))
+    // As in the other languages, what isn't said is as it mostly is.
+    let none: Vec<goblish.Value> = []
+    for (name, usual) in [("arg", goblish.Value.Str("")), ("path", .Str("")), ("count", .Int(1)), ("register", .Str("\"")), ("eol", .Str("\n")), ("tab", .Int(4)), ("indent", .Str("\t")), ("mode", .Str("normal")), ("language", .Str("")), ("branch", .Str("")), ("memory", .Str("")),
+        ("comment", .Record([("line", .List(none.clone())), ("open", .Str("")), ("close", .Str(""))])), ("selections", .List(none.clone())), ("texts", .List(none.clone())), ("changes", .List(none.clone())), ("problems", .List(none.clone()))] {
+        if !fields.any({ f => f.0 == name }) { fields.push(("$name", usual.clone())) }
+    }
+    (move command, listener, .Record(move fields))
 }
 
 /// The actions, as extensions answer them.
@@ -153,10 +175,11 @@ priv fn actions_out(done: goblish.Value) -> Vec<str> {
         match held[0] {
             .Str(text) => { out.push("1"); out.push(text.clone()) }
             .List(items) => {
-                out.push(if name == "Replace" { "${items.len()}" } else { "${items.len() * 3}" })
+                out.push("${items.len() * if name == "Replace" { 1 } else if name == "Notes" { 4 } else { 3 }}")
                 for x in items {
                     if x is .Str(text) { out.push(text.clone()); continue }
                     for f in ["from", "to"] { out.push(if x.field(f) is .Some(v) { "${v.int() ?? 0}" } else { "" }) }
+                    if name == "Notes" { out.push(if x.field("error") is .Some(v) && (v.bool() ?? false) { "error" } else { "" }) }
                     out.push(if x.field("text") is .Some(v) { v.text() ?? "" } else if x.field("back") is .Some(v) && (v.bool() ?? false) { "back" } else { "" })
                 }
             }

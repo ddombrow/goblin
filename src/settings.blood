@@ -301,6 +301,7 @@ pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
 /// Starts using `s`, and says what was wrong with it.
 pub fn Editor.use_settings(mut e: Editor, move s: Settings) {
     e.settings = move s
+    e.configured += 1
     e.theme = if e.settings.theme == "" { "forest" } else { e.settings.theme.clone() }
     e.fit_language()
     let n = e.settings.problems.len()

@@ -28,7 +28,7 @@ test "reading the settings for how it looks" {
     let k = s.looks
     assert k.cursorline && k.bufferline == "multiple" && !k.smart_case && !k.wrap_around && k.saves_on_leaving && k.saves_later && k.save_after == 500
     assert !k.blanks.space && k.blanks.tab && k.blanks.newline && k.blanks.nbsp && k.blanks.marks.tab == ">" && k.guides.render && k.guides.skip == 1
-    assert k.status.left == ["mode"] && k.status.right.len() == 2 && k.status.normal == "N" && k.status.insert == "INS"
+    assert k.status.left == ["mode"] && k.status.right.len() == 3 && k.status.normal == "N" && k.status.insert == "INS"
     assert read_settings("auto-save = true").looks.saves_on_leaving && read_settings("whitespace.render = 'all'").looks.blanks.space
 }
 

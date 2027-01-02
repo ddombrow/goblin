@@ -28,8 +28,31 @@ module Editor
     // What goblin tells a command, and what a command can ask for.
 
     // Which text a command is given: that of each selection, every line a selection touches (whole, but without its line
-    // ending), or the whole file as one.
-    type Gets = Selections | Lines | Everything
+    // ending), the whole file as one, or the lines on the screen as one.
+    type Gets = Selections | Lines | Everything | Screen
+
+    // What a listener can wait for. `arg` says more about some. goblin tells you once no key has been pressed for a moment, and if the
+    // same has happened to a file several times by then, that's one event.
+    type Event =
+        | Asked             // None of these: it's a command, that you ran
+        | Opened            // A file is shown for the first time, or the plugin is new
+        | Closed            // `path` is the file's, and there's no text any more
+        | Left              // You went to another file. All you're told is about the one you left
+        | Paused            // The text has changed
+        | Typed             // `arg` is what was typed in insert mode
+        | Moved             // Something else is selected or on the screen
+        | ModeChanged       // `arg` is the mode before
+        | Ran               // `arg` is the names of the commands that keys and `:` ran, with a blank between them
+        | Saving            // Before `:w` and the like write the file: the only one that can change the text
+        | Saved             // Also by itself, as with `auto-save`
+        | ProblemsChanged   // The language server has found others
+        | ServerStarted     // `arg` is the language server's name
+        | ServerStopped     // The same
+        | SettingsChanged   // By `:config-reload` or `:set`
+        | FocusGained       // You're back in goblin's terminal, if that tells goblin
+        | FocusLost
+        | BranchChanged     // `arg` is the git branch before
+        | ChangesChanged    // Other lines differ from what git has
 
     // From one byte of the file up to another. `back` is for one that was made backwards, so that its cursor is at the start.
     type Selection = { from: Int, to: Int, back: Bool }
@@ -40,21 +63,35 @@ module Editor
     // Puts `text` in place of what's from one byte of the file up to another.
     type Edit = { from: Int, to: Int, text: Str }
 
+    // Something to say about what's from one byte of the file up to another. goblin shows it as it does the problems that a language
+    // server finds, and it moves with the text.
+    type Note = { from: Int, to: Int, text: Str, error: Bool }
+
+    // Lines from one up to another, counted from 0. They're the same if lines were taken out there.
+    type Changed = { from: Int, to: Int }
+
     // Change: edits in any order, that don't overlap. Replace: a new text for each of `texts`, in order. Insert: the same text
     // at every cursor. Select: what to select. Status: a message at the bottom of the screen.
+    //
+    // The others replace what the same plugin had there. Notes: what it has to say about places in this file. Show: a few words in the
+    // status line, as long as this file is there. Remember: what it's told as `memory` from then on, up to 64 KB, until goblin ends.
     type Action =
         | Change of List<Edit>
         | Replace of List<Str>
         | Insert of Str
         | Select of List<Selection>
         | Status of Str
+        | Notes of List<Note>
+        | Show of Str
+        | Remember of Str
 
     // `line` is what can start a comment to the end of the line, the usual one first, and `open` and `close` go around others.
     // They're empty if the language has no such comments, or goblin doesn't know it.
     type Comment = { line: List<Str>, open: Str, close: Str }
 
     // `count` is the number typed before a key, or 1, and `register` what followed `"`, or `"`. `eol` is the file's line ending,
-    // `tab` how many columns a tab is, and `indent` one level of indentation.
+    // `tab` how many columns a tab is, and `indent` one level of indentation. `mode` is `normal`, `insert` or `select`. `language` and
+    // `branch` are empty if there's none. `changes` are the lines that differ from git's, and `problems` what the language server found.
     type Context = {
         arg: Str
         path: Str
@@ -66,12 +103,23 @@ module Editor
         comment: Comment
         selections: List<Selection>
         texts: List<Text>
+        event: Event
+        mode: Str
+        language: Str
+        branch: Str
+        changes: List<Changed>
+        problems: List<Note>
+        memory: Str
     }
 
     type Command = { name: Str, doc: Str, gets: Gets, run: Context -> List<Action> }
 
+    // Runs by itself when something in `on` happens, and can't ask for a Change, Replace, Insert or Select, but for a Change or a Replace
+    // when that's `Saving`. One that fails or takes too long isn't run again until its file changes.
+    type Listener = { on: List<Event>, gets: Gets, run: Context -> List<Action> }
+
     // What a plugin has to offer: it defines `plugin`, a list of these.
-    type Offer = Command of Command | Language of Language
+    type Offer = Command of Command | Language of Language | Listener of Listener
 module Comments
     // Whether a file is just text, where a `#` is no comment. So is one without a name.
     let is_prose path = path = "" || List.any (fun ending -> Str.ends_with ending path) [".txt", ".text", ".rst", ".adoc", ".org"]

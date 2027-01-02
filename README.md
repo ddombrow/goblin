@@ -263,12 +263,49 @@ everything named since the last empty line or the last `sum`, unless you name so
 decimal places. `:calc total * 12` only says the answer at the bottom of the screen. If a sum has a mistake, its line
 stays as it is, and goblin says which one it is.
 
+### Plugins that do something by themselves
+
+A plugin can also have listeners, which goblin runs when something happens. This one, in Goblish, says how many lines are too long:
+
+```fsharp
+let long (c: Context) =
+    let n = c.texts |> List.flat_map (fun t -> Str.split "\n" t.text) |> List.filter (fun line -> Str.len line > 100) |> List.len
+    [Show (if n = 0 then "" else $"{n} long")]
+
+let plugin = [Listener { on = [Opened, Paused], gets = Everything, run = long }]
+```
+
+In Roc it's a list named `listeners`, beside `commands`, on the platform `listener.roc`, as in `examples/todo.roc`, which marks each
+TODO. `examples/tidy_on_save.goblish` changes what's saved. goblin doesn't run these two unless you put them in your folder.
+
+| Event | When |
+| --- | --- |
+| `Opened`, `Closed`, `Left` | A file is there for the first time or gone, or you went to another |
+| `Paused`, `Typed` | The text has changed, or something was typed in insert mode: `arg` is what |
+| `Moved` | Something else is selected or on the screen |
+| `ModeChanged`, `Ran` | `arg` is the mode before, or the names of the commands that ran |
+| `Saving`, `Saved` | Before `:w` and the like write a file, and after any saving |
+| `ProblemsChanged`, `ServerStarted`, `ServerStopped` | From a language server: `arg` is its name |
+| `BranchChanged`, `ChangesChanged` | git has another branch, which was `arg`, or other lines differ from the last commit |
+| `SettingsChanged`, `FocusGained`, `FocusLost` | `:set` or `:config-reload`, and going to another window and back |
+
+These are all of [Helix's](https://github.com/helix-editor/helix/blob/master/helix-view/src/events.rs), and some more.
+Besides a message, a listener can ask for `Notes` about places in the text, which are shown like problems and which `]d` goes to,
+for `Show`, a few words in the status line, and for `Remember`, which is then in `c.memory`. Commands can ask for these too. Both
+are also told the branch, the changed lines and the problems.
+
+- **None runs while you type,** but only once you've pressed no key for 0.2 seconds. What has happened several times by then is told once.
+- **Only `Saving` can change the text,** and `u` takes that back. It has a second, and your file is saved whatever it does. With
+  `auto-save` it isn't asked.
+- **One that fails or takes over two seconds is switched off** until its file changes, and goblin says so.
+- What's remembered is gone when goblin ends.
+
 ### How plugins run
 
 Plugins run in one more goblin (`goblin --host-plugins` in a list of processes), which starts when
 something needs a plugin: just after the text is on screen in a file goblin has no grammar for, else with the first command.
 It's confined as below, and on Linux can't even start itself again. If it crashes, or a command takes over five seconds,
-you lose that one answer and goblin starts another. You can type while a plugin is busy, but if you change the text, its
+you lose that one answer and goblin starts another. Listeners have a process like this of their own. You can type while a plugin is busy, but if you change the text, its
 answer is dropped.
 
 ### Extensions
@@ -384,7 +421,7 @@ skip-levels = 0                                     # leave out the first ones
 [statusline]
 left = ["mode", "file-name", "file-modification-indicator", "open-files"]
 center = []
-right = ["selections", "position"]
+right = ["plugins", "selections", "position"]           # `plugins` is what they have to `Show`
 separator = "│"
 mode = { normal = "NOR", insert = "INS", select = "SEL" }
 

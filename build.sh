@@ -23,7 +23,7 @@ case "${1:-}" in
         ./blood test lsp
         extensions/check_tests.sh
         extensions/check_confined.sh
-        if command -v roc >/dev/null; then for f in extensions/*.roc plugins/*.roc; do roc test "$f"; done; fi ;;
+        if command -v roc >/dev/null; then for f in extensions/*.roc plugins/*.roc examples/*.roc; do roc test "$f"; done; fi ;;
     install)
         mkdir -p "$HOME/.local/bin"
         # A link, so the next build is used straight away. Anything else that is there is left alone.

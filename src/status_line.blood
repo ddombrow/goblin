@@ -2,7 +2,7 @@
 namespace goblin
 
 /// One thing the bottom line can say. "" if there's nothing to say now.
-priv fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
+fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
     let s = e.settings.looks.status
     match name {
         "mode" => match e.mode { .Normal => s.normal.clone(), .Insert => s.insert.clone(), .Select => s.select.clone() }
@@ -18,7 +18,7 @@ priv fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
         "total-line-numbers" => "${e.line_count()}"
         "diagnostics" => {
             let (errors, others) = (0u64, 0u64)
-            for p in e.problems { if p.is_error { errors += 1 } else { others += 1 } }
+            for p in e.problems { if p.by != "" { continue }; if p.is_error { errors += 1 } else { others += 1 } }
             "${if errors > 0 { "E$errors" } else { "" }}${if errors > 0 && others > 0 { " " } else { "" }}${if others > 0 { "W$others" } else { "" }}"
         }
         "selections" => { let n = e.selection.ranges.len(); if n > 1 { "${e.selection.primary + 1}/$n sel" } else { "" } }
@@ -34,6 +34,7 @@ priv fn Editor.status_part(e: Editor, name: str, col: u64) -> str {
         "position-percentage" => { let n = e.line_count(); "${std.num.min(e.main_line() + 1, n) * 100 / n}%" }
         "version-control" => e.changes.branch.clone()
         "register" => if e.register != "\"" { "reg=${e.register}" } else { "" }
+        "plugins" => { let out = ""; for (_, text) in e.shown { out.push("${if out == "" { "" } else { "  " }}$text") }; out }
         "separator" => s.separator.clone()
         "spacer" => " "
         _ => ""

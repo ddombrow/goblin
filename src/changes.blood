@@ -21,6 +21,9 @@ pub struct Changes {
     pub branch: str = ""
 }
 
+/// Whether it has been looked up which branch the file is on.
+pub fn Changes.is_looked_up(c: Changes) -> bool { c.asked != "" }
+
 /// Larger files have no marks.
 priv const MOST_COMPARED: u64 = 10485760
 /// Comparing that takes longer than this waits until nothing is typed for a moment.

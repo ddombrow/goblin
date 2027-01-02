@@ -1,16 +1,44 @@
 // What goblin calls. The functions in `plugin` can't leave a call, so they're found and run in here.
 
-let gets_name gets = match gets with Selections -> "selections" | Lines -> "lines" | Everything -> "everything"
+let gets_name gets = match gets with Selections -> "selections" | Lines -> "lines" | Everything -> "everything" | Screen -> "screen"
+
+let event_name event = match event with
+    | Asked -> "Asked"
+    | Opened -> "Opened"
+    | Closed -> "Closed"
+    | Left -> "Left"
+    | Paused -> "Paused"
+    | Typed -> "Typed"
+    | Moved -> "Moved"
+    | ModeChanged -> "ModeChanged"
+    | Ran -> "Ran"
+    | Saving -> "Saving"
+    | Saved -> "Saved"
+    | ProblemsChanged -> "ProblemsChanged"
+    | ServerStarted -> "ServerStarted"
+    | ServerStopped -> "ServerStopped"
+    | SettingsChanged -> "SettingsChanged"
+    | FocusGained -> "FocusGained"
+    | FocusLost -> "FocusLost"
+    | BranchChanged -> "BranchChanged"
+    | ChangesChanged -> "ChangesChanged"
 
 // Each a name, how many values it has, and those.
 let info = Script.plugin |> List.flat_map (fun offer -> match offer with
     | Command c -> ["command", "3", c.name, gets_name c.gets, c.doc]
-    | Language l -> l.extensions |> List.flat_map (fun x -> ["syntax", "1", x] |> List.append (if Option.is_some l.parts then ["parts", "1", x] else [])))
+    | Language l -> l.extensions |> List.flat_map (fun x -> ["syntax", "1", x] |> List.append (if Option.is_some l.parts then ["parts", "1", x] else []))
+    | Listener l -> List.concat [["listener", $"{List.len l.on + 1}", gets_name l.gets], List.map event_name l.on])
 
 let run name ctx =
     match Script.plugin |> List.find (fun offer -> match offer with Command c -> c.name = name | _ -> false) with
     | Some (Command c) -> c.run ctx
     | _ -> []
+
+// The listener is a number, from 0 in the order they're offered.
+let hear n ctx =
+    match Script.plugin |> List.filter_map (fun offer -> match offer with Listener l -> Some l | _ -> None) |> List.get n with
+    | Some l -> l.run ctx
+    | None -> []
 
 let language ending = Script.plugin |> List.filter_map (fun offer -> match offer with
     | Language l when List.contains ending l.extensions -> Some l

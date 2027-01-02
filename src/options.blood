@@ -82,6 +82,7 @@ pub fn Editor.set_option(mut e: Editor, line: str) {
     let tried = read_settings(text)
     if tried.problems.len() > 0 { e.complain(tried.problems[0].clone()); return }
     read_more(mut e.settings, text)
+    e.configured += 1
     if name == "theme" { e.theme = e.settings.theme.clone() }
     if name == "editor-config" { e.fit_language() }
     e.get_option(name)

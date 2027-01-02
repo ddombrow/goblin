@@ -4,7 +4,7 @@ namespace goblin
 
 /// Something for the main loop to do.
 @derive(Eq, Show)
-pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, ReadIn { path: str }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, RunShell { how: Piping, line: str }, StopShell, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
+pub enum Request { Save { path: str, force: bool }, SaveAll { force: bool }, ReadIn { path: str }, Open { path: str, force: bool }, OpenBlank, Show { which: Which, count: u64 }, Jump { file: u64 }, OpenNamed { names: Vec<str> }, GoTo { file: u64 }, OpenAt { path: str, line: u64, last: u64 }, Pick { what: Picking }, PickCommand { count: u64, register: str }, Close { what: Closing, force: bool }, Quit { force: bool }, Plugin { name: str, arg: str, count: u64, register: str }, Recover { discard: bool }, Copy { register: str }, Paste { register: str, cmd: Cmd, count: u64 }, Syntax { cmd: Cmd }, Learn { then: Then, count: u64 }, AskServer { what: str }, Unformatted { why: str }, AndSay { why: str }, Rename { to: str }, GoPlace { place: SourcePlace }, Act { acts: Acts, item: u64 }, Reload, ReloadAll, SayFolder, RunShell { how: Piping, line: str }, StopShell, Move { path: str, force: bool }, GoFolder { dir: str }, KeepTheme, OpenSettings, ReadSettings, BuildExtension, ListNames { why: str } }
 
 /// One undo step: the text after it, the selections to go back to on either side, and what it changed. `parent` is the
 /// step it was made after, always an older one, and `child` the one after it to redo, or 0. None are ever forgotten.
@@ -50,8 +50,17 @@ pub struct Editor {
     /// When something was typed last.
     pub typed_at: u64 = 0
     pub requests: Vec<Request> = []
-    /// What a language server found wrong, in order.
+    /// What a language server found wrong, and what plugins have to say, in order.
     pub problems: Vec<Problem> = []
+    /// How often the language server's have changed, and the text that the plugins' are about if there are any.
+    pub problems_told: u64 = 0
+    pub noted: u32 = 0
+    /// What plugins have in the status line, by their path.
+    pub shown: Vec<(str, str)> = []
+    /// For listeners: what was typed, the commands that ran, and how often the settings have changed.
+    pub typed_in: str = ""
+    pub ran: Vec<str> = []
+    pub configured: u64 = 0
     /// What a tab, or one level of indent, inserts.
     pub indent: str = "\t"
     pub crlf: bool = false
@@ -219,11 +228,14 @@ priv fn Editor.tidy(mut e: Editor) {
     if e.store.nodes.len() < e.live * 2 + 100000 { return }
     let roots: Vec<u32> = [e.root, e.saved]
     for r in e.history { roots.push(r.root) }
+    let has_notes = e.problems.any({ p => p.by != "" })
+    if has_notes { roots.push(e.noted) }
     e.store.collect(mut roots)
     e.root = roots[0]
     e.saved = roots[1]
     e.age += 1
     for i in 0..e.history.len() { e.history[i].root = roots[i + 2] }
+    if has_notes { e.noted = roots[roots.len() - 1] }
     e.live = e.store.nodes.len()
 }
 
@@ -355,6 +367,7 @@ pub fn Editor.handle(mut e: Editor, k: Key) {
 priv fn Editor.start(mut e: Editor, cmd: Cmd) {
     let was = e.mode
     e.find_extends = .None
+    e.note_ran(name_of(cmd))
     e.run(cmd)
     if was != .Insert && e.mode == .Insert { e.last_insert = Insertion { cmd, typed: [] }; e.is_new_insert = true }
 }
@@ -1482,6 +1495,7 @@ pub fn Editor.command(mut e: Editor, line: str) {
     let space = text.find(" ") ?? text.len()
     let name = text[0..space].clone()
     let arg = text[space..text.len()].trim()
+    e.note_ran(name)
     // What goes between yanked texts can have blanks at its ends.
     let rest = line.trim_start()
     let between = if rest.len() > name.len() + 1 { rest[name.len() + 1..rest.len()].clone() } else { e.eol() }
