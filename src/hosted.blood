@@ -240,7 +240,7 @@ priv fn Plugins.start_language(mut all: Plugins, language: str) -> str needs { s
     for (name, source) in read_modules(all.api, language) catch { PluginFault { why } => return why.clone() } { input.push(name.clone()); input.push(source.clone()) }
     let s = match std.mem.replace(mut all.hosted, .None) { .Some(s) => s, .None => start_sidecar(all.helper) catch { std.sys.IoError { kind, .. } => return why(kind) } }
     let is_over = false
-    let trouble = try { let _ = s.ask(input, PLUGIN_TIMEOUT_NS)?; "" } catch { HostFault { why, is_over: over } => { is_over = over; if why == "" { "it said nothing" } else { why.clone() } } }
+    let trouble = try { let _ = s.ask(input, all.start_ns)?; "" } catch { HostFault { why, is_over: over } => { is_over = over; if why == "" { "it said nothing" } else { why.clone() } } }
     if trouble == "" { s.languages.push(language.clone()) }
     // Others may be running in it.
     if is_over || s.languages.len() == 0 { s.stop(); return trouble }

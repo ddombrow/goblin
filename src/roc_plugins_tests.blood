@@ -95,6 +95,8 @@ test "a plugin or a language that ends the host costs the others nothing" {
         let helper = std.sys.Fs.resolve("extensions/tests/fragile_host.py")?
         let t = Try.new("roc-fragile", "a\n", [("a.goblish", ho), ("b.roc", bad.clone()), ("c.roc", hi("|_| [Status(\"hi\")]")), ("d.roc", bad)])?
         t.all.helper = move helper
+        // This one is in Python, which can take seconds to start on a busy Mac.
+        t.all.start_ns = 60000000000
         let said: Vec<str> = []
         // The first is given to a host that b ends, and the third to one that d does.
         for keys in [":ho<ret>", ":hi<ret>", ":ho<ret>"] { said.push(said_after(mut t, keys)) }
